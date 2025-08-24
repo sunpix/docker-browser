@@ -20,8 +20,8 @@ echo "========================="
 
 # Check if API is running
 echo -e "${BLUE}Checking API availability...${NC}"
-if ! curl -s "http://localhost:9941/status" > /dev/null 2>&1; then
-    echo -e "${RED}Error: API is not responding on http://localhost:9941${NC}"
+if ! curl -s "${API_URL}/status" > /dev/null 2>&1; then
+    echo -e "${RED}Error: API is not responding on ${API_URL}${NC}"
     echo -e "${YELLOW}Please start the services first:${NC} ./app.sh start"
     exit 1
 fi

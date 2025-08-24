@@ -212,7 +212,7 @@ check_api_health() {
 # Initialize test environment
 test_init() {
     local api_url="$1"
-    API_URL="${api_url:-http://localhost:9941}"
+    API_URL="${api_url:-${API_URL}}"
     
     echo -e "${GREEN}Browser API Test Suite${NC}"
     echo "API URL: $API_URL"

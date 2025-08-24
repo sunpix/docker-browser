@@ -34,30 +34,30 @@ RUN useradd -m -u $PUID -g $PGID -o -s /bin/bash user
 # RUN npm init -y
 # RUN npm install puppeteer puppeteer-real-browser puppeteer-extra puppeteer-extra-plugin-stealth express
 
-COPY src /home/user/app/src
-RUN chown -R user:user /home/user/app/src
+COPY api /home/user/browser/api
+RUN chown -R user:user /home/user/browser/api
 
 USER user
 
 # Set up workspace
-WORKDIR /home/user/app
+WORKDIR /home/user/browser
 
 # Run npm install
-RUN cd /home/user/app/src && npm install
+RUN cd /home/user/browser/api && npm install
 
 USER root
 
 # Copy startup scripts
-COPY entrypoint.sh /home/user/app/entrypoint.sh
-COPY startup.sh /home/user/app/startup.sh
-COPY resize-display.sh /home/user/app/resize-display.sh
+COPY entrypoint.sh /home/user/browser/entrypoint.sh
+COPY startup.sh /home/user/browser/startup.sh
+COPY resize-display.sh /home/user/browser/resize-display.sh
 
-RUN chmod +x /home/user/app/entrypoint.sh
-RUN chmod +x /home/user/app/startup.sh
-RUN chmod +x /home/user/app/resize-display.sh
+RUN chmod +x /home/user/browser/entrypoint.sh
+RUN chmod +x /home/user/browser/startup.sh
+RUN chmod +x /home/user/browser/resize-display.sh
 
 # Expose noVNC
 EXPOSE $NOVNC_PORT $API_PORT $VNC_PORT
 
 # Start everything when the container runs
-CMD ["/home/user/app/entrypoint.sh"]
+CMD ["/home/user/browser/entrypoint.sh"]

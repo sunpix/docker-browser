@@ -1,10 +1,10 @@
 services:
-  puppeteer:
+  browser:
     depends_on:
       - openvpn
     network_mode: "service:openvpn"
     build:
-      context: ./puppeteer
+      context: ./browser
       args:
         PUID: 1000
         PGID: 1001
@@ -14,14 +14,8 @@ services:
     #   - SYS_ADMIN
     restart: unless-stopped
     volumes:
-      - ./puppeteer/src:/home/user/app/src
-      - /home/user/app/node_modules
-      - ./puppeteer/entrypoint.sh:/home/user/app/entrypoint.sh
-      - ./puppeteer/startup.sh:/home/user/app/startup.sh
-      - ./extensions:/home/user/extensions
+      - ./browser:/home/user/browser
       - chrome-data:/home/user/.config
-      - ./.env:/home/user/app/.env
-      - ./mcp:/home/user/app/mcp
     shm_size: 2gb
     env_file:
       - .env

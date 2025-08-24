@@ -64,7 +64,7 @@ router.post('/screen', async (req, res) => {
       process.env.BROWSER_WINDOW_HEIGHT = screenHeight.toString();
       
       // Execute resize script
-      const resizeCommand = `/home/user/app/resize-display.sh ${screenWidth} ${screenHeight}`;
+      const resizeCommand = `/home/user/browser/resize-display.sh ${screenWidth} ${screenHeight}`;
       console.log(`Executing: ${resizeCommand}`);
       
       // Run resize script in background

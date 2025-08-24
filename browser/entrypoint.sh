@@ -16,9 +16,9 @@ ln -sf /usr/share/zoneinfo/$TZ /etc/localtime
 
 # Run Puppeteer as 'user' and keep process in the foreground
 # Use su without - to preserve environment variables
-su user -c "/home/user/app/startup.sh" &
+su user -c "/home/user/browser/startup.sh" &
 
-chown -R user:user /home/user/app
+chown -R user:user /home/user/browser
 
 # Wait for Puppeteer process
 wait $!

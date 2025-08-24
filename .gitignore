@@ -8,7 +8,7 @@ coverage/
 *.log
 *.lock
 .vscode
-extensions
+extensions/
 openvpn/mullvad/client.pwd
 openvpn/mullvad/client.ovpn
 fix-later

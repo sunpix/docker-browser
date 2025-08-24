@@ -18,7 +18,7 @@ export const config = {
   remoteUrl: process.env.MCP_URL || `http://localhost:${parseInt(process.env.MCP_PORT) || 3001}`,
   
   // Server Metadata
-  serverName: 'browser-automation',
+  serverName: 'docker-browser',
   serverVersion: '1.0.0',
   
   // Default wait times
