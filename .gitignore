@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.env
+.DS_Store
+npm-debug.log
+yarn-error.log
+coverage/
+*.log
+*.lock
+.vscode
+extensions
+openvpn/mullvad/client.pwd
+openvpn/mullvad/client.ovpn
+fix-later
+CLAUDE.md
+todo.md

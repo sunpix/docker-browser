@@ -1,0 +1,41 @@
+#!/bin/bash
+
+log() {
+    echo "[update-resolv-conf] $1"
+}
+
+set_dns() {
+    local dns_servers=()
+    
+    # Extract DNS servers from OpenVPN options
+    for option in ${!foreign_option_*}; do
+        value="${!option}"
+        if [[ "$value" =~ ^dhcp-option\ DNS\ (.*) ]]; then
+            dns_servers+=("${BASH_REMATCH[1]}")
+        fi
+    done
+
+    if [[ ${#dns_servers[@]} -gt 0 ]]; then
+        log "Setting DNS servers: ${dns_servers[*]}"
+        echo "" > /etc/resolv.conf
+        for dns in "${dns_servers[@]}"; do
+            echo "nameserver $dns" >> /etc/resolv.conf
+        done
+    else
+        log "No VPN DNS servers found!"
+    fi
+}
+
+restore_dns() {
+    log "Restoring default DNS"
+    echo "nameserver 8.8.8.8" > /etc/resolv.conf
+}
+
+case "$script_type" in
+    up)
+        set_dns
+        ;;
+    down)
+        restore_dns
+        ;;
+esac

@@ -1,0 +1,50 @@
+services:
+  puppeteer:
+    depends_on:
+      - openvpn
+    network_mode: "service:openvpn"
+    build:
+      context: ./puppeteer
+      args:
+        PUID: 1000
+        PGID: 1001
+    security_opt:
+      - seccomp:unconfined 
+    # cap_add:
+    #   - SYS_ADMIN
+    restart: unless-stopped
+    volumes:
+      - ./puppeteer/src:/home/user/app/src
+      - /home/user/app/node_modules
+      - ./puppeteer/entrypoint.sh:/home/user/app/entrypoint.sh
+      - ./puppeteer/startup.sh:/home/user/app/startup.sh
+      - ./extensions:/home/user/extensions
+      - chrome-data:/home/user/.config
+      - ./.env:/home/user/app/.env
+      - ./mcp:/home/user/app/mcp
+    shm_size: 2gb
+    env_file:
+      - .env
+
+  openvpn:
+    ports:
+      - "9940:${NOVNC_PORT:-8080}"
+      - "9941:${API_PORT:-3000}"
+      - "9942:${MCP_PORT:-3001}"
+    build:
+      context: ./openvpn
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - "/dev/net/tun:/dev/net/tun"
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+    volumes:
+      - ./openvpn/mullvad:/vpn
+    env_file:
+      - .env
+
+volumes:
+  chrome-data:
