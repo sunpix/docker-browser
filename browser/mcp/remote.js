@@ -10,17 +10,17 @@ import {
 import cors from 'cors';
 import { config } from './src/config.js';
 import { fetchTool } from './src/modes/fetch.js';
+import { overlayTools } from './src/modes/overlay.js';
 
 class RemoteBrowserMCPServer {
   constructor() {
     this.app = express();
     
-    // Available tools
-    this.tools = [
-      fetchTool,
-      // Future tools will be added here:
-      // sessionTool, overlayTool, etc.
-    ];
+    // Tool sets for different endpoints
+    this.toolSets = {
+      fetch: [fetchTool],
+      overlay: [fetchTool, ...overlayTools]
+    };
     
     this.setupMiddleware();
     this.setupRoutes();
@@ -37,52 +37,47 @@ class RemoteBrowserMCPServer {
       res.json({ status: 'ok', service: 'browser-mcp-remote' });
     });
 
-    // MCP endpoint for HTTP-based protocol (Claude Code expects this)
-    this.app.post('/mcp', async (req, res) => {
-      try {
-        console.log('Received MCP HTTP message:', req.body);
-        
-        const message = req.body;
-        let response = await this.handleMCPMessage(message);
-        
-        res.status(200).json(response);
-      } catch (error) {
-        console.error('MCP HTTP message handling error:', error);
-        res.status(500).json({ 
-          jsonrpc: '2.0',
-          id: req.body?.id || null,
-          error: {
-            code: -32000,
-            message: error.message
-          }
-        });
-      }
+    // Create MCP endpoints for each tool set
+    this.createMCPEndpoints('/fetch/mcp', 'fetch');
+    this.createMCPEndpoints('/overlay/mcp', 'overlay');
+  }
+
+  createMCPEndpoints(basePath, toolSetName) {
+    const tools = this.toolSets[toolSetName];
+    
+    // Main MCP endpoint
+    this.app.post(basePath, async (req, res) => {
+      await this.handleMCPRequest(req, res, tools, toolSetName);
     });
 
-    // Message endpoint for MCP - handle POST requests from Claude Code
-    this.app.post('/mcp/messages', async (req, res) => {
-      try {
-        console.log('Received MCP /messages:', req.body);
-        
-        const message = req.body;
-        let response = await this.handleMCPMessage(message);
-        
-        res.status(200).json(response);
-      } catch (error) {
-        console.error('MCP /messages handling error:', error);
-        res.status(500).json({ 
-          jsonrpc: '2.0',
-          id: req.body?.id || null,
-          error: {
-            code: -32000,
-            message: error.message
-          }
-        });
-      }
+    // Messages endpoint
+    this.app.post(`${basePath}/messages`, async (req, res) => {
+      await this.handleMCPRequest(req, res, tools, toolSetName);
     });
   }
 
-  async handleMCPMessage(message) {
+  async handleMCPRequest(req, res, tools, toolSetName) {
+    try {
+      console.log(`Received MCP ${toolSetName} message:`, req.body);
+      
+      const message = req.body;
+      let response = await this.handleMCPMessage(message, tools);
+      
+      res.status(200).json(response);
+    } catch (error) {
+      console.error(`MCP ${toolSetName} handling error:`, error);
+      res.status(500).json({ 
+        jsonrpc: '2.0',
+        id: req.body?.id || null,
+        error: {
+          code: -32000,
+          message: error.message
+        }
+      });
+    }
+  }
+
+  async handleMCPMessage(message, tools) {
     let response;
     
     // Handle MCP protocol messages
@@ -109,7 +104,7 @@ class RemoteBrowserMCPServer {
           jsonrpc: '2.0',
           id: message.id,
           result: {
-            tools: this.tools.map(tool => ({
+            tools: tools.map(tool => ({
               name: tool.name,
               description: tool.description,
               inputSchema: tool.inputSchema,
@@ -120,7 +115,7 @@ class RemoteBrowserMCPServer {
         
       case 'tools/call':
         try {
-          const tool = this.tools.find(t => t.name === message.params.name);
+          const tool = tools.find(t => t.name === message.params.name);
           if (!tool) {
             throw new Error(`Unknown tool: ${message.params.name}`);
           }
@@ -156,46 +151,11 @@ class RemoteBrowserMCPServer {
     return response;
   }
 
-  createMCPServer() {
-    const server = new Server(
-      {
-        name: `${config.serverName}-remote`,
-        version: config.serverVersion,
-      },
-      {
-        capabilities: {
-          tools: {},
-        },
-      }
-    );
-
-    // Handle tool listing
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({
-      tools: this.tools.map(tool => ({
-        name: tool.name,
-        description: tool.description,
-        inputSchema: tool.inputSchema,
-      })),
-    }));
-
-    // Handle tool execution
-    server.setRequestHandler(CallToolRequestSchema, async (request) => {
-      const tool = this.tools.find(t => t.name === request.params.name);
-      
-      if (!tool) {
-        throw new Error(`Unknown tool: ${request.params.name}`);
-      }
-      
-      return await tool.handler(request.params.arguments);
-    });
-
-    return server;
-  }
-
-  start() {
-    this.app.listen(config.remotePort, () => {
-      console.log(`Browser MCP Remote Server running on http://localhost:${config.remotePort}`);
-      console.log(`SSE endpoint: http://localhost:${config.remotePort}/mcp/sse`);
+  start(port = config.remotePort) {
+    this.app.listen(port, () => {
+      console.log(`Browser MCP Remote Server running on http://localhost:${port}`);
+      console.log(`Fetch endpoint: http://localhost:${port}/fetch/mcp`);
+      console.log(`Overlay endpoint: http://localhost:${port}/overlay/mcp`);
     });
   }
 }

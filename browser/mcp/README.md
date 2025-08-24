@@ -14,7 +14,7 @@ mcp/
 │   ├── config.js         # Configuration management
 │   ├── helpers.js        # Browser API client and utilities
 │   └── modes/            # Tool implementations
-│       ├── fetch.js      # browser_fetch tool
+│       ├── fetch.js      # fetch tool
 │       ├── session.js    # (future) Full navigation capabilities
 │       └── overlay.js    # (future) Navigation using overlay  
 ├── tests/
@@ -97,7 +97,7 @@ For clients supporting remote MCP servers, use:
 
 ## Available Tools
 
-### `browser_fetch`
+### `fetch`
 
 Fetches content from a URL using a real browser instance.
 
@@ -115,11 +115,11 @@ Fetches content from a URL using a real browser instance.
 **Example Usage (in Claude):**
 
 ```
-Use the browser_fetch tool to get the content of https://example.com as markdown
+Use the fetch tool to get the content of https://example.com as markdown
 ```
 
 ```
-Use the browser_fetch tool to extract all links from https://example.com with type "links"
+Use the fetch tool to extract all links from https://example.com with type "links"
 ```
 
 ## Environment Variables

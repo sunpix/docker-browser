@@ -2,7 +2,7 @@ import { browserClient, delay, formatError } from '../helpers.js';
 import { config } from '../config.js';
 
 export const fetchTool = {
-  name: 'browser_fetch',
+  name: 'fetch',
   description: 'Fetch content from a URL using a real browser. Navigates to the page, waits for it to load, and retrieves content in the specified format.',
   inputSchema: {
     type: 'object',

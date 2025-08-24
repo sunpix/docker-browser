@@ -12,7 +12,7 @@ if (process.env.NODE_ENV === 'development' && config.browserApiUrl.includes('994
 import { fetchTool } from '../src/modes/fetch.js';
 
 async function testFetch() {
-  console.log(`Testing browser_fetch tool...\n`);
+  console.log(`Testing fetch tool...\n`);
   console.log(`Config API URL: ${config.browserApiUrl}`);
   
   // Test direct API access first

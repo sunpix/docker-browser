@@ -63,6 +63,69 @@ class BrowserClient {
     return response.data;
   }
 
+  async screenshot(sessionId, fullPage = false) {
+    const response = await axios.post(
+      `${this.apiUrl}/screenshot`,
+      { sessionId, fullPage },
+      { timeout: this.timeout }
+    );
+    return response.data;
+  }
+
+  async back(sessionId) {
+    const response = await axios.post(
+      `${this.apiUrl}/browser/back`,
+      { sessionId },
+      { timeout: this.timeout }
+    );
+    return response.data;
+  }
+
+  async scroll(sessionId, x, y) {
+    const response = await axios.post(
+      `${this.apiUrl}/browser/scroll`,
+      { sessionId, x, y },
+      { timeout: this.timeout }
+    );
+    return response.data;
+  }
+
+  async enableOverlay(sessionId, show = true) {
+    const response = await axios.post(
+      `${this.apiUrl}/overlay`,
+      { sessionId, show },
+      { timeout: this.timeout }
+    );
+    return response.data;
+  }
+
+  async clickOverlay(sessionId, number) {
+    const response = await axios.post(
+      `${this.apiUrl}/click/click-overlay`,
+      { sessionId, number },
+      { timeout: this.timeout }
+    );
+    return response.data;
+  }
+
+  async type(sessionId, text) {
+    const response = await axios.post(
+      `${this.apiUrl}/type`,
+      { sessionId, text },
+      { timeout: this.timeout }
+    );
+    return response.data;
+  }
+
+  async key(sessionId, keys) {
+    const response = await axios.post(
+      `${this.apiUrl}/key`,
+      { sessionId, keys },
+      { timeout: this.timeout }
+    );
+    return response.data;
+  }
+
   // Extract metadata from HTML
   extractMetadata(html) {
     const metaTags = {};

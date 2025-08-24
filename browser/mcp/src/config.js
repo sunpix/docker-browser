@@ -15,8 +15,8 @@ export const config = {
   apiTimeout: 60000, // 60 seconds timeout for browser operations
   
   // MCP Server Configuration
-  remotePort: parseInt(process.env.MCP_PORT) || 3001,
-  remoteUrl: process.env.MCP_URL || `http://localhost:${parseInt(process.env.MCP_PORT) || 3001}`,
+  remotePort: parseInt(process.env.MCP_PORT) || 9942,
+  remoteUrl: process.env.MCP_URL || `http://localhost:${parseInt(process.env.MCP_PORT) || 9942}`,
   
   // Server Metadata
   serverName: 'docker-browser',
