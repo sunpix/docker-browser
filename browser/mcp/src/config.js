@@ -10,7 +10,8 @@ dotenv.config({ path: path.join(__dirname, '..', '..', '.env') });
 
 export const config = {
   // Browser API Configuration  
-  browserApiUrl: process.env.API_URL || 'http://localhost:9941',
+  // Use internal port 3000 when running inside Docker container
+  browserApiUrl: process.env.INTERNAL_API_URL || `http://localhost:${process.env.API_PORT || 3000}`,
   apiTimeout: 60000, // 60 seconds timeout for browser operations
   
   // MCP Server Configuration

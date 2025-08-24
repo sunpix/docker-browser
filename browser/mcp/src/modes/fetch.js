@@ -21,11 +21,7 @@ export const fetchTool = {
         type: 'number',
         description: 'Additional time to wait after page load (in milliseconds)',
         default: 2000,
-      },
-      sessionId: {
-        type: 'string',
-        description: 'Optional session ID to reuse an existing browser session',
-      },
+      }
     },
     required: ['url'],
   },
