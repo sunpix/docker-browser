@@ -81,10 +81,19 @@ class BrowserClient {
     return response.data;
   }
 
-  async scroll(sessionId, x, y) {
+  async scrollDown(sessionId, pixels = 300) {
     const response = await axios.post(
-      `${this.apiUrl}/browser/scroll`,
-      { sessionId, x, y },
+      `${this.apiUrl}/scroll/down`,
+      { sessionId, amount: pixels },
+      { timeout: this.timeout }
+    );
+    return response.data;
+  }
+
+  async scrollUp(sessionId, pixels = 300) {
+    const response = await axios.post(
+      `${this.apiUrl}/scroll/up`,
+      { sessionId, amount: pixels },
       { timeout: this.timeout }
     );
     return response.data;
@@ -103,6 +112,15 @@ class BrowserClient {
     const response = await axios.post(
       `${this.apiUrl}/click/click-overlay`,
       { sessionId, number },
+      { timeout: this.timeout }
+    );
+    return response.data;
+  }
+
+  async clickViewport(sessionId, x, y) {
+    const response = await axios.post(
+      `${this.apiUrl}/click/viewport`,
+      { sessionId, x, y },
       { timeout: this.timeout }
     );
     return response.data;

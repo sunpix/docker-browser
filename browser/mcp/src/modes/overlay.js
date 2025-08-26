@@ -96,6 +96,16 @@ export const fetchContentTool = {
         type: 'string', 
         enum: ['markdown', 'links', 'html', 'text'],
         description: 'Content type to fetch'
+      },
+      limit: { 
+        type: 'number', 
+        description: 'Maximum number of characters to return (optional)',
+        default: 20000
+      },
+      offset: { 
+        type: 'number', 
+        description: 'Number of characters to skip from the beginning (optional)',
+        default: 0
       }
     },
     required: ['sessionId', 'type']
@@ -119,7 +129,28 @@ export const fetchContentTool = {
         default:
           throw new Error(`Invalid content type: ${args.type}`);
       }
-      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      
+      // Apply offset and character limit if specified
+      let content = JSON.stringify(result, null, 2);
+      const offset = args.offset || 0;
+      const limit = args.limit || 20000;
+      
+      // Apply offset first
+      if (offset > 0) {
+        content = content.substring(offset);
+      }
+      
+      // Then apply limit
+      if (content.length > limit) {
+        content = content.substring(0, limit) + `\n\n... [Content truncated at ${limit} characters]`;
+      }
+      
+      // Add offset info if used
+      if (offset > 0) {
+        content = `[Content starts at character ${offset}]\n\n` + content;
+      }
+      
+      return { content: [{ type: 'text', text: content }] };
     } catch (error) {
       return { content: [{ type: 'text', text: `Error: ${formatError(error)}` }], isError: true };
     }
@@ -140,7 +171,7 @@ export const scrollDownTool = {
   },
   async handler(args) {
     try {
-      const result = await browserClient.scroll(args.sessionId, 0, args.pixels || 500);
+      const result = await browserClient.scrollDown(args.sessionId, args.pixels || 500);
       return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
     } catch (error) {
       return { content: [{ type: 'text', text: `Error: ${formatError(error)}` }], isError: true };
@@ -161,7 +192,7 @@ export const scrollUpTool = {
   },
   async handler(args) {
     try {
-      const result = await browserClient.scroll(args.sessionId, 0, -(args.pixels || 500));
+      const result = await browserClient.scrollUp(args.sessionId, args.pixels || 500);
       return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
     } catch (error) {
       return { content: [{ type: 'text', text: `Error: ${formatError(error)}` }], isError: true };

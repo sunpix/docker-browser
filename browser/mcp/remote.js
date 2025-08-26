@@ -11,6 +11,7 @@ import cors from 'cors';
 import { config } from './src/config.js';
 import { fetchTool } from './src/modes/fetch.js';
 import { overlayTools } from './src/modes/overlay.js';
+import { sessionTools } from './src/modes/session.js';
 
 class RemoteBrowserMCPServer {
   constructor() {
@@ -19,7 +20,8 @@ class RemoteBrowserMCPServer {
     // Tool sets for different endpoints
     this.toolSets = {
       fetch: [fetchTool],
-      overlay: [fetchTool, ...overlayTools]
+      overlay: [fetchTool, ...overlayTools],
+      session: [fetchTool, ...sessionTools]
     };
     
     this.setupMiddleware();
@@ -40,6 +42,7 @@ class RemoteBrowserMCPServer {
     // Create MCP endpoints for each tool set
     this.createMCPEndpoints('/fetch/mcp', 'fetch');
     this.createMCPEndpoints('/overlay/mcp', 'overlay');
+    this.createMCPEndpoints('/session/mcp', 'session');
   }
 
   createMCPEndpoints(basePath, toolSetName) {
@@ -156,6 +159,7 @@ class RemoteBrowserMCPServer {
       console.log(`Browser MCP Remote Server running on http://localhost:${port}`);
       console.log(`Fetch endpoint: http://localhost:${port}/fetch/mcp`);
       console.log(`Overlay endpoint: http://localhost:${port}/overlay/mcp`);
+      console.log(`Session endpoint: http://localhost:${port}/session/mcp`);
     });
   }
 }
