@@ -12,8 +12,8 @@ rm -f /tmp/.X99-lock
 if [ "${START_VNC:-true}" = "true" ]; then
     echo "Starting Xvfb (virtual display)..."
     # Use environment variables for screen size, fallback to 1920x1080 if not set
-    SCREEN_WIDTH=${BROWSER_WINDOW_WIDTH:-1920}
-    SCREEN_HEIGHT=${BROWSER_WINDOW_HEIGHT:-1080}
+    SCREEN_WIDTH=${SCREEN_WIDTH:-1920}
+    SCREEN_HEIGHT=${SCREEN_HEIGHT:-1080}
     echo "Setting Xvfb screen size to ${SCREEN_WIDTH}x${SCREEN_HEIGHT}"
     # Start Xvfb with randr extension enabled for dynamic resizing
     Xvfb :99 -screen 0 ${SCREEN_WIDTH}x${SCREEN_HEIGHT}x24 +extension RANDR &

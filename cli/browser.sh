@@ -1,7 +1,7 @@
 #!/bin/bash
 
-# Browser API Interactive CLI with Session-Based Commands
-# A comprehensive command-line interface for controlling the browser API using sessions
+# Multi-Browser API Interactive CLI
+# Command-line interface for controlling multiple browser instances
 
 # Load environment variables from .env file if it exists
 if [ -f "$(dirname "$(dirname "$0")")/.env" ]; then
@@ -12,7 +12,8 @@ fi
 
 # Configuration
 API_BASE_URL="${API_URL:-http://localhost:9941}"
-SESSION_ID=""
+CURRENT_BROWSER=""
+CURRENT_TAB=""
 VERBOSE="${VERBOSE:-false}"
 
 # Content storage for save functionality
@@ -31,12 +32,12 @@ BOLD='\033[1m'
 DIM='\033[2m'
 
 # Command history for readline
-HISTFILE=~/.browser_cli_history
+HISTFILE=~/.browser2_cli_history
 HISTSIZE=1000
 
 # Helper functions
 print_header() {
-    echo -e "${BOLD}${BLUE}Browser API CLI - Session Based${NC}"
+    echo -e "${BOLD}${BLUE}Multi-Browser API CLI${NC}"
 }
 
 print_success() {
@@ -57,17 +58,7 @@ print_warning() {
 
 # Check if we're in non-interactive mode
 is_non_interactive() {
-    # Check if we have command line arguments (set during main function)
     [ "${NON_INTERACTIVE_MODE:-false}" = "true" ]
-}
-
-# Update SESSION_ID from API response if present
-update_session_from_response() {
-    local response="$1"
-    new_session_id=$(echo "$response" | grep -o '"sessionId":"[^"]*' | cut -d'"' -f4)
-    if [ -n "$new_session_id" ]; then
-        SESSION_ID="$new_session_id"
-    fi
 }
 
 # Generic function for displaying content with save hint
@@ -103,7 +94,7 @@ display_content_with_save_hint() {
     content_size=$(echo -n "$content" | wc -c)
     content_lines=$(echo "$content" | wc -l)
     echo -e "\n${DIM}Total: ${content_lines} lines, ${content_size} bytes${NC}"
-    echo -e "${YELLOW}Press Ctrl+R to save to file${NC}"
+    echo -e "${YELLOW}Type 'save <filename>' to save to file${NC}"
     
     return 0
 }
@@ -120,19 +111,13 @@ show_error_details() {
     fi
 }
 
-# API request function with session support
+# API request function
 api_request() {
     local method=$1
     local endpoint=$2
     local data=$3
-    local query_params=$4
     
     local url="${API_BASE_URL}${endpoint}"
-    
-    # Add query parameters if provided
-    if [ -n "$query_params" ]; then
-        url="${url}?${query_params}"
-    fi
     
     # Show verbose curl command if verbose mode is enabled
     if [ "$VERBOSE" = true ]; then
@@ -161,18 +146,7 @@ api_request() {
     # Show verbose response if verbose mode is enabled
     if [ "$VERBOSE" = true ]; then
         echo -e "${DIM}← HTTP $http_code${NC}" >&2
-        # Filter out stack trace from error responses for cleaner output
-        filtered_response=$(echo "$response" | python3 -c "
-import sys, json
-try:
-    data = json.load(sys.stdin)
-    if 'details' in data:
-        del data['details']
-    print(json.dumps(data))
-except:
-    print(sys.stdin.read().strip())
-" 2>/dev/null || echo "$response")
-        echo -e "${DIM}← ${filtered_response}${NC}" >&2
+        echo -e "${DIM}← ${response}${NC}" >&2
     fi
     
     # Check for curl errors
@@ -191,15 +165,22 @@ except:
     echo "$response"
 }
 
-# Session-aware API request - adds sessionId to request body
-session_request() {
+# Browser-aware API request
+browser_request() {
     local method=$1
-    local endpoint=$2
+    local action=$2
     local extra_data=$3
     
+    if [ -z "$CURRENT_BROWSER" ]; then
+        print_error "No browser selected. Use 'create <name>' or 'use <name>'"
+        return 1
+    fi
+    
+    local endpoint="/browsers/$CURRENT_BROWSER/$action"
+    
     local data="{}"
-    if [ -n "$SESSION_ID" ]; then
-        data="{\"sessionId\":\"$SESSION_ID\""
+    if [ -n "$CURRENT_TAB" ]; then
+        data="{\"tabId\":\"$CURRENT_TAB\""
         if [ -n "$extra_data" ]; then
             # Remove the opening brace from extra_data and merge
             extra_data_content=$(echo "$extra_data" | sed 's/^{//')
@@ -207,10 +188,8 @@ session_request() {
         else
             data="${data}}"
         fi
-    else
-        if [ -n "$extra_data" ]; then
-            data="$extra_data"
-        fi
+    elif [ -n "$extra_data" ]; then
+        data="$extra_data"
     fi
     
     api_request "$method" "$endpoint" "$data"
@@ -218,1483 +197,688 @@ session_request() {
 
 # Command implementations
 cmd_help() {
-    echo -e "${BOLD}${CYAN}Available Commands (Session-Based):${NC}"
+    echo -e "${BOLD}${CYAN}Multi-Browser API Commands:${NC}"
     echo
-    echo -e "${BOLD}Session Management:${NC}"
-    echo -e "  ${CYAN}sessions${NC}      - List all active sessions"
-    echo -e "  ${CYAN}session${NC} <id>  - Switch to session (or set sessionId for next commands)"
-    echo -e "  ${CYAN}close${NC} [sessionId]    - Close current session or specified session"
-    echo -e "  ${CYAN}close_all${NC}      - Close all active sessions"
+    echo -e "${BOLD}Browser Management:${NC}"
+    echo -e "  ${CYAN}create${NC} <name> [config]     - Create new browser instance"
+    echo -e "  ${CYAN}browsers${NC}                   - List all browsers"
+    echo -e "  ${CYAN}use${NC} <name>                 - Switch to browser"
+    echo -e "  ${CYAN}delete${NC} <name>              - Delete browser"
+    echo -e "  ${CYAN}restart${NC} [name]             - Restart browser"
+    echo -e "  ${CYAN}clear_data${NC} [name]          - Clear browser data"
+    echo -e "  ${CYAN}status${NC} [name]              - Get browser status"
     echo
-    echo -e "${BOLD}Navigation (Auto-creates session if none):${NC}"
-    # echo -e "  ${CYAN}navigate${NC} <url> [sessionId] - Navigate to URL"
-    echo -e "  ${CYAN}nav${NC} <url> [sessionId]      - Navigate to URL"
-    echo -e "  ${CYAN}open${NC} <url>                 - Create new session and navigate to URL"
-    # echo -e "  ${CYAN}scrollDown${NC} [px] [sessionId] - Scroll down (default 500px)"
-    # echo -e "  ${CYAN}scrollUp${NC} [px] [sessionId]   - Scroll up (default 500px)"
-    echo -e "  ${CYAN}sd${NC} [px] [sessionId]        - Scroll down (default 500px)"
-    echo -e "  ${CYAN}su${NC} [px] [sessionId]        - Scroll up (default 500px)"
-    echo -e "  ${CYAN}back${NC} [sessionId]           - Go back in browser history"
-    echo -e "  ${CYAN}forward${NC} [sessionId]        - Go forward in browser history"
+    echo -e "${BOLD}Tab Management:${NC}"
+    echo -e "  ${CYAN}tabs${NC}                       - List tabs in current browser"
+    echo -e "  ${CYAN}tab${NC} <id>                   - Switch to tab"
+    echo -e "  ${CYAN}newtab${NC} [id] [url]          - Create new tab"
+    echo -e "  ${CYAN}closetab${NC} [id]              - Close tab"
+    echo -e "  ${CYAN}closealltabs${NC}               - Close all tabs"
+    echo
+    echo -e "${BOLD}Navigation:${NC}"
+    echo -e "  ${CYAN}nav${NC} <url>                  - Navigate to URL"
+    echo -e "  ${CYAN}back${NC}                       - Go back"
+    echo -e "  ${CYAN}forward${NC}                    - Go forward"
+    echo -e "  ${CYAN}sd${NC} [pixels]                - Scroll down"
+    echo -e "  ${CYAN}su${NC} [pixels]                - Scroll up"
+    echo -e "  ${CYAN}search${NC} <query> [engine]    - Search"
     echo
     echo -e "${BOLD}Interaction:${NC}"
-    echo -e "  ${CYAN}click${NC} <selector> [sessionId]  - Click element by selector"
-    echo -e "  ${CYAN}click_at${NC} <x> <y> [sessionId]   - Click at viewport coordinates"
-    echo -e "  ${CYAN}click_screen${NC} <x> <y>          - Click at screen coordinates (system)"
-    echo -e "  ${CYAN}click_overlay${NC} <num> [sessionId] - Click overlay element by number"
-    echo -e "  ${CYAN}type${NC} <text> [sessionId]        - Type text with emulation"
-    echo -e "  ${CYAN}key${NC} <keys> [sessionId]         - Press key combination"
-    echo -e "  ${CYAN}screenshot${NC} [file] [sessionId]  - Take screenshot"
-    echo -e "  ${CYAN}ss${NC} [file] [sessionId]         - Shortcut for screenshot"
-    echo -e "  ${CYAN}overlay${NC} [on|off] [sessionId]  - Toggle element overlay"
+    echo -e "  ${CYAN}click${NC} <x> <y>              - Click at viewport coordinates"
+    echo -e "  ${CYAN}clickel${NC} <selector>         - Click element"
+    echo -e "  ${CYAN}clicklink${NC} <text>           - Click link by text"
+    echo -e "  ${CYAN}clickover${NC} <label>          - Click overlay label"
+    echo -e "  ${CYAN}type${NC} <text>                - Type text"
+    echo -e "  ${CYAN}key${NC} <key>                  - Press key"
     echo
-    echo -e "${BOLD}Content:${NC}"
-    echo -e "  ${CYAN}html${NC} [selector] [sessionId]   - Get HTML content"
-    echo -e "  ${CYAN}markdown${NC} [sel] [sessionId]    - Get Markdown content"
-    echo -e "  ${CYAN}text${NC} [selector] [sessionId]   - Get text content"
-    echo -e "  ${CYAN}links${NC} [selector] [sessionId]  - Get links in markdown format"
-    echo -e "  ${CYAN}metadata${NC} [sessionId]          - Get page metadata"
-    echo
-    echo -e "${BOLD}Search:${NC}"
-    echo -e "  ${CYAN}search${NC} <query> [engine] [sessionId] - Search using Google, DuckDuckGo, or Bing"
+    echo -e "${BOLD}Content Extraction:${NC}"
+    echo -e "  ${CYAN}html${NC} [selector]            - Get HTML"
+    echo -e "  ${CYAN}md${NC}                         - Get markdown"
+    echo -e "  ${CYAN}text${NC}                       - Get text"
+    echo -e "  ${CYAN}links${NC}                      - Get links"
+    echo -e "  ${CYAN}meta${NC}                       - Get metadata"
+    echo -e "  ${CYAN}ss${NC} [filename]              - Take screenshot"
+    echo -e "  ${CYAN}overlay${NC}                    - Get overlay screenshot"
     echo
     echo -e "${BOLD}System Control:${NC}"
-    echo -e "  ${CYAN}sys_move${NC} <x> <y>   - Move sys mouse"
-    echo -e "  ${CYAN}sys_click${NC} [x] [y]  - Click sys mouse"
-    echo -e "  ${CYAN}sys_type${NC} <text>    - Type text"
-    echo -e "  ${CYAN}sys_key${NC} <keys>     - Press key combination"
-    echo -e "  ${CYAN}sys_pos${NC}            - Get mouse position"
-    echo -e "  ${CYAN}sys_screen${NC} [size]  - Get/set screen (e.g., 1920x1080)"
+    echo -e "  ${CYAN}sysmove${NC} <x> <y>            - Move system mouse"
+    echo -e "  ${CYAN}sysclick${NC} <x> <y>           - Click system mouse"
+    echo -e "  ${CYAN}systype${NC} <text>             - Type at system level"
+    echo -e "  ${CYAN}syskey${NC} <key>               - Press system key"
+    echo -e "  ${CYAN}sysscreen${NC}                  - Take system screenshot"
     echo
-    echo -e "${BOLD}System:${NC}"
-    echo -e "  ${CYAN}status${NC}        - API and session status"
-    echo -e "  ${CYAN}restart${NC}       - Restart browser"
-    echo -e "  ${CYAN}clear_cache${NC}    - Clear browser cache, cookies, and storage"
-    echo -e "  ${CYAN}verbose${NC}       - Toggle verbose mode"
-    echo -e "  ${CYAN}clear${NC}         - Clear screen"
-    echo -e "  ${CYAN}exit${NC}          - Exit CLI"
-    echo -e "  ${CYAN}quit${NC}          - Exit CLI"
-    echo -e "  ${CYAN}help${NC}          - Show this help"
-    echo -e "  ${CYAN}?${NC}             - Show this help"
+    echo -e "${BOLD}Utilities:${NC}"
+    echo -e "  ${CYAN}save${NC} <filename>            - Save last content to file"
+    echo -e "  ${CYAN}verbose${NC}                    - Toggle verbose mode"
+    echo -e "  ${CYAN}clear${NC}                      - Clear screen"
+    echo -e "  ${CYAN}help${NC}                       - Show this help"
+    echo -e "  ${CYAN}exit${NC}                       - Exit CLI"
     echo
-    echo -e "${DIM}Note: Commands automatically create sessions. Each command returns sessionId.${NC}"
-    echo -e "${DIM}Tip: Press TAB for command completion or Ctrl+R to save content${NC}"
+    echo -e "${DIM}Current browser: ${CURRENT_BROWSER:-none}${NC}"
+    echo -e "${DIM}Current tab: ${CURRENT_TAB:-active}${NC}"
 }
 
-cmd_list_sessions() {
-    response=$(api_request "GET" "/sessions")
+# Browser Management Commands
+cmd_create_browser() {
+    local name=$1
+    local config=$2
     
-    if echo "$response" | grep -q '"success":true'; then
-        total=$(echo "$response" | grep -o '"total":[0-9]*' | cut -d':' -f2 || echo "0")
-        echo -e "Sessions: ${GREEN}$total${NC}"
-        
-        # Parse and display sessions
-        echo "$response" | grep -o '"id":"[^"]*' | cut -d'"' -f4 | while read -r session; do
-            if [ "$session" = "$SESSION_ID" ]; then
-                echo -e "  ${GREEN}→${NC} $session ${YELLOW}(current)${NC}"
-            else
-                echo -e "    $session"
-            fi
-        done
-    else
-        print_error "Failed to list sessions"
-        show_error_details "$response"
-    fi
-}
-
-cmd_use_session() {
-    local session_id=$1
-    
-    if [ -z "$session_id" ]; then
-        # No argument provided - create a new session
-        print_info "Creating new session..."
-        
-        # Create session by navigating without specifying sessionId (auto-create)
-        local data="{\"url\":\"https://example.com\"}"
-        response=$(api_request "POST" "/navigate" "$data")
-        
-        if echo "$response" | grep -q '"success":true'; then
-            new_session_id=$(echo "$response" | grep -o '"sessionId":"[^"]*' | cut -d'"' -f4)
-            if [ -n "$new_session_id" ]; then
-                SESSION_ID="$new_session_id"
-                print_success "Created new session: $SESSION_ID"
-            else
-                print_error "Failed to extract session ID from response"
-                show_error_details "$response"
-            fi
-        else
-            print_error "Failed to create new session"
-            show_error_details "$response"
-        fi
-        return
+    if [ -z "$name" ]; then
+        print_error "Usage: create <name> [config]"
+        return 1
     fi
     
-    # Check if session exists first
-    response=$(api_request "GET" "/sessions/$session_id")
-    
-    if echo "$response" | grep -q '"success":true'; then
-        # Session exists, switch to it
-        SESSION_ID="$session_id"
-        print_success "Switched to session: $SESSION_ID"
-    else
-        # Session doesn't exist, create it
-        print_info "Session $session_id not found, creating it..."
-        local data="{\"url\":\"data:text/html,<html><body>Session $session_id</body></html>\",\"sessionId\":\"$session_id\"}"
-        response=$(api_request "POST" "/navigate" "$data")
-        
-        if echo "$response" | grep -q '"success":true'; then
-            new_session_id=$(echo "$response" | grep -o '"sessionId":"[^"]*' | cut -d'"' -f4)
-            if [ -n "$new_session_id" ]; then
-                SESSION_ID="$new_session_id"
-            else
-                SESSION_ID="$session_id"
-            fi
-            print_success "Created and switched to session: $SESSION_ID"
-        else
-            print_error "Failed to create session $session_id"
-            show_error_details "$response"
-        fi
-    fi
-}
-
-cmd_close_session() {
-    local session_id=${1:-$SESSION_ID}
-    
-    if [ -z "$session_id" ]; then
-        print_error "No session specified and no current session"
-        return
-    fi
-    
-    print_info "Closing session $session_id..."
-    response=$(api_request "DELETE" "/sessions/$session_id")
-    
-    if echo "$response" | grep -q '"success":true'; then
-        print_success "Session closed: $session_id"
-        # Clear current session if we closed it
-        if [ "$session_id" = "$SESSION_ID" ]; then
-            SESSION_ID=""
-        fi
-    else
-        print_error "Failed to close session $session_id"
-        show_error_details "$response"
-    fi
-}
-
-cmd_close_all_sessions() {
-    print_info "Getting list of all sessions..."
-    response=$(api_request "GET" "/sessions")
-    
-    if ! echo "$response" | grep -q '"success":true'; then
-        print_error "Failed to get session list"
-        show_error_details "$response"
-        return
-    fi
-    
-    # Extract session IDs
-    session_ids=$(echo "$response" | grep -o '"id":"[^"]*' | cut -d'"' -f4)
-    
-    if [ -z "$session_ids" ]; then
-        print_info "No active sessions to close"
-        return
-    fi
-    
-    total_sessions=$(echo "$session_ids" | wc -l)
-    print_info "Closing $total_sessions sessions..."
-    
-    closed_count=0
-    failed_count=0
-    
-    while IFS= read -r session_id; do
-        if [ -n "$session_id" ]; then
-            response=$(api_request "DELETE" "/sessions/$session_id")
-            if echo "$response" | grep -q '"success":true'; then
-                closed_count=$((closed_count + 1))
-                print_success "Closed session: $session_id"
-            else
-                failed_count=$((failed_count + 1))
-                print_error "Failed to close session: $session_id"
-            fi
-        fi
-    done <<< "$session_ids"
-    
-    # Clear current session
-    SESSION_ID=""
-    
-    if [ $failed_count -eq 0 ]; then
-        print_success "Successfully closed all $closed_count sessions"
-    else
-        print_warning "Closed $closed_count sessions, failed to close $failed_count sessions"
-    fi
-}
-
-cmd_navigate() {
-    local url=$1
-    local session_id=${2:-$SESSION_ID}
-    
-    if [ -z "$url" ]; then
-        echo -e "${YELLOW}Usage: navigate <url> [sessionId]${NC}"
-        return
-    fi
-    
-    # Escape URL for JSON
-    url=$(echo "$url" | sed 's/\\/\\\\/g' | sed 's/"/\\"/g')
-    local data="{\"url\":\"$url\""
-    
-    if [ -n "$session_id" ]; then
-        data="${data},\"sessionId\":\"$session_id\"}"
-    else
-        data="${data}}"
-    fi
-    
-    response=$(api_request "POST" "/navigate" "$data")
-    
-    if echo "$response" | grep -q '"success":true'; then
-        # Extract and update session ID
-        new_session_id=$(echo "$response" | grep -o '"sessionId":"[^"]*' | cut -d'"' -f4)
-        if [ -n "$new_session_id" ]; then
-            SESSION_ID="$new_session_id"
-        fi
-        print_success "→ $url (session: $SESSION_ID)"
-    else
-        print_error "Navigation failed"
-        show_error_details "$response"
-    fi
-}
-
-cmd_open() {
-    local url=$1
-    
-    if [ -z "$url" ]; then
-        echo -e "${YELLOW}Usage: open <url>${NC}"
-        echo -e "${DIM}Creates a new session and navigates to the URL${NC}"
-        return
-    fi
-    
-    print_info "Creating new session and navigating to $url..."
-    
-    # Generate a unique session ID
-    local session_id="sess_$(date +%s | tail -c 6)$(shuf -i 100-999 -n 1)"
-    
-    # Escape URL for JSON
-    url=$(echo "$url" | sed 's/\\/\\\\/g' | sed 's/"/\\"/g')
-    local data="{\"url\":\"$url\",\"sessionId\":\"$session_id\"}"
-    
-    response=$(api_request "POST" "/navigate" "$data")
-    
-    if echo "$response" | grep -q '"success":true'; then
-        # Extract and update session ID
-        new_session_id=$(echo "$response" | grep -o '"sessionId":"[^"]*' | cut -d'"' -f4)
-        if [ -n "$new_session_id" ]; then
-            SESSION_ID="$new_session_id"
-        else
-            SESSION_ID="$session_id"
-        fi
-        print_success "→ $url (new session: $SESSION_ID)"
-    else
-        print_error "Failed to open URL in new session"
-        show_error_details "$response"
-    fi
-}
-
-cmd_scroll() {
-    local direction=$1
-    local amount=${2:-500}
-    local session_id=${3:-$SESSION_ID}
-    
-    local endpoint="/scroll/${direction}"  # Use new endpoint format
-    local data="{\"amount\":$amount"
-    
-    if [ -n "$session_id" ]; then
-        data="${data},\"sessionId\":\"$session_id\"}"
-    else
-        data="${data}}"
-    fi
-    
-    response=$(api_request "POST" "$endpoint" "$data")
-    
-    if echo "$response" | grep -q '"success":true'; then
-        # Update session ID
-        new_session_id=$(echo "$response" | grep -o '"sessionId":"[^"]*' | cut -d'"' -f4)
-        if [ -n "$new_session_id" ]; then
-            SESSION_ID="$new_session_id"
-        fi
-        print_success "Scroll $direction ${amount}px (session: $SESSION_ID)"
-    else
-        print_error "Scroll failed"
-        show_error_details "$response"
-    fi
-}
-
-cmd_back() {
-    local session_id=${1:-$SESSION_ID}
-    
-    local data="{}"
-
-    if [ -n "$session_id" ]; then
-        data="{\"sessionId\":\"$session_id\"}"
-    fi
-    
-    response=$(api_request "POST" "/back" "$data")
-    
-    if echo "$response" | grep -q '"success":true'; then
-        # Update session ID
-        new_session_id=$(echo "$response" | grep -o '"sessionId":"[^"]*' | cut -d'"' -f4)
-        if [ -n "$new_session_id" ]; then
-            SESSION_ID="$new_session_id"
-        fi
-        
-        # Extract current URL if available
-        current_url=$(echo "$response" | grep -o '"url":"[^"]*' | cut -d'"' -f4)
-        if [ -n "$current_url" ]; then
-            print_success "← Back to: $current_url (session: $SESSION_ID)"
-        else
-            print_success "← Navigated back (session: $SESSION_ID)"
-        fi
-    else
-        print_error "Back navigation failed"
-        show_error_details "$response"
-    fi
-}
-
-cmd_forward() {
-    local session_id=${1:-$SESSION_ID}
-    
-    local data="{"
-    if [ -n "$session_id" ]; then
-        data="${data}\"sessionId\":\"$session_id\"}"
+    local data="{\"name\":\"$name\""
+    if [ -n "$config" ]; then
+        data="${data},\"config\":$config"
     fi
     data="${data}}"
     
-    response=$(api_request "POST" "/forward" "$data")
+    response=$(api_request "POST" "/browsers" "$data")
     
-    if echo "$response" | grep -q '"success":true'; then
-        # Update session ID
-        new_session_id=$(echo "$response" | grep -o '"sessionId":"[^"]*' | cut -d'"' -f4)
-        if [ -n "$new_session_id" ]; then
-            SESSION_ID="$new_session_id"
-        fi
-        
-        # Extract current URL if available
-        current_url=$(echo "$response" | grep -o '"url":"[^"]*' | cut -d'"' -f4)
-        if [ -n "$current_url" ]; then
-            print_success "→ Forward to: $current_url (session: $SESSION_ID)"
-        else
-            print_success "→ Navigated forward (session: $SESSION_ID)"
-        fi
+    if echo "$response" | grep -q '"browserId"'; then
+        print_success "Created browser: $name"
+        CURRENT_BROWSER="$name"
+        CURRENT_TAB=""
+        echo -e "${CYAN}Switched to browser: $name${NC}"
     else
-        print_error "Forward navigation failed"
         show_error_details "$response"
     fi
 }
 
-cmd_click() {
-    local input=$1
-    local session_id=${2:-$SESSION_ID}
+cmd_list_browsers() {
+    response=$(api_request "GET" "/browsers")
     
-    if [ -z "$input" ]; then
-        echo -e "${YELLOW}Usage: click <target> [sessionId]${NC}"
-        echo -e "${DIM}  Single digit (1-9): click overlay element${NC}"
-        echo -e "${DIM}  Coordinates (x,y): click at pixel position${NC}"  
-        echo -e "${DIM}  CSS selector: click element by selector${NC}"
-        echo -e "${DIM}  Text: search for link containing text${NC}"
-        return
-    fi
-    
-    # Determine click type based on input format
-    
-    # 1. Check if it's a single digit (overlay click)
-    if [[ "$input" =~ ^[0-9]+$ ]] && [ ${#input} -le 2 ]; then
-        cmd_click_overlay "$input" "$session_id"
-        return
-    fi
-    
-    # 2. Check if it's coordinates (x,y format)
-    if [[ "$input" =~ ^[0-9]+,[0-9]+$ ]]; then
-        local x="${input%,*}"
-        local y="${input#*,}"
-        cmd_click_at "$x" "$y" "$session_id"
-        return
-    fi
-    
-    # 3. Check if it's a CSS selector (contains CSS selector characters or looks like HTML tag)
-    if [[ "$input" =~ [\#\.\[\]:] ]] || [[ "$input" =~ ^[a-z][a-z0-9]*$ ]]; then
-        # Looks like a CSS selector, use clickElement
-        local data="{\"selector\":\"$input\""
-        if [ -n "$session_id" ]; then
-            data="${data},\"sessionId\":\"$session_id\"}"
-        else
-            data="${data}}"
-        fi
+    if echo "$response" | grep -q '"browsers"'; then
+        echo -e "${BOLD}Active Browsers:${NC}"
         
-        response=$(api_request "POST" "/click/element" "$data")
-        
-        if echo "$response" | grep -q '"success":true'; then
-            new_session_id=$(echo "$response" | grep -o '"sessionId":"[^"]*' | cut -d'"' -f4)
-            if [ -n "$new_session_id" ]; then
-                SESSION_ID="$new_session_id"
-            fi
-            print_success "Clicked element: $input (session: $SESSION_ID)"
-        else
-            print_error "Click element failed"
-            show_error_details "$response"
-        fi
-        return
-    fi
-    
-    # 4. Default: treat as link text, create a selector for it
-    local link_selector="a:contains('$input')"
-    local data="{\"selector\":\"$link_selector\""
-    if [ -n "$session_id" ]; then
-        data="${data},\"sessionId\":\"$session_id\"}"
+        # Parse JSON and display browsers
+        echo "$response" | python3 -c "
+import sys, json
+try:
+    data = json.load(sys.stdin)
+    for browser in data.get('browsers', []):
+        marker = '→' if browser['browserId'] == '$CURRENT_BROWSER' else ' '
+        print(f\"  {marker} {browser['browserId']} - {browser.get('status', 'unknown')} - {browser.get('tabs', 0)} tabs\")
+except:
+    print('Error parsing response')
+" 2>/dev/null || echo "$response"
     else
-        data="${data}}"
-    fi
-    
-    response=$(api_request "POST" "/click/element" "$data")
-    
-    if echo "$response" | grep -q '"success":true'; then
-        new_session_id=$(echo "$response" | grep -o '"sessionId":"[^"]*' | cut -d'"' -f4)
-        if [ -n "$new_session_id" ]; then
-            SESSION_ID="$new_session_id"
-        fi
-        print_success "Clicked link: $input (session: $SESSION_ID)"
-    else
-        # If link search fails, try generic element containing text
-        local text_selector="*:contains('$input')"
-        local fallback_data="{\"selector\":\"$text_selector\""
-        if [ -n "$session_id" ]; then
-            fallback_data="${fallback_data},\"sessionId\":\"$session_id\"}"
-        else
-            fallback_data="${fallback_data}}"
-        fi
-        
-        fallback_response=$(api_request "POST" "/click/element" "$fallback_data")
-        
-        if echo "$fallback_response" | grep -q '"success":true'; then
-            new_session_id=$(echo "$fallback_response" | grep -o '"sessionId":"[^"]*' | cut -d'"' -f4)
-            if [ -n "$new_session_id" ]; then
-                SESSION_ID="$new_session_id"
-            fi
-            print_success "Clicked element containing: $input (session: $SESSION_ID)"
-        else
-            print_error "Click failed - could not find element with text: $input"
-            show_error_details "$response"
-        fi
+        show_error_details "$response"
     fi
 }
 
-cmd_click_at() {
+cmd_use_browser() {
+    local name=$1
+    
+    if [ -z "$name" ]; then
+        print_error "Usage: use <browser-name>"
+        return 1
+    fi
+    
+    # Check if browser exists
+    response=$(api_request "GET" "/browsers/$name")
+    
+    if echo "$response" | grep -q '"browserId"'; then
+        CURRENT_BROWSER="$name"
+        CURRENT_TAB=""
+        print_success "Switched to browser: $name"
+    else
+        print_error "Browser '$name' not found"
+    fi
+}
+
+cmd_delete_browser() {
+    local name=${1:-$CURRENT_BROWSER}
+    
+    if [ -z "$name" ]; then
+        print_error "Usage: delete <browser-name>"
+        return 1
+    fi
+    
+    response=$(api_request "DELETE" "/browsers/$name")
+    
+    if echo "$response" | grep -q '"message"'; then
+        print_success "Deleted browser: $name"
+        if [ "$name" = "$CURRENT_BROWSER" ]; then
+            CURRENT_BROWSER=""
+            CURRENT_TAB=""
+        fi
+    else
+        show_error_details "$response"
+    fi
+}
+
+# Tab Management Commands
+cmd_list_tabs() {
+    if [ -z "$CURRENT_BROWSER" ]; then
+        print_error "No browser selected. Use 'use <name>'"
+        return 1
+    fi
+    
+    response=$(api_request "GET" "/browsers/$CURRENT_BROWSER/tabs")
+    
+    if echo "$response" | grep -q '"tabs"'; then
+        echo -e "${BOLD}Tabs in $CURRENT_BROWSER:${NC}"
+        
+        # Parse and display tabs
+        echo "$response" | python3 -c "
+import sys, json
+try:
+    data = json.load(sys.stdin)
+    for tab in data.get('tabs', []):
+        active = '●' if tab.get('active') else '○'
+        marker = '→' if tab['tabId'] == '$CURRENT_TAB' else ' '
+        print(f\"  {marker} {active} {tab['tabId']} - {tab.get('title', 'Untitled')[:50]}\")
+except:
+    print('Error parsing response')
+" 2>/dev/null || echo "$response"
+    else
+        show_error_details "$response"
+    fi
+}
+
+cmd_new_tab() {
+    local tab_id=$1
+    local url=$2
+    
+    local data="{}"
+    if [ -n "$tab_id" ]; then
+        data="{\"tabId\":\"$tab_id\""
+        if [ -n "$url" ]; then
+            data="${data},\"url\":\"$url\"}"
+        else
+            data="${data}}"
+        fi
+    elif [ -n "$url" ]; then
+        data="{\"url\":\"$url\"}"
+    fi
+    
+    response=$(browser_request "POST" "tabs" "$data")
+    
+    if echo "$response" | grep -q '"tabId"'; then
+        tab_id=$(echo "$response" | grep -o '"tabId":"[^"]*' | cut -d'"' -f4)
+        print_success "Created tab: $tab_id"
+        CURRENT_TAB="$tab_id"
+    else
+        show_error_details "$response"
+    fi
+}
+
+cmd_use_tab() {
+    local tab_id=$1
+    
+    if [ -z "$tab_id" ]; then
+        CURRENT_TAB=""
+        print_info "Switched to active tab"
+        return 0
+    fi
+    
+    CURRENT_TAB="$tab_id"
+    print_success "Switched to tab: $tab_id"
+}
+
+# Navigation Commands
+cmd_navigate() {
+    local url=$1
+    
+    if [ -z "$url" ]; then
+        print_error "Usage: nav <url>"
+        return 1
+    fi
+    
+    response=$(browser_request "POST" "navigate" "{\"url\":\"$url\"}")
+    
+    if echo "$response" | grep -q '"url"'; then
+        print_success "Navigated to: $url"
+    else
+        show_error_details "$response"
+    fi
+}
+
+cmd_scroll_down() {
+    local pixels=${1:-500}
+    
+    response=$(browser_request "POST" "scroll/down" "{\"pixels\":$pixels}")
+    
+    if echo "$response" | grep -q '"scrollPosition"'; then
+        print_success "Scrolled down $pixels pixels"
+    else
+        show_error_details "$response"
+    fi
+}
+
+cmd_scroll_up() {
+    local pixels=${1:-500}
+    
+    response=$(browser_request "POST" "scroll/up" "{\"pixels\":$pixels}")
+    
+    if echo "$response" | grep -q '"scrollPosition"'; then
+        print_success "Scrolled up $pixels pixels"
+    else
+        show_error_details "$response"
+    fi
+}
+
+# Interaction Commands
+cmd_click() {
     local x=$1
     local y=$2
-    local session_id=${3:-$SESSION_ID}
     
     if [ -z "$x" ] || [ -z "$y" ]; then
-        echo -e "${YELLOW}Usage: click_at <x> <y> [sessionId]${NC}"
-        return
+        print_error "Usage: click <x> <y>"
+        return 1
     fi
     
-    print_info "Clicking at ($x, $y)..."
-    local data="{\"x\":$x,\"y\":$y"
+    response=$(browser_request "POST" "click/viewport" "{\"x\":$x,\"y\":$y}")
     
-    if [ -n "$session_id" ]; then
-        data="${data},\"sessionId\":\"$session_id\"}"
+    if echo "$response" | grep -q '"clicked"'; then
+        print_success "Clicked at ($x, $y)"
     else
-        data="${data}}"
+        show_error_details "$response"
+    fi
+}
+
+cmd_type() {
+    local text="$*"
+    
+    if [ -z "$text" ]; then
+        print_error "Usage: type <text>"
+        return 1
     fi
     
-    response=$(api_request "POST" "/click/viewport" "$data")
+    # Escape quotes in text
+    text=$(echo "$text" | sed 's/"/\\"/g')
     
-    if echo "$response" | grep -q '"success":true'; then
-        # Update session ID
-        new_session_id=$(echo "$response" | grep -o '"sessionId":"[^"]*' | cut -d'"' -f4)
-        if [ -n "$new_session_id" ]; then
-            SESSION_ID="$new_session_id"
-        fi
-        print_success "Clicked at coordinates (session: $SESSION_ID)"
+    response=$(browser_request "POST" "type" "{\"text\":\"$text\"}")
+    
+    if echo "$response" | grep -q '"typed"'; then
+        print_success "Typed text"
     else
-        print_error "Click failed"
+        show_error_details "$response"
+    fi
+}
+
+cmd_key() {
+    local key=$1
+    
+    if [ -z "$key" ]; then
+        print_error "Usage: key <key>"
+        return 1
+    fi
+    
+    response=$(browser_request "POST" "key" "{\"key\":\"$key\"}")
+    
+    if echo "$response" | grep -q '"key"'; then
+        print_success "Pressed: $key"
+    else
+        show_error_details "$response"
+    fi
+}
+
+# Content Extraction Commands
+cmd_get_html() {
+    local selector=$1
+    
+    local data="{}"
+    if [ -n "$selector" ]; then
+        data="{\"selector\":\"$selector\"}"
+    fi
+    
+    response=$(browser_request "POST" "get/html" "$data")
+    
+    if echo "$response" | grep -q '"html"'; then
+        html=$(echo "$response" | python3 -c "import sys, json; print(json.load(sys.stdin)['html'])" 2>/dev/null)
+        display_content_with_save_hint "$html" "page.html" "html"
+    else
+        show_error_details "$response"
+    fi
+}
+
+cmd_get_markdown() {
+    response=$(browser_request "POST" "get/markdown" "{}")
+    
+    if echo "$response" | grep -q '"markdown"'; then
+        markdown=$(echo "$response" | python3 -c "import sys, json; print(json.load(sys.stdin)['markdown'])" 2>/dev/null)
+        display_content_with_save_hint "$markdown" "page.md" "markdown"
+    else
         show_error_details "$response"
     fi
 }
 
 cmd_screenshot() {
-    local arg1="$1"
-    local arg2="$2"
-    local custom_filename=""
-    local session_id=""
-    local fullpage="false"
+    local filename=$1
     
-    # Parse arguments - could be [filename] [sessionId] or [sessionId] only
-    if [[ "$arg1" =~ ^sess_ ]]; then
-        # First arg is sessionId
-        session_id="$arg1"
-        custom_filename="$arg2"
-    else
-        # First arg is filename (or empty)
-        custom_filename="$arg1"
-        if [[ "$arg2" =~ ^sess_ ]]; then
-            session_id="$arg2"
-        fi
-    fi
+    response=$(browser_request "POST" "screenshot" "{}")
     
-    # Use current session if no session specified
-    session_id=${session_id:-$SESSION_ID}
-    
-    local data="{\"fullPage\":$fullpage"
-    if [ -n "$session_id" ]; then
-        data="${data},\"sessionId\":\"$session_id\"}"
-    else
-        data="${data}}"
-    fi
-    
-    response=$(api_request "POST" "/screenshot" "$data")
-    
-    if echo "$response" | grep -q '"screenshot":"data:image'; then
-        # Update session ID
-        new_session_id=$(echo "$response" | grep -o '"sessionId":"[^"]*' | cut -d'"' -f4)
-        if [ -n "$new_session_id" ]; then
-            SESSION_ID="$new_session_id"
-        fi
+    if echo "$response" | grep -q '"screenshot"'; then
+        screenshot=$(echo "$response" | python3 -c "import sys, json; print(json.load(sys.stdin)['screenshot'])" 2>/dev/null)
         
-        timestamp=$(date +%Y%m%d_%H%M%S)
-        
-        # Use custom filename if provided, otherwise generate one
-        if [ -n "$custom_filename" ]; then
-            # Add .png extension if not present
-            if [[ ! "$custom_filename" == *".png" ]]; then
-                filename="${custom_filename}.png"
-            else
-                filename="$custom_filename"
-            fi
+        if [ -n "$filename" ]; then
+            # Save directly if filename provided
+            echo "$screenshot" | base64 -d > "$filename" 2>/dev/null || echo "$screenshot" > "$filename"
+            print_success "Screenshot saved to: $filename"
         else
-            filename="screenshot_${timestamp}.png"
-        fi
-        
-        # Extract base64 image data
-        image_data=$(echo "$response" | grep -o '"screenshot":"[^"]*' | cut -d'"' -f4 | cut -d',' -f2)
-        
-        # Store screenshot data for save functionality
-        LAST_CONTENT="$image_data"
-        LAST_SUGGESTED_FILENAME="$filename"
-        
-        if is_non_interactive; then
-            # Non-interactive mode: save automatically and output filename
-            echo "$image_data" | base64 -d > "$filename"
-            echo "$filename"
-        else
-            # Interactive mode: show info and save hint
-            echo -e "\n${CYAN}=== Screenshot Captured ===${NC}"
-            echo -e "${DIM}Type: PNG image"
-            echo -e "Session: $SESSION_ID${NC}"
-            echo -e "${YELLOW}Press Ctrl+R to save screenshot${NC}"
-            print_success "📷 Screenshot ready: $filename"
+            # Store for later saving
+            LAST_CONTENT="$screenshot"
+            LAST_SUGGESTED_FILENAME="screenshot.png"
+            print_success "Screenshot captured (use 'save <filename>' to save)"
         fi
     else
-        print_error "Screenshot failed"
         show_error_details "$response"
     fi
 }
 
-cmd_overlay() {
-    local state=$1
-    local session_id=${2:-$SESSION_ID}
-    local show_value="true"
-    
-    if [ "$state" = "off" ]; then
-        show_value="false"
-    elif [ "$state" = "on" ]; then
-        show_value="true"
-    elif [[ "$state" =~ ^sess_ ]]; then
-        # First argument is session ID
-        session_id="$state"
-        show_value="true"
-    fi
-    
-    local data="{\"show\":$show_value"
-    if [ -n "$session_id" ]; then
-        data="${data},\"sessionId\":\"$session_id\"}"
-    else
-        data="${data}}"
-    fi
-    
-    response=$(api_request "POST" "/overlay" "$data")
-    
-    if echo "$response" | grep -q '"success":true'; then
-        # Update session ID
-        new_session_id=$(echo "$response" | grep -o '"sessionId":"[^"]*' | cut -d'"' -f4)
-        if [ -n "$new_session_id" ]; then
-            SESSION_ID="$new_session_id"
-        fi
-        elements=$(echo "$response" | grep -o '"elementsLabeled":[0-9]*' | cut -d':' -f2 || echo "0")
-        print_success "Overlay updated ($elements elements labeled) (session: $SESSION_ID)"
-    else
-        print_error "Overlay toggle failed"
-        show_error_details "$response"
-    fi
-}
-
-cmd_click_overlay() {
-    local number=$1
-    local session_id=${2:-$SESSION_ID}
-    
-    if [ -z "$number" ]; then
-        echo -e "${YELLOW}Usage: click_overlay <number> [sessionId]${NC}"
-        echo -e "${DIM}Example: click_overlay 1${NC}"
-        return
-    fi
-    
-    print_info "Clicking overlay element $number..."
-    local data="{\"number\":\"$number\""
-    
-    if [ -n "$session_id" ]; then
-        data="${data},\"sessionId\":\"$session_id\"}"
-    else
-        data="${data}}"
-    fi
-    
-    response=$(api_request "POST" "/click/click-overlay" "$data")
-    
-    if echo "$response" | grep -q '"success":true'; then
-        # Update session ID
-        new_session_id=$(echo "$response" | grep -o '"sessionId":"[^"]*' | cut -d'"' -f4)
-        if [ -n "$new_session_id" ]; then
-            SESSION_ID="$new_session_id"
-        fi
-        print_success "Clicked overlay element $number (session: $SESSION_ID)"
-    else
-        print_error "Click overlay failed"
-        show_error_details "$response"
-    fi
-}
-
-cmd_search() {
-    local query="$1"
-    local engine="${2:-google}"
-    local session_id="$3"
-    
-    # Check if second argument is session ID instead of engine
-    if [[ "$engine" =~ ^sess_ ]]; then
-        session_id="$engine"
-        engine="google"
-    fi
-    
-    session_id=${session_id:-$SESSION_ID}
-    
-    if [ -z "$query" ]; then
-        echo -e "${YELLOW}Usage: search <query> [engine] [sessionId]${NC}"
-        echo -e "${DIM}Engines: google (default), duckduckgo, bing${NC}"
-        return
-    fi
-    
-    if ! is_non_interactive; then
-        print_info "Searching for: $query (engine: $engine)..."
-    fi
-    
-    # Escape query for JSON
-    query=$(echo "$query" | sed 's/\\/\\\\/g' | sed 's/"/\\"/g')
-    
-    local data="{\"search\":\"$query\",\"engine\":\"$engine\""
-    if [ -n "$session_id" ]; then
-        data="${data},\"sessionId\":\"$session_id\"}"
-    else
-        data="${data}}"
-    fi
-    
-    response=$(api_request "POST" "/search" "$data")
-    
-    if echo "$response" | grep -q '"success":true'; then
-        # Update session ID
-        new_session_id=$(echo "$response" | grep -o '"sessionId":"[^"]*' | cut -d'"' -f4)
-        if [ -n "$new_session_id" ]; then
-            SESSION_ID="$new_session_id"
-        fi
-        
-        if ! is_non_interactive; then
-            print_success "Search completed (session: $SESSION_ID)"
-        fi
-        
-        # Extract markdown
-        markdown=$(echo "$response" | python3 -c "import sys, json; print(json.load(sys.stdin)['search']['markdown'])" 2>/dev/null)
-        
-        if [ -n "$markdown" ]; then
-            timestamp=$(date +%Y%m%d_%H%M%S)
-            filename="search_${timestamp}.md"
-            display_content_with_save_hint "$markdown" "$filename" "text"
-        else
-            print_error "No results found"
-        fi
-    else
-        print_error "Search failed"
-        show_error_details "$response"
-    fi
-}
-
-cmd_get_content() {
-    local format=$1
-    local selector="$2"
-    local session_id="$3"
-    
-    # Check if selector is actually a session ID
-    if [[ "$selector" =~ ^sess_ ]]; then
-        session_id="$selector"
-        selector=""
-    fi
-    
-    session_id=${session_id:-$SESSION_ID}
-    
-    local endpoint=""
-    case $format in
-        "html") endpoint="/get/html" ;;
-        "markdown") endpoint="/get/markdown" ;;
-        "text") endpoint="/get/text" ;;
-        "links") endpoint="/get/links" ;;
-        "metadata") endpoint="/get/metadata" ;;
-    esac
-    
-    local data="{"
-    if [ -n "$selector" ]; then
-        data="${data}\"selector\":\"$selector\""
-        if [ -n "$session_id" ]; then
-            data="${data},\"sessionId\":\"$session_id\"}"
-        fi
-    else
-        if [ -n "$session_id" ]; then
-            data="${data}\"sessionId\":\"$session_id\""
-        fi
-    fi
-    data="${data}}"
-    
-    response=$(api_request "POST" "$endpoint" "$data")
-    
-    if echo "$response" | grep -q '"success":true'; then
-        # Update session ID
-        new_session_id=$(echo "$response" | grep -o '"sessionId":"[^"]*' | cut -d'"' -f4)
-        if [ -n "$new_session_id" ]; then
-            SESSION_ID="$new_session_id"
-        fi
-        
-        timestamp=$(date +%Y%m%d_%H%M%S)
-        
-        # Determine file extension
-        local file_ext="$format"
-        if [ "$format" = "metadata" ]; then
-            file_ext="json"
-        elif [ "$format" = "links" ]; then
-            file_ext="md"
-        fi
-        
-        filename="content_${timestamp}.${file_ext}"
-        
-        # Extract content based on format
-        local content=""
-        case $format in
-            "html")
-                content=$(echo "$response" | python3 -c "import sys, json; print(json.load(sys.stdin)['html'])" 2>/dev/null)
-                ;;
-            "markdown")
-                content=$(echo "$response" | python3 -c "import sys, json; print(json.load(sys.stdin)['markdown'])" 2>/dev/null)
-                ;;
-            "text")
-                content=$(echo "$response" | python3 -c "import sys, json; print(json.load(sys.stdin)['text'])" 2>/dev/null)
-                ;;
-            "links")
-                content=$(echo "$response" | python3 -c "import sys, json; print(json.load(sys.stdin)['markdown'])" 2>/dev/null)
-                link_count=$(echo "$response" | python3 -c "import sys, json; print(json.load(sys.stdin)['count'])" 2>/dev/null || echo "?")
-                print_info "Found $link_count links (session: $SESSION_ID)"
-                ;;
-            "metadata")
-                content=$(echo "$response" | python3 -c "import sys, json; print(json.dumps(json.load(sys.stdin)['metadata'], indent=2))" 2>/dev/null)
-                ;;
-        esac
-        
-        # Use the generic display function with save hint
-        local content_type="text"
-        if [ "$format" = "metadata" ]; then
-            content_type="json"
-        fi
-        
-        display_content_with_save_hint "$content" "$filename" "$content_type"
-    else
-        print_error "Failed to get content"
-        show_error_details "$response"
-    fi
-}
-
-# System commands remain the same (they don't use sessions)
-cmd_sys_move() {
-    local x=$1
-    local y=$2
-    if [ -z "$x" ] || [ -z "$y" ]; then
-        echo -e "${YELLOW}Usage: sysmove <x> <y>${NC}"
-        return
-    fi
-    
-    print_info "Moving mouse to ($x, $y)..."
-    response=$(api_request "POST" "/system/mouse/move" "{\"x\":$x,\"y\":$y}")
-    
-    if echo "$response" | grep -q '"success":true'; then
-        print_success "Mouse moved"
-    else
-        print_error "Mouse move failed"
-        show_error_details "$response"
-    fi
-}
-
+# System Commands
 cmd_sys_click() {
     local x=$1
     local y=$2
     
-    local data="{\"button\":1,\"clicks\":1"
-    if [ -n "$x" ] && [ -n "$y" ]; then
-        data="${data},\"x\":$x,\"y\":$y"
+    if [ -z "$x" ] || [ -z "$y" ]; then
+        print_error "Usage: sysclick <x> <y>"
+        return 1
     fi
-    data="${data}}"
     
-    print_info "Clicking mouse..."
-    response=$(api_request "POST" "/system/mouse/click" "$data")
+    response=$(api_request "POST" "/system/mouse/click" "{\"x\":$x,\"y\":$y}")
     
-    if echo "$response" | grep -q '"success":true'; then
-        print_success "Mouse clicked"
+    if echo "$response" | grep -q '"clicked"'; then
+        print_success "System clicked at ($x, $y)"
     else
-        print_error "Mouse click failed"
         show_error_details "$response"
     fi
 }
 
 cmd_sys_type() {
     local text="$*"
+    
     if [ -z "$text" ]; then
-        echo -e "${YELLOW}Usage: sys_type <text>${NC}"
-        return
+        print_error "Usage: systype <text>"
+        return 1
     fi
     
-    # Escape special characters for JSON
-    text=$(echo "$text" | sed 's/\\/\\\\/g' | sed 's/"/\\"/g')
+    # Escape quotes in text
+    text=$(echo "$text" | sed 's/"/\\"/g')
     
-    print_info "Typing text..."
     response=$(api_request "POST" "/system/keyboard/type" "{\"text\":\"$text\"}")
     
-    if echo "$response" | grep -q '"success":true'; then
-        print_success "Text typed"
+    if echo "$response" | grep -q '"typed"'; then
+        print_success "System typed text"
     else
-        print_error "Type failed"
         show_error_details "$response"
     fi
 }
 
-cmd_type() {
-    local session_id=""
-    local text=""
+# Utility Commands
+cmd_save() {
+    local filename=$1
     
-    # Parse arguments - last arg might be sessionId if it starts with sess_
-    local args=("$@")
-    local last_arg="${args[-1]}"
+    if [ -z "$filename" ]; then
+        filename="$LAST_SUGGESTED_FILENAME"
+    fi
     
-    if [[ "$last_arg" =~ ^sess_ ]]; then
-        session_id="$last_arg"
-        # Remove last arg and join the rest as text
-        unset 'args[-1]'
-        text="${args[*]}"
+    if [ -z "$LAST_CONTENT" ]; then
+        print_error "No content to save"
+        return 1
+    fi
+    
+    # Check if content is base64 encoded (for screenshots)
+    if [[ "$LAST_CONTENT" == *"data:image"* ]]; then
+        # Extract base64 data and decode
+        echo "$LAST_CONTENT" | sed 's/data:image\/[^;]*;base64,//' | base64 -d > "$filename" 2>/dev/null
     else
-        text="$*"
-        session_id=${SESSION_ID}
+        echo "$LAST_CONTENT" > "$filename"
     fi
     
-    if [ -z "$text" ]; then
-        echo -e "${YELLOW}Usage: type <text> [sessionId]${NC}"
-        echo -e "${DIM}Emulates human typing with random delays${NC}"
-        return
-    fi
-    
-    # Escape special characters for JSON
-    text=$(echo "$text" | sed 's/\\/\\\\/g' | sed 's/"/\\"/g')
-    
-    print_info "Typing text with emulation..."
-    local data="{\"text\":\"$text\",\"emulate\":true"
-    
-    if [ -n "$session_id" ]; then
-        data="${data},\"sessionId\":\"$session_id\"}"
-    else
-        data="${data}}"
-    fi
-    
-    response=$(api_request "POST" "/click/type" "$data")
-    
-    if echo "$response" | grep -q '"success":true'; then
-        print_success "Text typed"
-        update_session_from_response "$response"
-    else
-        print_error "Type failed"
-        show_error_details "$response"
-    fi
-}
-
-cmd_key() {
-    local keys="$1"
-    local session_id=${2:-$SESSION_ID}
-    
-    if [ -z "$keys" ]; then
-        echo -e "${YELLOW}Usage: key <keys> [sessionId]${NC}"
-        echo -e "${DIM}Examples: key Return, key ctrl+c, key Tab${NC}"
-        return
-    fi
-    
-    print_info "Pressing keys: $keys..."
-    local data="{\"keys\":\"$keys\""
-    
-    if [ -n "$session_id" ]; then
-        data="${data},\"sessionId\":\"$session_id\"}"
-    else
-        data="${data}}"
-    fi
-    
-    response=$(api_request "POST" "/click/key" "$data")
-    
-    if echo "$response" | grep -q '"success":true'; then
-        print_success "Keys pressed"
-        update_session_from_response "$response"
-    else
-        print_error "Key press failed"
-        show_error_details "$response"
-    fi
-}
-
-cmd_click_screen() {
-    local x=$1
-    local y=$2
-    
-    if [ -z "$x" ] || [ -z "$y" ]; then
-        echo -e "${YELLOW}Usage: click_screen <x> <y>${NC}"
-        echo -e "${DIM}Click at screen coordinates (system-level)${NC}"
-        return
-    fi
-    
-    print_info "Clicking at screen position ($x, $y)..."
-    response=$(api_request "POST" "/click/screen" "{\"x\":$x,\"y\":$y}")
-    
-    if echo "$response" | grep -q '"success":true'; then
-        print_success "Clicked at screen position"
-    else
-        print_error "Click failed"
-        show_error_details "$response"
-    fi
-}
-
-cmd_sys_key() {
-    local keys=$1
-    if [ -z "$keys" ]; then
-        echo -e "${YELLOW}Usage: syskey <keys>${NC}"
-        echo -e "${DIM}Example: syskey ctrl+c${NC}"
-        return
-    fi
-    
-    print_info "Pressing keys: $keys..."
-    response=$(api_request "POST" "/system/keyboard/key" "{\"keys\":\"$keys\",\"repeat\":1}")
-    
-    if echo "$response" | grep -q '"success\":true'; then
-        print_success "Keys pressed"
-    else
-        print_error "Key press failed"
-        show_error_details "$response"
-    fi
-}
-
-cmd_sys_position() {
-    print_info "Getting mouse position..."
-    response=$(api_request "GET" "/system/mouse/position")
-    
-    if echo "$response" | grep -q '"success":true'; then
-        x=$(echo "$response" | grep -o '"x":[0-9]*' | cut -d':' -f2)
-        y=$(echo "$response" | grep -o '"y":[0-9]*' | cut -d':' -f2)
-        print_success "Mouse position: ($x, $y)"
-    else
-        print_error "Failed to get position"
-        show_error_details "$response"
-    fi
-}
-
-cmd_sys_screen() {
-    local size="$1"
-    
-    if [ -z "$size" ]; then
-        # Get current screen info
-        print_info "Getting screen info..."
-        response=$(api_request "GET" "/system/screen")
-        
-        if echo "$response" | grep -q '"success":true'; then
-            sys_width=$(echo "$response" | grep -o '"system":{[^}]*' | grep -o '"width":[0-9]*' | cut -d':' -f2)
-            sys_height=$(echo "$response" | grep -o '"system":{[^}]*' | grep -o '"height":[0-9]*' | cut -d':' -f2)
-            vp_width=$(echo "$response" | grep -o '"viewport":{[^}]*' | grep -o '"width":[0-9]*' | cut -d':' -f2)
-            vp_height=$(echo "$response" | grep -o '"viewport":{[^}]*' | grep -o '"height":[0-9]*' | cut -d':' -f2)
-            print_success "System screen: ${sys_width}x${sys_height}"
-            print_success "Browser viewport: ${vp_width}x${vp_height}"
-        else
-            print_error "Failed to get screen info"
-            show_error_details "$response"
-        fi
-    else
-        # Resize screen
-        if [[ ! "$size" =~ ^[0-9]+x[0-9]+$ ]]; then
-            print_error "Invalid size format. Use WIDTHxHEIGHT (e.g., 1920x1080)"
-            return 1
-        fi
-        
-        local width="${size%x*}"
-        local height="${size#*x}"
-        
-        print_info "Resizing screen to ${width}x${height}..."
-        response=$(api_request "POST" "/system/screen" "{\"width\":$width,\"height\":$height}")
-        
-        if echo "$response" | grep -q '"success":true'; then
-            print_success "Screen resized to ${width}x${height}"
-            print_warning "Note: Browser may need to be restarted for full effect"
-        else
-            print_error "Failed to resize screen"
-            show_error_details "$response"
-        fi
-    fi
-}
-
-cmd_status() {
-    response=$(api_request "GET" "/status")
-    
-    if echo "$response" | grep -q '"success":true'; then
-        active=$(echo "$response" | grep -o '"activeTabs":[0-9]*' | cut -d':' -f2 || echo "0")
-        max=$(echo "$response" | grep -o '"maxTabs":[0-9]*' | cut -d':' -f2 || echo "10")
-        timeout=$(echo "$response" | grep -o '"inactivityTimeout":"[^"]*' | cut -d'"' -f4 || echo "unknown")
-        
-        echo -e "${GREEN}$active${NC}/$max sessions | timeout: $timeout | current: ${GREEN}${SESSION_ID:-none}${NC}"
-    else
-        print_error "Failed to get status"
-        show_error_details "$response"
-    fi
-}
-
-cmd_restart() {
-    print_warning "This will restart the browser and close all sessions!"
-    echo -n "Continue? (y/n): "
-    read -r confirm
-    
-    if [ "$confirm" != "y" ]; then
-        print_info "Cancelled"
-        return
-    fi
-    
-    print_info "Restarting browser..."
-    response=$(api_request "POST" "/browser/restart")
-    
-    if echo "$response" | grep -q '"success":true'; then
-        print_success "Browser restarted"
-        SESSION_ID=""
-    else
-        print_error "Restart failed"
-        show_error_details "$response"
-    fi
-}
-
-cmd_clear_cache() {
-    print_info "Clearing browser cache, cookies, and storage..."
-    response=$(api_request "POST" "/browser/clear-cache")
-    
-    if echo "$response" | grep -q '"success":true'; then
-        sessions_cleared=$(echo "$response" | grep -o '"tabsCleared":[0-9]*' | cut -d':' -f2 || echo "0")
-        total_sessions=$(echo "$response" | grep -o '"totalTabs":[0-9]*' | cut -d':' -f2 || echo "0")
-        print_success "Cache cleared for $sessions_cleared/$total_sessions sessions"
-    else
-        print_error "Failed to clear cache"
-        show_error_details "$response"
-    fi
+    print_success "Saved to: $filename"
 }
 
 cmd_verbose() {
     if [ "$VERBOSE" = true ]; then
         VERBOSE=false
-        print_info "Verbose mode disabled"
+        print_info "Verbose mode: OFF"
     else
         VERBOSE=true
-        print_info "Verbose mode enabled"
+        print_info "Verbose mode: ON"
     fi
 }
 
-cmd_save() {
-    local filename="$*"
-    
-    if [ -z "$LAST_CONTENT" ]; then
-        print_error "No content to save. Use a command that generates content first (screenshot, html, markdown, etc.)"
-        return 1
-    fi
-    
-    # Use provided filename or suggested filename
-    if [ -z "$filename" ]; then
-        filename="$LAST_SUGGESTED_FILENAME"
-    fi
-    
-    if [ -z "$filename" ]; then
-        filename="saved_content_$(date +%Y%m%d_%H%M%S)"
-    fi
-    
-    # Handle different content types
-    if [[ "$LAST_SUGGESTED_FILENAME" == *".png" ]] && [[ ! "$filename" == *".png" ]]; then
-        filename="$filename.png"
-    fi
-    
-    # Save content
-    if [[ "$LAST_SUGGESTED_FILENAME" == *".png" ]]; then
-        # Save screenshot (base64 image data)
-        echo "$LAST_CONTENT" | base64 -d > "$filename" 2>/dev/null
-        if [ $? -eq 0 ]; then
-            print_success "Screenshot saved: $filename"
-        else
-            print_error "Failed to save screenshot"
-            return 1
-        fi
-    else
-        # Save text content
-        echo "$LAST_CONTENT" > "$filename"
-        if [ $? -eq 0 ]; then
-            print_success "Content saved: $filename"
-        else
-            print_error "Failed to save content"
-            return 1
-        fi
-    fi
-    
-    # Clear saved content after successful save
-    LAST_CONTENT=""
-    LAST_SUGGESTED_FILENAME=""
-}
-
-# Command completion function
-setup_completion() {
-    # List of all commands
-    BROWSER_COMMANDS=(
-        "help" "?" "exit" "quit" "clear" "status" "verbose" "restart" "clear_cache"
-        "sessions" "session" "close" "close_all"
-        "nav" "open" "sd" "su" "back" "forward"
-        "click" "click_at" "click_screen" "click_overlay" "type" "key" "screenshot" "ss" "overlay"
-        "html" "markdown" "text" "links" "metadata"
-        "search"
-        "sys_move" "sys_click" "sys_type" "sys_key" "sys_pos" "sys_screen"
-    )
-    
-    # Write commands to a file for readline
-    printf '%s\n' "${BROWSER_COMMANDS[@]}" > /tmp/.browser_cli_completions
-    
-    # Configure readline for better experience
-    bind 'set completion-ignore-case on' 2>/dev/null
-    bind 'set show-all-if-ambiguous on' 2>/dev/null
-    bind 'TAB: menu-complete' 2>/dev/null
-}
-
-# Process command
-process_command() {
-    local input="$1"
-    
-    # Skip empty input
-    if [ -z "$input" ]; then
-        return
-    fi
-    
-    # Parse command and arguments
-    local cmd=$(echo "$input" | awk '{print $1}')
-    local args=$(echo "$input" | cut -d' ' -f2-)
-    if [ "$args" = "$input" ]; then
-        args=""
-    fi
-    
-    case "$cmd" in
-        "help"|"?")
-            cmd_help
-            ;;
-        "exit"|"quit")
-            print_info "Exiting..."
-            exit 0
-            ;;
-        "clear")
-            clear
-            ;;
-        "status")
-            cmd_status
-            ;;
-        "verbose")
-            cmd_verbose
-            ;;
-        "restart")
-            cmd_restart
-            ;;
-        "clear_cache")
-            cmd_clear_cache
-            ;;
-        "sessions")
-            cmd_list_sessions
-            ;;
-        "session")
-            cmd_use_session $args
-            ;;
-        "close")
-            cmd_close_session $args
-            ;;
-        "close_all")
-            cmd_close_all_sessions
-            ;;
-        "navigate"|"nav")
-            cmd_navigate $args
-            ;;
-        "open")
-            cmd_open $args
-            ;;
-        "scrollDown"|"sd")
-            cmd_scroll "down" $args
-            ;;
-        "scrollUp"|"su")
-            cmd_scroll "up" $args
-            ;;
-        "back")
-            cmd_back $args
-            ;;
-        "forward")
-            cmd_forward $args
-            ;;
-        "click")
-            cmd_click $args
-            ;;
-        "click_at")
-            cmd_click_at $args
-            ;;
-        "click_screen")
-            cmd_click_screen $args
-            ;;
-        "click_overlay")
-            cmd_click_overlay $args
-            ;;
-        "type")
-            cmd_type $args
-            ;;
-        "key")
-            cmd_key $args
-            ;;
-        "screenshot"|"ss")
-            cmd_screenshot $args
-            ;;
-        "overlay")
-            cmd_overlay $args
-            ;;
-        "html")
-            cmd_get_content "html" $args
-            ;;
-        "markdown")
-            cmd_get_content "markdown" $args
-            ;;
-        "text")
-            cmd_get_content "text" $args
-            ;;
-        "links")
-            cmd_get_content "links" $args
-            ;;
-        "metadata")
-            cmd_get_content "metadata" $args
-            ;;
-        "search")
-            cmd_search $args
-            ;;
-        "sys_move")
-            cmd_sys_move $args
-            ;;
-        "sys_click")
-            cmd_sys_click $args
-            ;;
-        "sys_type")
-            cmd_sys_type $args
-            ;;
-        "sys_key")
-            cmd_sys_key $args
-            ;;
-        "sys_pos")
-            cmd_sys_position
-            ;;
-        "sys_screen")
-            cmd_sys_screen $args
-            ;;
-        *)
-            # If not a recognized command
-            if [ -n "$input" ]; then
-                print_error "Unknown command: $cmd"
-                echo -e "${DIM}Type help for available commands${NC}"
-            fi
-            ;;
-    esac
-}
-
-# Tab completion handler
-_browser_tab_complete() {
-    local current_word="$1"
-    local matches=()
-    
-    # Find matching commands
-    for cmd in "${BROWSER_COMMANDS[@]}"; do
-        if [[ "$cmd" == "$current_word"* ]]; then
-            matches+=("$cmd")
-        fi
-    done
-    
-    case ${#matches[@]} in
-        0)
-            # No matches
-            return
-            ;;
-        1)
-            # Single match - complete it
-            echo -n "${matches[0]:${#current_word}}"
-            ;;
-        *)
-            # Multiple matches - show them
-            echo -e "\n${DIM}Available completions:${NC}"
-            printf "  ${CYAN}%s${NC}\n" "${matches[@]}"
-            ;;
-    esac
-}
-
-# Main function
-main() {
-    # Check if arguments were passed for non-interactive mode
-    if [ $# -gt 0 ]; then
-        # Set global flag for non-interactive mode
-        export NON_INTERACTIVE_MODE=true
-        # Non-interactive mode - execute command and exit
-        command="$1"
-        shift
-        process_command "$command $*"
-        exit $?
-    fi
-    
-    # Set interactive mode flag
-    export NON_INTERACTIVE_MODE=false
-    
-    # Interactive mode
+# Main interactive loop
+interactive_mode() {
     print_header
-    echo -e "${DIM}API: $API_BASE_URL | Type ${CYAN}help${DIM} for commands${NC}"
+    echo -e "${DIM}Type 'help' for commands, 'exit' to quit${NC}"
+    echo
     
-    # Setup completion
-    setup_completion
-    
-    # Enable command history
-    history -r "$HISTFILE" 2>/dev/null
-    
-    # Enable readline settings
-    set +H  # Disable history expansion
-    
-    # Create custom completion for this session
-    _browser_completion() {
-        local input="$1"
-        local matches=()
-        
-        for cmd in "${BROWSER_COMMANDS[@]}"; do
-            if [[ "$cmd" == "$input"* ]]; then
-                matches+=("$cmd")
-            fi
-        done
-        
-        if [ ${#matches[@]} -gt 0 ]; then
-            echo -e "\n${DIM}Suggestions:${NC}"
-            printf "  ${CYAN}%s${NC}\n" "${matches[@]}"
-        fi
-    }
-    
-    # Set up readline completion
-    bind 'set completion-ignore-case on' 2>/dev/null
-    bind 'set show-all-if-ambiguous on' 2>/dev/null
-    
-    # Create completion words file
-    printf '%s\n' "${BROWSER_COMMANDS[@]}" > /tmp/.browser_completion_words
-    
-    # Tab completion function that works with read -e
-    __complete_browser_command() {
-        local current="$READLINE_LINE"
-        local matches=()
-        
-        # Find matching commands
-        for cmd in "${BROWSER_COMMANDS[@]}"; do
-            if [[ "$cmd" == "$current"* ]]; then
-                matches+=("$cmd")
-            fi
-        done
-        
-        if [ ${#matches[@]} -eq 1 ]; then
-            # Single match - replace the line
-            READLINE_LINE="${matches[0]}"
-            READLINE_POINT=${#READLINE_LINE}
-        elif [ ${#matches[@]} -gt 1 ]; then
-            # Multiple matches - show them
-            echo
-            printf '  %s\n' "${matches[@]}"
-            # Force readline to redraw
-            return 1
-        fi
-        return 0
-    }
-    
-    # Bind tab to our completion function and Ctrl+R to save
-    bind -x '"\t": __complete_browser_command' 2>/dev/null
-    bind -x '"\C-r": cmd_save' 2>/dev/null
-    
-    # Helper to show completions when needed
-    show_completions() {
-        local partial="$1"
-        local matches=()
-        
-        for cmd in "${BROWSER_COMMANDS[@]}"; do
-            if [[ "$cmd" == "$partial"* ]]; then
-                matches+=("$cmd")
-            fi
-        done
-        
-        if [ ${#matches[@]} -gt 1 ]; then
-            echo -e "${DIM}Suggestions:${NC}"
-            printf '  %s\n' "${matches[@]}"
-        fi
-    }
-    
-    # Main loop
     while true; do
-        # Create prompt with session name (max 9 chars)
-        if [ -n "$SESSION_ID" ]; then
-            # Extract last part of session ID for display (remove sess_ prefix and truncate)
-            session_display="${SESSION_ID#sess_}"
-            session_display="${session_display:0:9}"
-            SIMPLE_PROMPT="${session_display}> "
+        # Build prompt
+        if [ -n "$CURRENT_BROWSER" ]; then
+            if [ -n "$CURRENT_TAB" ]; then
+                prompt="${GREEN}[$CURRENT_BROWSER:$CURRENT_TAB]${NC} > "
+            else
+                prompt="${GREEN}[$CURRENT_BROWSER]${NC} > "
+            fi
         else
-            SIMPLE_PROMPT="> "
+            prompt="${CYAN}[no browser]${NC} > "
         fi
         
-        # Read input - readline handles the prompt protection
-        if ! IFS= read -r -e -p "$SIMPLE_PROMPT" input; then
-            echo
-            break
-        fi
+        # Read command
+        echo -en "$prompt"
+        read -r cmd args
         
-        # Skip empty lines
-        if [ -z "$input" ]; then
+        # Handle empty input
+        if [ -z "$cmd" ]; then
             continue
         fi
         
-        # Check for partial command and show suggestions
-        if [[ "$input" =~ ^[a-z]+$ ]] && ! [[ " ${BROWSER_COMMANDS[*]} " =~ " $input " ]]; then
-            show_completions "$input"
-        fi
-        
-        # Add to history
-        history -s "$input" 2>/dev/null
-        
-        # Process the command
-        process_command "$input"
+        # Process command
+        case "$cmd" in
+            # Browser Management
+            create)
+                cmd_create_browser $args
+                ;;
+            browsers|ls)
+                cmd_list_browsers
+                ;;
+            use)
+                cmd_use_browser $args
+                ;;
+            delete|rm)
+                cmd_delete_browser $args
+                ;;
+            restart)
+                browser=${args:-$CURRENT_BROWSER}
+                [ -n "$browser" ] && api_request "POST" "/browsers/$browser/restart" "{}"
+                ;;
+            clear_data)
+                browser=${args:-$CURRENT_BROWSER}
+                [ -n "$browser" ] && api_request "POST" "/browsers/$browser/clear" "{\"cookies\":true,\"cache\":true}"
+                ;;
+            status)
+                browser=${args:-$CURRENT_BROWSER}
+                [ -n "$browser" ] && api_request "GET" "/browsers/$browser/status"
+                ;;
+            
+            # Tab Management
+            tabs)
+                cmd_list_tabs
+                ;;
+            tab)
+                cmd_use_tab $args
+                ;;
+            newtab|nt)
+                cmd_new_tab $args
+                ;;
+            closetab|ct)
+                tab=${args:-$CURRENT_TAB}
+                [ -n "$tab" ] && browser_request "DELETE" "tabs/$tab" "{}"
+                ;;
+            closealltabs)
+                browser_request "DELETE" "tabs" "{}"
+                ;;
+            
+            # Navigation
+            nav|navigate|open|go)
+                cmd_navigate $args
+                ;;
+            back)
+                browser_request "POST" "back" "{}"
+                ;;
+            forward)
+                browser_request "POST" "forward" "{}"
+                ;;
+            sd|scrolldown)
+                cmd_scroll_down $args
+                ;;
+            su|scrollup)
+                cmd_scroll_up $args
+                ;;
+            search)
+                query=$(echo "$args" | cut -d' ' -f1)
+                engine=$(echo "$args" | cut -d' ' -f2)
+                [ -z "$engine" ] && engine="google"
+                browser_request "POST" "search" "{\"query\":\"$query\",\"engine\":\"$engine\"}"
+                ;;
+            
+            # Interaction
+            click)
+                cmd_click $args
+                ;;
+            clickel)
+                selector="$args"
+                browser_request "POST" "click/element" "{\"selector\":\"$selector\"}"
+                ;;
+            clicklink)
+                text="$args"
+                browser_request "POST" "click/link" "{\"text\":\"$text\"}"
+                ;;
+            clickover)
+                label="$args"
+                browser_request "POST" "click/overlay" "{\"label\":\"$label\"}"
+                ;;
+            type)
+                cmd_type $args
+                ;;
+            key)
+                cmd_key $args
+                ;;
+            
+            # Content Extraction
+            html)
+                cmd_get_html $args
+                ;;
+            md|markdown)
+                cmd_get_markdown
+                ;;
+            text)
+                response=$(browser_request "POST" "get/text" "{}")
+                if echo "$response" | grep -q '"text"'; then
+                    text=$(echo "$response" | python3 -c "import sys, json; print(json.load(sys.stdin)['text'])" 2>/dev/null)
+                    display_content_with_save_hint "$text" "page.txt" "text"
+                fi
+                ;;
+            links)
+                response=$(browser_request "POST" "get/links" "{}")
+                if echo "$response" | grep -q '"links"'; then
+                    links=$(echo "$response" | python3 -c "
+import sys, json
+data = json.load(sys.stdin)
+for link in data['links']:
+    print(f\"[{link.get('text', 'No text')}]({link.get('href', '#')})\")
+" 2>/dev/null)
+                    display_content_with_save_hint "$links" "links.md" "markdown"
+                fi
+                ;;
+            meta|metadata)
+                response=$(browser_request "POST" "get/metadata" "{}")
+                echo "$response" | python3 -m json.tool 2>/dev/null || echo "$response"
+                ;;
+            ss|screenshot)
+                cmd_screenshot $args
+                ;;
+            overlay)
+                response=$(browser_request "POST" "overlay" "{}")
+                echo "$response" | python3 -m json.tool 2>/dev/null || echo "$response"
+                ;;
+            
+            # System Control
+            sysmove)
+                x=$(echo "$args" | cut -d' ' -f1)
+                y=$(echo "$args" | cut -d' ' -f2)
+                api_request "POST" "/system/mouse/move" "{\"x\":$x,\"y\":$y}"
+                ;;
+            sysclick)
+                cmd_sys_click $args
+                ;;
+            systype)
+                cmd_sys_type $args
+                ;;
+            syskey)
+                key="$args"
+                api_request "POST" "/system/keyboard/key" "{\"key\":\"$key\"}"
+                ;;
+            sysscreen)
+                response=$(api_request "POST" "/system/screen" "{}")
+                if echo "$response" | grep -q '"screenshot"'; then
+                    print_success "System screenshot captured"
+                fi
+                ;;
+            
+            # Utilities
+            save)
+                cmd_save $args
+                ;;
+            verbose)
+                cmd_verbose
+                ;;
+            clear)
+                clear
+                print_header
+                ;;
+            help|h|?)
+                cmd_help
+                ;;
+            exit|quit|q)
+                print_info "Goodbye!"
+                exit 0
+                ;;
+            *)
+                print_error "Unknown command: $cmd (type 'help' for commands)"
+                ;;
+        esac
     done
 }
 
-# Handle Ctrl+C gracefully
-trap 'echo -e "\n${YELLOW}Use exit or quit to exit properly${NC}"; show_prompt' INT
+# Non-interactive mode (single command execution)
+non_interactive_mode() {
+    local cmd=$1
+    shift
+    local args="$@"
+    
+    # Set flag for non-interactive mode
+    NON_INTERACTIVE_MODE=true
+    
+    # Execute the command
+    case "$cmd" in
+        create|browsers|use|delete|nav|click|type|key|html|md|ss|help)
+            # Execute command logic directly
+            interactive_mode <<< "$cmd $args"
+            ;;
+        *)
+            print_error "Unknown command: $cmd"
+            exit 1
+            ;;
+    esac
+}
 
-# Save history on exit
-trap 'history -w "$HISTFILE" 2>/dev/null' EXIT
+# Main entry point
+main() {
+    if [ $# -gt 0 ]; then
+        # Non-interactive mode: execute single command
+        non_interactive_mode "$@"
+    else
+        # Interactive mode
+        interactive_mode
+    fi
+}
 
-# Run main function
+# Run main
 main "$@"

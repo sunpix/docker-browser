@@ -12,9 +12,16 @@ import { BROWSER_CONFIG } from '../config/browser.mjs';
 const browsers = new Map();
 
 // Browser configuration defaults
+// Read from environment, -1 means responsive/dynamic viewport
+const browserWindowWidth = parseInt(process.env.BROWSER_WINDOW_WIDTH) || 1920;
+const browserWindowHeight = parseInt(process.env.BROWSER_WINDOW_HEIGHT) || 1080;
+const defaultViewport = (browserWindowWidth === -1 || browserWindowHeight === -1)
+  ? null
+  : { width: browserWindowWidth, height: browserWindowHeight };
+
 const defaultBrowserConfig = {
   headless: false,
-  viewport: { width: 1920, height: 1080 },
+  viewport: defaultViewport,
   extensions: [],
   userAgent: null,
   timezone: null,
@@ -47,9 +54,16 @@ export async function createBrowser(browserId, config = {}) {
     '--disable-setuid-sandbox',
     '--disable-dev-shm-usage',
     '--disable-gpu',
-    `--window-size=${browserConfig.viewport.width},${browserConfig.viewport.height}`,
     '--display=:99'
   ];
+
+  // Add window size if viewport is specified (not dynamic)
+  if (browserConfig.viewport !== null) {
+    launchArgs.push(`--window-size=${browserConfig.viewport.width},${browserConfig.viewport.height}`);
+  } else {
+    // For dynamic viewport, start maximized
+    launchArgs.push('--start-maximized');
+  }
 
   // Add proxy if specified
   if (browserConfig.proxy) {
