@@ -210,11 +210,10 @@ cmd_help() {
     echo -e "${BOLD}Tab Management:${NC}"
     echo -e "  ${CYAN}tabs${NC}                       - List tabs in current browser"
     echo -e "  ${CYAN}tab${NC} <id> <url> <activate>  - Switch to tab (creates if not exists, activates by default)"
-    echo -e "  ${CYAN}closeTab${NC} <id>              - Close tab"
-    echo -e "  ${CYAN}closeAllTabs${NC}               - Close all tabs"
+    echo -e "  ${CYAN}closeTab${NC} <id>              - Close tab (use * to close all)"
     echo
     echo -e "${BOLD}Navigation:${NC}"
-    echo -e "  ${CYAN}nav${NC} <url>                  - Navigate to URL"
+    echo -e "  ${CYAN}goto${NC} <url>                 - Navigate to URL"
     echo -e "  ${CYAN}back${NC}                       - Go back"
     echo -e "  ${CYAN}forward${NC}                    - Go forward"
     echo -e "  ${CYAN}sd${NC} <pixels>                - Scroll down"
@@ -522,6 +521,37 @@ cmd_use_tab() {
     print_success "Switched to tab: $tab_id"
 }
 
+cmd_close_tab() {
+    local tab_id=${1:-$CURRENT_TAB}
+
+    if [ -z "$tab_id" ]; then
+        print_error "Usage: closeTab <id> (use * to close all tabs)"
+        return 1
+    fi
+
+    # Check if user wants to close all tabs
+    if [ "$tab_id" = "*" ]; then
+        response=$(browser_request "DELETE" "tabs" "{}")
+        if echo "$response" | grep -q '"success"'; then
+            print_success "Closed all tabs"
+            CURRENT_TAB=""
+        else
+            show_error_details "$response"
+        fi
+    else
+        # Close specific tab
+        response=$(browser_request "DELETE" "tabs/$tab_id" "{}")
+        if echo "$response" | grep -q '"success"'; then
+            print_success "Closed tab: $tab_id"
+            if [ "$tab_id" = "$CURRENT_TAB" ]; then
+                CURRENT_TAB=""
+            fi
+        else
+            show_error_details "$response"
+        fi
+    fi
+}
+
 # Navigation Commands
 cmd_navigate() {
     local url=$1
@@ -752,8 +782,8 @@ setup_completion() {
     BROWSER_COMMANDS=(
         "help" "h" "exit" "quit" "q" "clear" "status" "verbose" "save"
         "browser" "browsers" "ls" "close" "restart" "clearData"
-        "tabs" "tab" "closeTab" "ct" "closeAllTabs"
-        "nav" "navigate" "open" "go" "back" "forward" "sd" "scrollDown" "su" "scrollUp" "search"
+        "tabs" "tab" "closeTab" "ct"
+        "goto" "navigate" "open" "go" "back" "forward" "sd" "scrollDown" "su" "scrollUp" "search"
         "click" "clickEl" "clickLink" "clickOver" "type" "key"
         "html" "md" "markdown" "text" "links" "meta" "metadata" "ss" "screenshot" "overlay"
         "sysMove" "sysClick" "sysType" "sysKey" "sysScreen"
@@ -886,15 +916,11 @@ interactive_mode() {
                 cmd_tab $args
                 ;;
             closeTab|ct)
-                tab=${args:-$CURRENT_TAB}
-                [ -n "$tab" ] && browser_request "DELETE" "tabs/$tab" "{}"
-                ;;
-            closeAllTabs)
-                browser_request "DELETE" "tabs" "{}"
+                cmd_close_tab $args
                 ;;
 
             # Navigation
-            nav|navigate|open|go)
+            goto|navigate|open|go)
                 cmd_navigate $args
                 ;;
             back)
