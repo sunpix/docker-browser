@@ -1,0 +1,884 @@
+#!/bin/bash
+
+# Multi-Browser API Interactive CLI
+# Command-line interface for controlling multiple browser instances
+
+# Load environment variables from .env file if it exists
+if [ -f "$(dirname "$(dirname "$0")")/.env" ]; then
+    set -a  # automatically export all variables
+    source "$(dirname "$(dirname "$0")")/.env"
+    set +a
+fi
+
+# Configuration
+API_BASE_URL="${API_URL:-http://localhost:9941}"
+CURRENT_BROWSER=""
+CURRENT_TAB=""
+VERBOSE="${VERBOSE:-false}"
+
+# Content storage for save functionality
+LAST_CONTENT=""
+LAST_SUGGESTED_FILENAME=""
+
+# Colors for output
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+BLUE='\033[0;34m'
+YELLOW='\033[1;33m'
+CYAN='\033[0;36m'
+MAGENTA='\033[0;35m'
+NC='\033[0m' # No Color
+BOLD='\033[1m'
+DIM='\033[2m'
+
+# Command history for readline
+HISTFILE=~/.browser2_cli_history
+HISTSIZE=1000
+
+# Helper functions
+print_header() {
+    echo -e "${BOLD}${BLUE}Multi-Browser API CLI${NC}"
+}
+
+print_success() {
+    echo -e "${GREEN}✓${NC} $1"
+}
+
+print_error() {
+    echo -e "${RED}✗${NC} $1"
+}
+
+print_info() {
+    echo -e "${BLUE}ℹ${NC} $1"
+}
+
+print_warning() {
+    echo -e "${YELLOW}⚠${NC} $1"
+}
+
+# Check if we're in non-interactive mode
+is_non_interactive() {
+    [ "${NON_INTERACTIVE_MODE:-false}" = "true" ]
+}
+
+# Generic function for displaying content with save hint
+display_content_with_save_hint() {
+    local content="$1"
+    local suggested_filename="$2"
+    local content_type="${3:-text}"
+    
+    if [ -z "$content" ]; then
+        print_error "No content available"
+        return 1
+    fi
+    
+    # Store content for save functionality
+    LAST_CONTENT="$content"
+    LAST_SUGGESTED_FILENAME="$suggested_filename"
+    
+    if is_non_interactive; then
+        # Non-interactive mode: output full content
+        echo "$content"
+        return 0
+    fi
+    
+    # Interactive mode: show preview with save hint
+    echo -e "\n${CYAN}=== Content Preview ===${NC}"
+    if [ "$content_type" = "json" ]; then
+        echo "$content" | python3 -m json.tool 2>/dev/null | head -n 20 || echo "$content" | head -n 20
+    else
+        echo "$content" | head -n 20
+    fi
+    
+    # Show size info and save hint
+    content_size=$(echo -n "$content" | wc -c)
+    content_lines=$(echo "$content" | wc -l)
+    echo -e "\n${DIM}Total: ${content_lines} lines, ${content_size} bytes${NC}"
+    echo -e "${YELLOW}Type 'save <filename>' to save to file${NC}"
+    
+    return 0
+}
+
+show_error_details() {
+    local response=$1
+    # Try to extract error message from JSON response
+    local error_msg=$(echo "$response" | grep -o '"error":"[^"]*' | cut -d'"' -f4)
+    if [ -n "$error_msg" ]; then
+        echo -e "${RED}Error: ${error_msg}${NC}"
+    else
+        # Show full response if can't parse error
+        echo -e "${RED}Response: ${response}${NC}"
+    fi
+}
+
+# API request function
+api_request() {
+    local method=$1
+    local endpoint=$2
+    local data=$3
+    
+    local url="${API_BASE_URL}${endpoint}"
+    
+    # Show verbose curl command if verbose mode is enabled
+    if [ "$VERBOSE" = true ]; then
+        if [ "$method" = "GET" ] || [ "$method" = "DELETE" ]; then
+            echo -e "${DIM}→ curl -X $method '$url'${NC}" >&2
+        else
+            echo -e "${DIM}→ curl -X $method '$url' -H 'Content-Type: application/json' -d '$data'${NC}" >&2
+        fi
+    fi
+    
+    local response
+    local http_code
+    
+    if [ "$method" = "GET" ] || [ "$method" = "DELETE" ]; then
+        response=$(curl -s -w "\n__HTTP_CODE__%{http_code}" -X "$method" "$url" 2>/dev/null)
+    else
+        response=$(curl -s -w "\n__HTTP_CODE__%{http_code}" -X "$method" "$url" \
+            -H "Content-Type: application/json" \
+            -d "$data" 2>/dev/null)
+    fi
+    
+    # Extract HTTP code and response body
+    http_code=$(echo "$response" | grep "__HTTP_CODE__" | sed 's/.*__HTTP_CODE__//')
+    response=$(echo "$response" | sed '/__HTTP_CODE__/d')
+    
+    # Show verbose response if verbose mode is enabled
+    if [ "$VERBOSE" = true ]; then
+        echo -e "${DIM}← HTTP $http_code${NC}" >&2
+        echo -e "${DIM}← ${response}${NC}" >&2
+    fi
+    
+    # Check for curl errors
+    if [ -z "$response" ] && [ -z "$http_code" ]; then
+        echo "{\"success\":false,\"error\":\"Connection failed to $API_BASE_URL\"}"
+        return 1
+    fi
+    
+    # Check HTTP status code
+    if [ "$http_code" != "200" ] && [ "$http_code" != "201" ]; then
+        if [ -z "$response" ]; then
+            response="{\"success\":false,\"error\":\"HTTP $http_code\"}"
+        fi
+    fi
+    
+    echo "$response"
+}
+
+# Browser-aware API request
+browser_request() {
+    local method=$1
+    local action=$2
+    local extra_data=$3
+    
+    if [ -z "$CURRENT_BROWSER" ]; then
+        print_error "No browser selected. Use 'create <name>' or 'use <name>'"
+        return 1
+    fi
+    
+    local endpoint="/browsers/$CURRENT_BROWSER/$action"
+    
+    local data="{}"
+    if [ -n "$CURRENT_TAB" ]; then
+        data="{\"tabId\":\"$CURRENT_TAB\""
+        if [ -n "$extra_data" ]; then
+            # Remove the opening brace from extra_data and merge
+            extra_data_content=$(echo "$extra_data" | sed 's/^{//')
+            data="${data},${extra_data_content}"
+        else
+            data="${data}}"
+        fi
+    elif [ -n "$extra_data" ]; then
+        data="$extra_data"
+    fi
+    
+    api_request "$method" "$endpoint" "$data"
+}
+
+# Command implementations
+cmd_help() {
+    echo -e "${BOLD}${CYAN}Multi-Browser API Commands:${NC}"
+    echo
+    echo -e "${BOLD}Browser Management:${NC}"
+    echo -e "  ${CYAN}create${NC} <name> [config]     - Create new browser instance"
+    echo -e "  ${CYAN}browsers${NC}                   - List all browsers"
+    echo -e "  ${CYAN}use${NC} <name>                 - Switch to browser"
+    echo -e "  ${CYAN}delete${NC} <name>              - Delete browser"
+    echo -e "  ${CYAN}restart${NC} [name]             - Restart browser"
+    echo -e "  ${CYAN}clear_data${NC} [name]          - Clear browser data"
+    echo -e "  ${CYAN}status${NC} [name]              - Get browser status"
+    echo
+    echo -e "${BOLD}Tab Management:${NC}"
+    echo -e "  ${CYAN}tabs${NC}                       - List tabs in current browser"
+    echo -e "  ${CYAN}tab${NC} <id>                   - Switch to tab"
+    echo -e "  ${CYAN}newtab${NC} [id] [url]          - Create new tab"
+    echo -e "  ${CYAN}closetab${NC} [id]              - Close tab"
+    echo -e "  ${CYAN}closealltabs${NC}               - Close all tabs"
+    echo
+    echo -e "${BOLD}Navigation:${NC}"
+    echo -e "  ${CYAN}nav${NC} <url>                  - Navigate to URL"
+    echo -e "  ${CYAN}back${NC}                       - Go back"
+    echo -e "  ${CYAN}forward${NC}                    - Go forward"
+    echo -e "  ${CYAN}sd${NC} [pixels]                - Scroll down"
+    echo -e "  ${CYAN}su${NC} [pixels]                - Scroll up"
+    echo -e "  ${CYAN}search${NC} <query> [engine]    - Search"
+    echo
+    echo -e "${BOLD}Interaction:${NC}"
+    echo -e "  ${CYAN}click${NC} <x> <y>              - Click at viewport coordinates"
+    echo -e "  ${CYAN}clickel${NC} <selector>         - Click element"
+    echo -e "  ${CYAN}clicklink${NC} <text>           - Click link by text"
+    echo -e "  ${CYAN}clickover${NC} <label>          - Click overlay label"
+    echo -e "  ${CYAN}type${NC} <text>                - Type text"
+    echo -e "  ${CYAN}key${NC} <key>                  - Press key"
+    echo
+    echo -e "${BOLD}Content Extraction:${NC}"
+    echo -e "  ${CYAN}html${NC} [selector]            - Get HTML"
+    echo -e "  ${CYAN}md${NC}                         - Get markdown"
+    echo -e "  ${CYAN}text${NC}                       - Get text"
+    echo -e "  ${CYAN}links${NC}                      - Get links"
+    echo -e "  ${CYAN}meta${NC}                       - Get metadata"
+    echo -e "  ${CYAN}ss${NC} [filename]              - Take screenshot"
+    echo -e "  ${CYAN}overlay${NC}                    - Get overlay screenshot"
+    echo
+    echo -e "${BOLD}System Control:${NC}"
+    echo -e "  ${CYAN}sysmove${NC} <x> <y>            - Move system mouse"
+    echo -e "  ${CYAN}sysclick${NC} <x> <y>           - Click system mouse"
+    echo -e "  ${CYAN}systype${NC} <text>             - Type at system level"
+    echo -e "  ${CYAN}syskey${NC} <key>               - Press system key"
+    echo -e "  ${CYAN}sysscreen${NC}                  - Take system screenshot"
+    echo
+    echo -e "${BOLD}Utilities:${NC}"
+    echo -e "  ${CYAN}save${NC} <filename>            - Save last content to file"
+    echo -e "  ${CYAN}verbose${NC}                    - Toggle verbose mode"
+    echo -e "  ${CYAN}clear${NC}                      - Clear screen"
+    echo -e "  ${CYAN}help${NC}                       - Show this help"
+    echo -e "  ${CYAN}exit${NC}                       - Exit CLI"
+    echo
+    echo -e "${DIM}Current browser: ${CURRENT_BROWSER:-none}${NC}"
+    echo -e "${DIM}Current tab: ${CURRENT_TAB:-active}${NC}"
+}
+
+# Browser Management Commands
+cmd_create_browser() {
+    local name=$1
+    local config=$2
+    
+    if [ -z "$name" ]; then
+        print_error "Usage: create <name> [config]"
+        return 1
+    fi
+    
+    local data="{\"name\":\"$name\""
+    if [ -n "$config" ]; then
+        data="${data},\"config\":$config"
+    fi
+    data="${data}}"
+    
+    response=$(api_request "POST" "/browsers" "$data")
+    
+    if echo "$response" | grep -q '"browserId"'; then
+        print_success "Created browser: $name"
+        CURRENT_BROWSER="$name"
+        CURRENT_TAB=""
+        echo -e "${CYAN}Switched to browser: $name${NC}"
+    else
+        show_error_details "$response"
+    fi
+}
+
+cmd_list_browsers() {
+    response=$(api_request "GET" "/browsers")
+    
+    if echo "$response" | grep -q '"browsers"'; then
+        echo -e "${BOLD}Active Browsers:${NC}"
+        
+        # Parse JSON and display browsers
+        echo "$response" | python3 -c "
+import sys, json
+try:
+    data = json.load(sys.stdin)
+    for browser in data.get('browsers', []):
+        marker = '→' if browser['browserId'] == '$CURRENT_BROWSER' else ' '
+        print(f\"  {marker} {browser['browserId']} - {browser.get('status', 'unknown')} - {browser.get('tabs', 0)} tabs\")
+except:
+    print('Error parsing response')
+" 2>/dev/null || echo "$response"
+    else
+        show_error_details "$response"
+    fi
+}
+
+cmd_use_browser() {
+    local name=$1
+    
+    if [ -z "$name" ]; then
+        print_error "Usage: use <browser-name>"
+        return 1
+    fi
+    
+    # Check if browser exists
+    response=$(api_request "GET" "/browsers/$name")
+    
+    if echo "$response" | grep -q '"browserId"'; then
+        CURRENT_BROWSER="$name"
+        CURRENT_TAB=""
+        print_success "Switched to browser: $name"
+    else
+        print_error "Browser '$name' not found"
+    fi
+}
+
+cmd_delete_browser() {
+    local name=${1:-$CURRENT_BROWSER}
+    
+    if [ -z "$name" ]; then
+        print_error "Usage: delete <browser-name>"
+        return 1
+    fi
+    
+    response=$(api_request "DELETE" "/browsers/$name")
+    
+    if echo "$response" | grep -q '"message"'; then
+        print_success "Deleted browser: $name"
+        if [ "$name" = "$CURRENT_BROWSER" ]; then
+            CURRENT_BROWSER=""
+            CURRENT_TAB=""
+        fi
+    else
+        show_error_details "$response"
+    fi
+}
+
+# Tab Management Commands
+cmd_list_tabs() {
+    if [ -z "$CURRENT_BROWSER" ]; then
+        print_error "No browser selected. Use 'use <name>'"
+        return 1
+    fi
+    
+    response=$(api_request "GET" "/browsers/$CURRENT_BROWSER/tabs")
+    
+    if echo "$response" | grep -q '"tabs"'; then
+        echo -e "${BOLD}Tabs in $CURRENT_BROWSER:${NC}"
+        
+        # Parse and display tabs
+        echo "$response" | python3 -c "
+import sys, json
+try:
+    data = json.load(sys.stdin)
+    for tab in data.get('tabs', []):
+        active = '●' if tab.get('active') else '○'
+        marker = '→' if tab['tabId'] == '$CURRENT_TAB' else ' '
+        print(f\"  {marker} {active} {tab['tabId']} - {tab.get('title', 'Untitled')[:50]}\")
+except:
+    print('Error parsing response')
+" 2>/dev/null || echo "$response"
+    else
+        show_error_details "$response"
+    fi
+}
+
+cmd_new_tab() {
+    local tab_id=$1
+    local url=$2
+    
+    local data="{}"
+    if [ -n "$tab_id" ]; then
+        data="{\"tabId\":\"$tab_id\""
+        if [ -n "$url" ]; then
+            data="${data},\"url\":\"$url\"}"
+        else
+            data="${data}}"
+        fi
+    elif [ -n "$url" ]; then
+        data="{\"url\":\"$url\"}"
+    fi
+    
+    response=$(browser_request "POST" "tabs" "$data")
+    
+    if echo "$response" | grep -q '"tabId"'; then
+        tab_id=$(echo "$response" | grep -o '"tabId":"[^"]*' | cut -d'"' -f4)
+        print_success "Created tab: $tab_id"
+        CURRENT_TAB="$tab_id"
+    else
+        show_error_details "$response"
+    fi
+}
+
+cmd_use_tab() {
+    local tab_id=$1
+    
+    if [ -z "$tab_id" ]; then
+        CURRENT_TAB=""
+        print_info "Switched to active tab"
+        return 0
+    fi
+    
+    CURRENT_TAB="$tab_id"
+    print_success "Switched to tab: $tab_id"
+}
+
+# Navigation Commands
+cmd_navigate() {
+    local url=$1
+    
+    if [ -z "$url" ]; then
+        print_error "Usage: nav <url>"
+        return 1
+    fi
+    
+    response=$(browser_request "POST" "navigate" "{\"url\":\"$url\"}")
+    
+    if echo "$response" | grep -q '"url"'; then
+        print_success "Navigated to: $url"
+    else
+        show_error_details "$response"
+    fi
+}
+
+cmd_scroll_down() {
+    local pixels=${1:-500}
+    
+    response=$(browser_request "POST" "scroll/down" "{\"pixels\":$pixels}")
+    
+    if echo "$response" | grep -q '"scrollPosition"'; then
+        print_success "Scrolled down $pixels pixels"
+    else
+        show_error_details "$response"
+    fi
+}
+
+cmd_scroll_up() {
+    local pixels=${1:-500}
+    
+    response=$(browser_request "POST" "scroll/up" "{\"pixels\":$pixels}")
+    
+    if echo "$response" | grep -q '"scrollPosition"'; then
+        print_success "Scrolled up $pixels pixels"
+    else
+        show_error_details "$response"
+    fi
+}
+
+# Interaction Commands
+cmd_click() {
+    local x=$1
+    local y=$2
+    
+    if [ -z "$x" ] || [ -z "$y" ]; then
+        print_error "Usage: click <x> <y>"
+        return 1
+    fi
+    
+    response=$(browser_request "POST" "click/viewport" "{\"x\":$x,\"y\":$y}")
+    
+    if echo "$response" | grep -q '"clicked"'; then
+        print_success "Clicked at ($x, $y)"
+    else
+        show_error_details "$response"
+    fi
+}
+
+cmd_type() {
+    local text="$*"
+    
+    if [ -z "$text" ]; then
+        print_error "Usage: type <text>"
+        return 1
+    fi
+    
+    # Escape quotes in text
+    text=$(echo "$text" | sed 's/"/\\"/g')
+    
+    response=$(browser_request "POST" "type" "{\"text\":\"$text\"}")
+    
+    if echo "$response" | grep -q '"typed"'; then
+        print_success "Typed text"
+    else
+        show_error_details "$response"
+    fi
+}
+
+cmd_key() {
+    local key=$1
+    
+    if [ -z "$key" ]; then
+        print_error "Usage: key <key>"
+        return 1
+    fi
+    
+    response=$(browser_request "POST" "key" "{\"key\":\"$key\"}")
+    
+    if echo "$response" | grep -q '"key"'; then
+        print_success "Pressed: $key"
+    else
+        show_error_details "$response"
+    fi
+}
+
+# Content Extraction Commands
+cmd_get_html() {
+    local selector=$1
+    
+    local data="{}"
+    if [ -n "$selector" ]; then
+        data="{\"selector\":\"$selector\"}"
+    fi
+    
+    response=$(browser_request "POST" "get/html" "$data")
+    
+    if echo "$response" | grep -q '"html"'; then
+        html=$(echo "$response" | python3 -c "import sys, json; print(json.load(sys.stdin)['html'])" 2>/dev/null)
+        display_content_with_save_hint "$html" "page.html" "html"
+    else
+        show_error_details "$response"
+    fi
+}
+
+cmd_get_markdown() {
+    response=$(browser_request "POST" "get/markdown" "{}")
+    
+    if echo "$response" | grep -q '"markdown"'; then
+        markdown=$(echo "$response" | python3 -c "import sys, json; print(json.load(sys.stdin)['markdown'])" 2>/dev/null)
+        display_content_with_save_hint "$markdown" "page.md" "markdown"
+    else
+        show_error_details "$response"
+    fi
+}
+
+cmd_screenshot() {
+    local filename=$1
+    
+    response=$(browser_request "POST" "screenshot" "{}")
+    
+    if echo "$response" | grep -q '"screenshot"'; then
+        screenshot=$(echo "$response" | python3 -c "import sys, json; print(json.load(sys.stdin)['screenshot'])" 2>/dev/null)
+        
+        if [ -n "$filename" ]; then
+            # Save directly if filename provided
+            echo "$screenshot" | base64 -d > "$filename" 2>/dev/null || echo "$screenshot" > "$filename"
+            print_success "Screenshot saved to: $filename"
+        else
+            # Store for later saving
+            LAST_CONTENT="$screenshot"
+            LAST_SUGGESTED_FILENAME="screenshot.png"
+            print_success "Screenshot captured (use 'save <filename>' to save)"
+        fi
+    else
+        show_error_details "$response"
+    fi
+}
+
+# System Commands
+cmd_sys_click() {
+    local x=$1
+    local y=$2
+    
+    if [ -z "$x" ] || [ -z "$y" ]; then
+        print_error "Usage: sysclick <x> <y>"
+        return 1
+    fi
+    
+    response=$(api_request "POST" "/system/mouse/click" "{\"x\":$x,\"y\":$y}")
+    
+    if echo "$response" | grep -q '"clicked"'; then
+        print_success "System clicked at ($x, $y)"
+    else
+        show_error_details "$response"
+    fi
+}
+
+cmd_sys_type() {
+    local text="$*"
+    
+    if [ -z "$text" ]; then
+        print_error "Usage: systype <text>"
+        return 1
+    fi
+    
+    # Escape quotes in text
+    text=$(echo "$text" | sed 's/"/\\"/g')
+    
+    response=$(api_request "POST" "/system/keyboard/type" "{\"text\":\"$text\"}")
+    
+    if echo "$response" | grep -q '"typed"'; then
+        print_success "System typed text"
+    else
+        show_error_details "$response"
+    fi
+}
+
+# Utility Commands
+cmd_save() {
+    local filename=$1
+    
+    if [ -z "$filename" ]; then
+        filename="$LAST_SUGGESTED_FILENAME"
+    fi
+    
+    if [ -z "$LAST_CONTENT" ]; then
+        print_error "No content to save"
+        return 1
+    fi
+    
+    # Check if content is base64 encoded (for screenshots)
+    if [[ "$LAST_CONTENT" == *"data:image"* ]]; then
+        # Extract base64 data and decode
+        echo "$LAST_CONTENT" | sed 's/data:image\/[^;]*;base64,//' | base64 -d > "$filename" 2>/dev/null
+    else
+        echo "$LAST_CONTENT" > "$filename"
+    fi
+    
+    print_success "Saved to: $filename"
+}
+
+cmd_verbose() {
+    if [ "$VERBOSE" = true ]; then
+        VERBOSE=false
+        print_info "Verbose mode: OFF"
+    else
+        VERBOSE=true
+        print_info "Verbose mode: ON"
+    fi
+}
+
+# Main interactive loop
+interactive_mode() {
+    print_header
+    echo -e "${DIM}Type 'help' for commands, 'exit' to quit${NC}"
+    echo
+    
+    while true; do
+        # Build prompt
+        if [ -n "$CURRENT_BROWSER" ]; then
+            if [ -n "$CURRENT_TAB" ]; then
+                prompt="${GREEN}[$CURRENT_BROWSER:$CURRENT_TAB]${NC} > "
+            else
+                prompt="${GREEN}[$CURRENT_BROWSER]${NC} > "
+            fi
+        else
+            prompt="${CYAN}[no browser]${NC} > "
+        fi
+        
+        # Read command
+        echo -en "$prompt"
+        read -r cmd args
+        
+        # Handle empty input
+        if [ -z "$cmd" ]; then
+            continue
+        fi
+        
+        # Process command
+        case "$cmd" in
+            # Browser Management
+            create)
+                cmd_create_browser $args
+                ;;
+            browsers|ls)
+                cmd_list_browsers
+                ;;
+            use)
+                cmd_use_browser $args
+                ;;
+            delete|rm)
+                cmd_delete_browser $args
+                ;;
+            restart)
+                browser=${args:-$CURRENT_BROWSER}
+                [ -n "$browser" ] && api_request "POST" "/browsers/$browser/restart" "{}"
+                ;;
+            clear_data)
+                browser=${args:-$CURRENT_BROWSER}
+                [ -n "$browser" ] && api_request "POST" "/browsers/$browser/clear" "{\"cookies\":true,\"cache\":true}"
+                ;;
+            status)
+                browser=${args:-$CURRENT_BROWSER}
+                [ -n "$browser" ] && api_request "GET" "/browsers/$browser/status"
+                ;;
+            
+            # Tab Management
+            tabs)
+                cmd_list_tabs
+                ;;
+            tab)
+                cmd_use_tab $args
+                ;;
+            newtab|nt)
+                cmd_new_tab $args
+                ;;
+            closetab|ct)
+                tab=${args:-$CURRENT_TAB}
+                [ -n "$tab" ] && browser_request "DELETE" "tabs/$tab" "{}"
+                ;;
+            closealltabs)
+                browser_request "DELETE" "tabs" "{}"
+                ;;
+            
+            # Navigation
+            nav|navigate|open|go)
+                cmd_navigate $args
+                ;;
+            back)
+                browser_request "POST" "back" "{}"
+                ;;
+            forward)
+                browser_request "POST" "forward" "{}"
+                ;;
+            sd|scrolldown)
+                cmd_scroll_down $args
+                ;;
+            su|scrollup)
+                cmd_scroll_up $args
+                ;;
+            search)
+                query=$(echo "$args" | cut -d' ' -f1)
+                engine=$(echo "$args" | cut -d' ' -f2)
+                [ -z "$engine" ] && engine="google"
+                browser_request "POST" "search" "{\"query\":\"$query\",\"engine\":\"$engine\"}"
+                ;;
+            
+            # Interaction
+            click)
+                cmd_click $args
+                ;;
+            clickel)
+                selector="$args"
+                browser_request "POST" "click/element" "{\"selector\":\"$selector\"}"
+                ;;
+            clicklink)
+                text="$args"
+                browser_request "POST" "click/link" "{\"text\":\"$text\"}"
+                ;;
+            clickover)
+                label="$args"
+                browser_request "POST" "click/overlay" "{\"label\":\"$label\"}"
+                ;;
+            type)
+                cmd_type $args
+                ;;
+            key)
+                cmd_key $args
+                ;;
+            
+            # Content Extraction
+            html)
+                cmd_get_html $args
+                ;;
+            md|markdown)
+                cmd_get_markdown
+                ;;
+            text)
+                response=$(browser_request "POST" "get/text" "{}")
+                if echo "$response" | grep -q '"text"'; then
+                    text=$(echo "$response" | python3 -c "import sys, json; print(json.load(sys.stdin)['text'])" 2>/dev/null)
+                    display_content_with_save_hint "$text" "page.txt" "text"
+                fi
+                ;;
+            links)
+                response=$(browser_request "POST" "get/links" "{}")
+                if echo "$response" | grep -q '"links"'; then
+                    links=$(echo "$response" | python3 -c "
+import sys, json
+data = json.load(sys.stdin)
+for link in data['links']:
+    print(f\"[{link.get('text', 'No text')}]({link.get('href', '#')})\")
+" 2>/dev/null)
+                    display_content_with_save_hint "$links" "links.md" "markdown"
+                fi
+                ;;
+            meta|metadata)
+                response=$(browser_request "POST" "get/metadata" "{}")
+                echo "$response" | python3 -m json.tool 2>/dev/null || echo "$response"
+                ;;
+            ss|screenshot)
+                cmd_screenshot $args
+                ;;
+            overlay)
+                response=$(browser_request "POST" "overlay" "{}")
+                echo "$response" | python3 -m json.tool 2>/dev/null || echo "$response"
+                ;;
+            
+            # System Control
+            sysmove)
+                x=$(echo "$args" | cut -d' ' -f1)
+                y=$(echo "$args" | cut -d' ' -f2)
+                api_request "POST" "/system/mouse/move" "{\"x\":$x,\"y\":$y}"
+                ;;
+            sysclick)
+                cmd_sys_click $args
+                ;;
+            systype)
+                cmd_sys_type $args
+                ;;
+            syskey)
+                key="$args"
+                api_request "POST" "/system/keyboard/key" "{\"key\":\"$key\"}"
+                ;;
+            sysscreen)
+                response=$(api_request "POST" "/system/screen" "{}")
+                if echo "$response" | grep -q '"screenshot"'; then
+                    print_success "System screenshot captured"
+                fi
+                ;;
+            
+            # Utilities
+            save)
+                cmd_save $args
+                ;;
+            verbose)
+                cmd_verbose
+                ;;
+            clear)
+                clear
+                print_header
+                ;;
+            help|h|?)
+                cmd_help
+                ;;
+            exit|quit|q)
+                print_info "Goodbye!"
+                exit 0
+                ;;
+            *)
+                print_error "Unknown command: $cmd (type 'help' for commands)"
+                ;;
+        esac
+    done
+}
+
+# Non-interactive mode (single command execution)
+non_interactive_mode() {
+    local cmd=$1
+    shift
+    local args="$@"
+    
+    # Set flag for non-interactive mode
+    NON_INTERACTIVE_MODE=true
+    
+    # Execute the command
+    case "$cmd" in
+        create|browsers|use|delete|nav|click|type|key|html|md|ss|help)
+            # Execute command logic directly
+            interactive_mode <<< "$cmd $args"
+            ;;
+        *)
+            print_error "Unknown command: $cmd"
+            exit 1
+            ;;
+    esac
+}
+
+# Main entry point
+main() {
+    if [ $# -gt 0 ]; then
+        # Non-interactive mode: execute single command
+        non_interactive_mode "$@"
+    else
+        # Interactive mode
+        interactive_mode
+    fi
+}
+
+# Run main
+main "$@"

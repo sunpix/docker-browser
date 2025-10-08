@@ -1,21 +1,18 @@
 /**
- * Browser Control API Server
- * Professional modular architecture with functional programming
+ * Multi-Browser Control API Server
+ * Supports multiple independent browser instances
  */
 
 import express from 'express';
-import { initializeBrowser } from './services/browserService.mjs';
-import { clearAllSessions } from './services/sessionManager.mjs';
+import { clearAllBrowsers } from './services/browserManager.mjs';
 import { API_CONFIG } from './config/browser.mjs';
 
 // Import route modules
-import sessionRoutes from './routes/sessions.mjs';
-import browserRoutes from './routes/browser.mjs';
-import navigationRoutes from './routes/navigation.mjs';
-import interactionRoutes from './routes/interaction.mjs';
-import contentRoutes from './routes/content.mjs';
-import statusRoutes from './routes/status.mjs';
-import searchRoutes from './routes/search.mjs';
+import browsersRoutes from './routes/browsers.mjs';
+import tabsRoutes from './routes/multiBrowserTabs.mjs';
+import navigationRoutes from './routes/browserNavigation.mjs';
+import interactionRoutes from './routes/browserInteraction.mjs';
+import contentRoutes from './routes/browserContent.mjs';
 import systemRoutes from './routes/system.mjs';
 
 // Enable debug mode
@@ -30,23 +27,67 @@ app.use(express.json({ limit: '10mb' }));
 app.use((error, req, res, next) => {
   if (error instanceof SyntaxError && error.status === 400 && 'body' in error) {
     return res.status(400).json({
+      success: false,
       error: 'Invalid JSON format in request body'
     });
   }
   next(error);
 });
 
-// Routes
-app.use('/sessions', sessionRoutes);
-app.use('/browser', browserRoutes);
-app.use(navigationRoutes); // Direct routes: /navigate
-app.use('/scroll', navigationRoutes); // Scroll routes: /scroll/down, /scroll/up  
-app.use('/click', interactionRoutes); // Click routes: /click/screen (system), /click/viewport (browser), /click/element, /click/link, /click/click-overlay
-app.use(interactionRoutes); // Direct routes: /screenshot, /overlay, /key, /type
-app.use('/get', contentRoutes); // Content routes: /get/html, /get/markdown, /get/text, /get/links, /get/metadata
-app.use(statusRoutes); // Direct routes: /status
-app.use('/search', searchRoutes); // Search routes: /search, /search/engines
-app.use('/system', systemRoutes); // System routes: /system/screen
+// Multi-Browser Routes
+app.use('/browsers', browsersRoutes); // Browser management
+app.use('/browsers/:browserId/tabs', tabsRoutes); // Tab management within browsers
+
+// Browser-scoped operation routes
+app.use('/browsers/:browserId', navigationRoutes); // Navigation, scrolling, search
+app.use('/browsers/:browserId', interactionRoutes); // Clicking, typing, keyboard
+app.use('/browsers/:browserId', contentRoutes); // Content extraction, screenshots
+
+// System-level routes (unchanged - not browser-specific)
+app.use('/system', systemRoutes);
+
+// Global status endpoint
+app.get('/status', async (req, res) => {
+  try {
+    const { listBrowsers } = await import('./services/browserManager.mjs');
+    const browsers = await listBrowsers();
+    
+    let totalTabs = 0;
+    let totalMemory = 0;
+    
+    for (const browser of browsers) {
+      totalTabs += browser.tabs || 0;
+      const memoryMatch = browser.memory?.match(/(\d+)MB/);
+      if (memoryMatch) {
+        totalMemory += parseInt(memoryMatch[1]);
+      }
+    }
+    
+    res.json({
+      success: true,
+      api: 'running',
+      browsers: browsers.length,
+      totalTabs,
+      memory: `${totalMemory}MB`,
+      uptime: formatUptime(process.uptime())
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: error.message
+    });
+  }
+});
+
+// Health check endpoint
+app.get('/health', (req, res) => {
+  res.json({ 
+    success: true, 
+    status: 'healthy',
+    version: '2.0.0',
+    architecture: 'multi-browser'
+  });
+});
 
 // Global error handler (must be last middleware)
 app.use((error, req, res, next) => {
@@ -56,6 +97,7 @@ app.use((error, req, res, next) => {
   const isDevelopment = process.env.NODE_ENV !== 'production';
   
   res.status(error.statusCode || 500).json({
+    success: false,
     error: error.message || 'Internal server error',
     ...(isDevelopment && { details: error.stack })
   });
@@ -64,21 +106,36 @@ app.use((error, req, res, next) => {
 // 404 handler for unknown routes
 app.use('*', (req, res) => {
   res.status(404).json({
+    success: false,
     error: `Route ${req.method} ${req.originalUrl} not found`
   });
 });
+
+/**
+ * Format uptime in human-readable format
+ */
+function formatUptime(seconds) {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  
+  if (hours > 0) {
+    return `${hours}h ${minutes}m`;
+  }
+  return `${minutes}m`;
+}
 
 /**
  * Initialize and start the application
  */
 const startApplication = async () => {
   try {
-    // Initialize browser
-    await initializeBrowser();
+    // No need to initialize a single browser anymore
+    console.log('Multi-Browser API starting...');
     
     // Start HTTP server
     app.listen(API_CONFIG.port, () => {
-      console.log(`Browser control API running at http://localhost:${API_CONFIG.port}`);
+      console.log(`Multi-Browser Control API running at http://localhost:${API_CONFIG.port}`);
+      console.log('Ready to create browser instances on demand');
     });
   } catch (error) {
     console.error("Failed to start application:", error);
@@ -93,17 +150,10 @@ const gracefulShutdown = async (signal) => {
   console.log(`\n${signal} received. Shutting down gracefully...`);
   
   try {
-    // Close all browser sessions
-    await clearAllSessions();
+    // Close all browser instances
+    await clearAllBrowsers();
     
-    // Close browser instance
-    const { getBrowser } = await import('./services/browserService.mjs');
-    const browser = getBrowser();
-    if (browser) {
-      await browser.close();
-    }
-    
-    console.log('Browser control API shut down successfully');
+    console.log('Multi-Browser Control API shut down successfully');
     process.exit(0);
   } catch (error) {
     console.error('Error during shutdown:', error);
