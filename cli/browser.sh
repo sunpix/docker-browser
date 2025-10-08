@@ -254,6 +254,10 @@ cmd_help() {
     echo -e "  ${CYAN}help${NC}                       - Show this help"
     echo -e "  ${CYAN}exit${NC}                       - Exit CLI"
     echo
+    echo -e "${DIM}Tips:${NC}"
+    echo -e "  ${DIM}• Press TAB for command autocomplete${NC}"
+    echo -e "  ${DIM}• Use ↑/↓ arrow keys to navigate command history${NC}"
+    echo
     echo -e "${DIM}Current browser: ${CURRENT_BROWSER:-none}${NC}"
     echo -e "${DIM}Current tab: ${CURRENT_TAB:-active}${NC}"
 }
@@ -642,12 +646,80 @@ cmd_verbose() {
     fi
 }
 
+# Command completion setup
+setup_completion() {
+    # List of all commands
+    BROWSER_COMMANDS=(
+        "help" "h" "exit" "quit" "q" "clear" "status" "verbose" "save"
+        "create" "browsers" "ls" "use" "delete" "rm" "restart" "clearData" "status"
+        "tabs" "tab" "newTab" "nt" "closeTab" "ct" "closeAllTabs"
+        "nav" "navigate" "open" "go" "back" "forward" "sd" "scrollDown" "su" "scrollUp" "search"
+        "click" "clickEl" "clickLink" "clickOver" "type" "key"
+        "html" "md" "markdown" "text" "links" "meta" "metadata" "ss" "screenshot" "overlay"
+        "sysMove" "sysClick" "sysType" "sysKey" "sysScreen"
+    )
+
+    # Configure readline for better experience
+    bind 'set completion-ignore-case on' 2>/dev/null
+    bind 'set show-all-if-ambiguous on' 2>/dev/null
+
+    # Tab completion function that works with read -e
+    __complete_browser_command() {
+        local current="$READLINE_LINE"
+        local word="${current##* }"  # Get last word
+        local matches=()
+
+        # If current line is empty or only spaces, show all commands
+        if [[ -z "${current// /}" ]]; then
+            return 0
+        fi
+
+        # Find matching commands
+        for cmd in "${BROWSER_COMMANDS[@]}"; do
+            if [[ "$word" == "" ]] || [[ "$cmd" == "$word"* ]]; then
+                matches+=("$cmd")
+            fi
+        done
+
+        if [ ${#matches[@]} -eq 1 ]; then
+            # Single match - replace the word
+            local prefix="${current% *}"
+            if [ "$prefix" = "$current" ]; then
+                READLINE_LINE="${matches[0]} "
+            else
+                READLINE_LINE="$prefix ${matches[0]} "
+            fi
+            READLINE_POINT=${#READLINE_LINE}
+        elif [ ${#matches[@]} -gt 1 ]; then
+            # Multiple matches - show them
+            echo
+            echo -e "${DIM}Available commands:${NC}"
+            printf '  %s\n' "${matches[@]}" | column 2>/dev/null || printf '  %s\n' "${matches[@]}"
+            return 1
+        fi
+        return 0
+    }
+
+    # Bind tab to our completion function
+    bind -x '"\t": __complete_browser_command' 2>/dev/null
+}
+
 # Main interactive loop
 interactive_mode() {
     print_header
     echo -e "${DIM}Type 'help' for commands, 'exit' to quit${NC}"
+    echo -e "${DIM}Tab for autocomplete, ↑/↓ for history${NC}"
     echo
-    
+
+    # Setup command completion
+    setup_completion
+
+    # Enable command history
+    history -r "$HISTFILE" 2>/dev/null
+
+    # Disable history expansion
+    set +H 2>/dev/null
+
     while true; do
         # Build prompt
         if [ -n "$CURRENT_BROWSER" ]; then
@@ -659,14 +731,26 @@ interactive_mode() {
         else
             prompt="${CYAN}[no browser]${NC} > "
         fi
-        
-        # Read command
-        echo -en "$prompt"
-        read -r cmd args
-        
+
+        # Read command with readline support (enables arrow keys for history)
+        if ! IFS= read -r -e -p "$(echo -e "$prompt")" input; then
+            echo
+            break
+        fi
+
         # Handle empty input
-        if [ -z "$cmd" ]; then
+        if [ -z "$input" ]; then
             continue
+        fi
+
+        # Add to history
+        history -s "$input" 2>/dev/null
+
+        # Parse command and arguments
+        cmd=$(echo "$input" | awk '{print $1}')
+        args=$(echo "$input" | cut -d' ' -f2-)
+        if [ "$args" = "$input" ]; then
+            args=""
         fi
         
         # Process command
@@ -868,6 +952,12 @@ non_interactive_mode() {
             ;;
     esac
 }
+
+# Handle Ctrl+C gracefully
+trap 'echo -e "\n${YELLOW}Use exit or quit to exit properly${NC}"' INT
+
+# Save history on exit
+trap 'history -w "$HISTFILE" 2>/dev/null' EXIT
 
 # Main entry point
 main() {
