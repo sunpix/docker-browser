@@ -209,7 +209,7 @@ cmd_help() {
     echo
     echo -e "${BOLD}Tab Management:${NC}"
     echo -e "  ${CYAN}tabs${NC}                       - List tabs in current browser"
-    echo -e "  ${CYAN}tab${NC} <id> <url> <updateUi>  - Switch to tab (creates if not exists)"
+    echo -e "  ${CYAN}tab${NC} <id> <url> <activate>  - Switch to tab (creates if not exists, activates by default)"
     echo -e "  ${CYAN}closeTab${NC} <id>              - Close tab"
     echo -e "  ${CYAN}closeAllTabs${NC}               - Close all tabs"
     echo
@@ -417,7 +417,7 @@ except:
 cmd_tab() {
     local tab_id=$1
     local url=$2
-    local updateUi=${3:-false}
+    local activate=${3:-true}
 
     # If no tab_id provided, switch to active tab
     if [ -z "$tab_id" ]; then
@@ -446,15 +446,15 @@ cmd_tab() {
         # Tab exists, switch to it
         CURRENT_TAB="$tab_id"
 
-        # If updateUi is true, activate the tab in the browser UI
-        if [ "$updateUi" = "true" ]; then
+        # If activate is true, activate the tab in the browser UI
+        if [ "$activate" = "true" ]; then
             local activate_data="{\"tabId\":\"$tab_id\",\"activate\":true}"
             activate_response=$(api_request "POST" "/browsers/$CURRENT_BROWSER/tabs/$tab_id/activate" "$activate_data")
 
             if echo "$activate_response" | grep -q '"success"'; then
-                print_success "Switched to tab: $tab_id (UI updated)"
+                print_success "Switched to tab: $tab_id (activated)"
             else
-                print_success "Switched to tab: $tab_id (UI update may have failed)"
+                print_success "Switched to tab: $tab_id (activation may have failed)"
             fi
         else
             print_success "Switched to tab: $tab_id"
