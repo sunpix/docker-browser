@@ -102,16 +102,19 @@ suite_start "Browser CRUD Operations"
             test_fail "Failed to restart browser"
         fi
 
-    test_start "Clear browser data"
-        response=$(api_call "POST" "/browsers/shopping/clear" '{"cookies": true, "cache": true, "localStorage": true}')
+    test_start "Clear browser data (deletes user data dir and restarts)"
+        response=$(api_call "POST" "/browsers/shopping/clear")
         status=$(get_http_status "$response")
         body=$(get_response_body "$response")
 
         if assert_http_status "200" "$status" && \
-        assert_json_field_exists "$body" "message"; then
+        assert_json_field_exists "$body" "message" && \
+        assert_json_field "$body" "userDataDeleted" "true" && \
+        assert_json_field "$body" "browserId" "shopping" && \
+        assert_json_field "$body" "status" "running"; then
             test_pass
         else
-            test_fail "Failed to clear browser data"
+            test_fail "Failed to clear browser data (should delete user data and restart)"
         fi
 
     test_start "Get browser status"

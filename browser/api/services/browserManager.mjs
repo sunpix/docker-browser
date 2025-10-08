@@ -289,9 +289,9 @@ export async function restartBrowser(browserId) {
 }
 
 /**
- * Clear browser data
+ * Clear browser data by deleting user data directory and restarting browser
  * @param {string} browserId - Browser identifier
- * @param {Object} options - What to clear
+ * @param {Object} options - Unused, for backwards compatibility
  * @returns {Promise<Object>} Clear result
  */
 export async function clearBrowserData(browserId, options = {}) {
@@ -300,63 +300,37 @@ export async function clearBrowserData(browserId, options = {}) {
     throw new Error(`Browser '${browserId}' not found`);
   }
 
-  const { cookies = true, cache = true, localStorage = true, history = false } = options;
-  
+  const { config, userDataDir } = browserInfo;
+
   try {
-    // Get all pages
-    const pages = await browserInfo.browser.pages();
-    
-    for (const page of pages) {
-      // Create CDP session for clearing browser data
-      const client = await page.target().createCDPSession();
-      
-      if (cookies) {
-        try {
-          await client.send('Network.clearBrowserCookies');
-        } catch (err) {
-          console.warn('Failed to clear cookies:', err.message);
-        }
-      }
-      
-      if (cache) {
-        try {
-          await client.send('Network.clearBrowserCache');
-        } catch (err) {
-          console.warn('Failed to clear cache:', err.message);
-        }
-      }
-      
-      // Clean up CDP session
-      await client.detach();
-      
-      if (localStorage) {
-        try {
-          // Navigate to about:blank first to ensure we can execute scripts
-          const currentUrl = page.url();
-          if (currentUrl !== 'about:blank' && !currentUrl.startsWith('chrome://')) {
-            await page.evaluate(() => {
-              localStorage.clear();
-              sessionStorage.clear();
-            });
-          }
-        } catch (err) {
-          console.warn('Failed to clear localStorage:', err.message);
-        }
-      }
-      
-      if (history) {
-        // Note: Clearing history requires browser restart
-        // This is a placeholder - actual implementation would restart browser
-        console.log('History clearing requires browser restart');
+    // Close browser
+    await browserInfo.browser.close();
+
+    // Remove from store
+    browsers.delete(browserId);
+
+    // Delete user data directory
+    let userDataDeleted = false;
+    if (userDataDir) {
+      try {
+        await fs.rm(userDataDir, { recursive: true, force: true });
+        userDataDeleted = true;
+      } catch (error) {
+        console.error(`Failed to delete user data for '${browserId}':`, error);
+        throw new Error(`Failed to delete user data: ${error.message}`);
       }
     }
-    
+
+    // Recreate browser with same config (fresh user data dir)
+    const result = await createBrowser(browserId, config);
+
     return {
-      message: `Cleared data for browser '${browserId}'`,
-      cleared: { cookies, cache, localStorage, history }
+      message: `Browser '${browserId}' cleared and restarted`,
+      userDataDeleted,
+      ...result
     };
   } catch (error) {
-    console.error(`Failed to clear data for '${browserId}':`, error);
+    console.error(`Failed to clear browser '${browserId}':`, error);
     throw error;
   }
 }

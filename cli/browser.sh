@@ -200,18 +200,16 @@ cmd_help() {
     echo -e "${BOLD}${CYAN}Multi-Browser API Commands:${NC}"
     echo
     echo -e "${BOLD}Browser Management:${NC}"
-    echo -e "  ${CYAN}create${NC} <name> <config>     - Create new browser instance"
+    echo -e "  ${CYAN}browser${NC} <name>             - Switch to browser (creates if not exists)"
     echo -e "  ${CYAN}browsers${NC}                   - List all browsers"
-    echo -e "  ${CYAN}use${NC} <name>                 - Switch to browser"
-    echo -e "  ${CYAN}delete${NC} <name>              - Delete browser"
+    echo -e "  ${CYAN}close${NC} <name>               - Close browser"
     echo -e "  ${CYAN}restart${NC} <name>             - Restart browser"
     echo -e "  ${CYAN}clearData${NC} <name>           - Clear browser data"
     echo -e "  ${CYAN}status${NC} <name>              - Get browser status"
     echo
     echo -e "${BOLD}Tab Management:${NC}"
     echo -e "  ${CYAN}tabs${NC}                       - List tabs in current browser"
-    echo -e "  ${CYAN}tab${NC} <id>                   - Switch to tab"
-    echo -e "  ${CYAN}newTab${NC} <id> <url>          - Create new tab"
+    echo -e "  ${CYAN}tab${NC} <id> <url> <updateUi>  - Switch to tab (creates if not exists)"
     echo -e "  ${CYAN}closeTab${NC} <id>              - Close tab"
     echo -e "  ${CYAN}closeAllTabs${NC}               - Close all tabs"
     echo
@@ -263,12 +261,46 @@ cmd_help() {
 }
 
 # Browser Management Commands
+cmd_browser() {
+    local name=$1
+
+    if [ -z "$name" ]; then
+        print_error "Usage: browser <name>"
+        return 1
+    fi
+
+    # Check if browser exists
+    response=$(api_request "GET" "/browsers/$name")
+
+    if echo "$response" | grep -q '"browserId"'; then
+        # Browser exists, switch to it (like 'use')
+        CURRENT_BROWSER="$name"
+        CURRENT_TAB=""
+        print_success "Switched to browser: $name"
+    else
+        # Browser doesn't exist, create it (like 'create')
+        print_info "Browser '$name' not found, creating..."
+
+        local data="{\"name\":\"$name\"}"
+        response=$(api_request "POST" "/browsers" "$data")
+
+        if echo "$response" | grep -q '"browserId"'; then
+            print_success "Created browser: $name"
+            CURRENT_BROWSER="$name"
+            CURRENT_TAB=""
+            echo -e "${CYAN}Switched to browser: $name${NC}"
+        else
+            show_error_details "$response"
+        fi
+    fi
+}
+
 cmd_create_browser() {
     local name=$1
     local config=$2
-    
+
     if [ -z "$name" ]; then
-        print_error "Usage: create <name> [config]"
+        print_error "Usage: create <name> <config>"
         return 1
     fi
     
@@ -332,18 +364,18 @@ cmd_use_browser() {
     fi
 }
 
-cmd_delete_browser() {
+cmd_close_browser() {
     local name=${1:-$CURRENT_BROWSER}
-    
+
     if [ -z "$name" ]; then
-        print_error "Usage: delete <browser-name>"
+        print_error "Usage: close <name>"
         return 1
     fi
-    
+
     response=$(api_request "DELETE" "/browsers/$name")
-    
+
     if echo "$response" | grep -q '"message"'; then
-        print_success "Deleted browser: $name"
+        print_success "Closed browser: $name"
         if [ "$name" = "$CURRENT_BROWSER" ]; then
             CURRENT_BROWSER=""
             CURRENT_TAB=""
@@ -382,10 +414,78 @@ except:
     fi
 }
 
+cmd_tab() {
+    local tab_id=$1
+    local url=$2
+    local updateUi=${3:-false}
+
+    # If no tab_id provided, switch to active tab
+    if [ -z "$tab_id" ]; then
+        CURRENT_TAB=""
+        print_info "Switched to active tab"
+        return 0
+    fi
+
+    if [ -z "$CURRENT_BROWSER" ]; then
+        print_error "No browser selected. Use 'browser <name>'"
+        return 1
+    fi
+
+    # Check if tab exists by getting list of tabs
+    response=$(api_request "GET" "/browsers/$CURRENT_BROWSER/tabs")
+
+    local tab_exists=false
+    if echo "$response" | grep -q '"tabs"'; then
+        # Check if tab_id exists in the list
+        if echo "$response" | grep -q "\"tabId\":\"$tab_id\""; then
+            tab_exists=true
+        fi
+    fi
+
+    if [ "$tab_exists" = true ]; then
+        # Tab exists, switch to it
+        CURRENT_TAB="$tab_id"
+
+        # If updateUi is true, activate the tab in the browser UI
+        if [ "$updateUi" = "true" ]; then
+            local activate_data="{\"tabId\":\"$tab_id\",\"activate\":true}"
+            activate_response=$(api_request "POST" "/browsers/$CURRENT_BROWSER/tabs/$tab_id/activate" "$activate_data")
+
+            if echo "$activate_response" | grep -q '"success"'; then
+                print_success "Switched to tab: $tab_id (UI updated)"
+            else
+                print_success "Switched to tab: $tab_id (UI update may have failed)"
+            fi
+        else
+            print_success "Switched to tab: $tab_id"
+        fi
+    else
+        # Tab doesn't exist, create it
+        print_info "Tab '$tab_id' not found, creating..."
+
+        local data="{\"tabId\":\"$tab_id\""
+        if [ -n "$url" ]; then
+            data="${data},\"url\":\"$url\"}"
+        else
+            data="${data}}"
+        fi
+
+        response=$(browser_request "POST" "tabs" "$data")
+
+        if echo "$response" | grep -q '"tabId"'; then
+            created_tab_id=$(echo "$response" | grep -o '"tabId":"[^"]*' | cut -d'"' -f4)
+            print_success "Created tab: $created_tab_id"
+            CURRENT_TAB="$created_tab_id"
+        else
+            show_error_details "$response"
+        fi
+    fi
+}
+
 cmd_new_tab() {
     local tab_id=$1
     local url=$2
-    
+
     local data="{}"
     if [ -n "$tab_id" ]; then
         data="{\"tabId\":\"$tab_id\""
@@ -397,9 +497,9 @@ cmd_new_tab() {
     elif [ -n "$url" ]; then
         data="{\"url\":\"$url\"}"
     fi
-    
+
     response=$(browser_request "POST" "tabs" "$data")
-    
+
     if echo "$response" | grep -q '"tabId"'; then
         tab_id=$(echo "$response" | grep -o '"tabId":"[^"]*' | cut -d'"' -f4)
         print_success "Created tab: $tab_id"
@@ -411,13 +511,13 @@ cmd_new_tab() {
 
 cmd_use_tab() {
     local tab_id=$1
-    
+
     if [ -z "$tab_id" ]; then
         CURRENT_TAB=""
         print_info "Switched to active tab"
         return 0
     fi
-    
+
     CURRENT_TAB="$tab_id"
     print_success "Switched to tab: $tab_id"
 }
@@ -651,8 +751,8 @@ setup_completion() {
     # List of all commands
     BROWSER_COMMANDS=(
         "help" "h" "exit" "quit" "q" "clear" "status" "verbose" "save"
-        "create" "browsers" "ls" "use" "delete" "rm" "restart" "clearData" "status"
-        "tabs" "tab" "newTab" "nt" "closeTab" "ct" "closeAllTabs"
+        "browser" "browsers" "ls" "close" "restart" "clearData"
+        "tabs" "tab" "closeTab" "ct" "closeAllTabs"
         "nav" "navigate" "open" "go" "back" "forward" "sd" "scrollDown" "su" "scrollUp" "search"
         "click" "clickEl" "clickLink" "clickOver" "type" "key"
         "html" "md" "markdown" "text" "links" "meta" "metadata" "ss" "screenshot" "overlay"
@@ -756,17 +856,14 @@ interactive_mode() {
         # Process command
         case "$cmd" in
             # Browser Management
-            create)
-                cmd_create_browser $args
+            browser)
+                cmd_browser $args
                 ;;
             browsers|ls)
                 cmd_list_browsers
                 ;;
-            use)
-                cmd_use_browser $args
-                ;;
-            delete|rm)
-                cmd_delete_browser $args
+            close)
+                cmd_close_browser $args
                 ;;
             restart)
                 browser=${args:-$CURRENT_BROWSER}
@@ -786,10 +883,7 @@ interactive_mode() {
                 cmd_list_tabs
                 ;;
             tab)
-                cmd_use_tab $args
-                ;;
-            newTab|nt)
-                cmd_new_tab $args
+                cmd_tab $args
                 ;;
             closeTab|ct)
                 tab=${args:-$CURRENT_TAB}
