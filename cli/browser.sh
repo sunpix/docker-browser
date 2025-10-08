@@ -205,15 +205,15 @@ cmd_help() {
     echo -e "  ${CYAN}use${NC} <name>                 - Switch to browser"
     echo -e "  ${CYAN}delete${NC} <name>              - Delete browser"
     echo -e "  ${CYAN}restart${NC} [name]             - Restart browser"
-    echo -e "  ${CYAN}clear_data${NC} [name]          - Clear browser data"
+    echo -e "  ${CYAN}clearData${NC} [name]           - Clear browser data"
     echo -e "  ${CYAN}status${NC} [name]              - Get browser status"
     echo
     echo -e "${BOLD}Tab Management:${NC}"
     echo -e "  ${CYAN}tabs${NC}                       - List tabs in current browser"
     echo -e "  ${CYAN}tab${NC} <id>                   - Switch to tab"
-    echo -e "  ${CYAN}newtab${NC} [id] [url]          - Create new tab"
-    echo -e "  ${CYAN}closetab${NC} [id]              - Close tab"
-    echo -e "  ${CYAN}closealltabs${NC}               - Close all tabs"
+    echo -e "  ${CYAN}newTab${NC} [id] [url]          - Create new tab"
+    echo -e "  ${CYAN}closeTab${NC} [id]              - Close tab"
+    echo -e "  ${CYAN}closeAllTabs${NC}               - Close all tabs"
     echo
     echo -e "${BOLD}Navigation:${NC}"
     echo -e "  ${CYAN}nav${NC} <url>                  - Navigate to URL"
@@ -225,9 +225,9 @@ cmd_help() {
     echo
     echo -e "${BOLD}Interaction:${NC}"
     echo -e "  ${CYAN}click${NC} <x> <y>              - Click at viewport coordinates"
-    echo -e "  ${CYAN}clickel${NC} <selector>         - Click element"
-    echo -e "  ${CYAN}clicklink${NC} <text>           - Click link by text"
-    echo -e "  ${CYAN}clickover${NC} <label>          - Click overlay label"
+    echo -e "  ${CYAN}clickEl${NC} <selector>         - Click element"
+    echo -e "  ${CYAN}clickLink${NC} <text>           - Click link by text"
+    echo -e "  ${CYAN}clickOver${NC} <label>          - Click overlay label"
     echo -e "  ${CYAN}type${NC} <text>                - Type text"
     echo -e "  ${CYAN}key${NC} <key>                  - Press key"
     echo
@@ -241,11 +241,11 @@ cmd_help() {
     echo -e "  ${CYAN}overlay${NC}                    - Get overlay screenshot"
     echo
     echo -e "${BOLD}System Control:${NC}"
-    echo -e "  ${CYAN}sysmove${NC} <x> <y>            - Move system mouse"
-    echo -e "  ${CYAN}sysclick${NC} <x> <y>           - Click system mouse"
-    echo -e "  ${CYAN}systype${NC} <text>             - Type at system level"
-    echo -e "  ${CYAN}syskey${NC} <key>               - Press system key"
-    echo -e "  ${CYAN}sysscreen${NC}                  - Take system screenshot"
+    echo -e "  ${CYAN}sysMove${NC} <x> <y>            - Move system mouse"
+    echo -e "  ${CYAN}sysClick${NC} <x> <y>           - Click system mouse"
+    echo -e "  ${CYAN}sysType${NC} <text>             - Type at system level"
+    echo -e "  ${CYAN}sysKey${NC} <key>               - Press system key"
+    echo -e "  ${CYAN}sysScreen${NC}                  - Take system screenshot"
     echo
     echo -e "${BOLD}Utilities:${NC}"
     echo -e "  ${CYAN}save${NC} <filename>            - Save last content to file"
@@ -573,14 +573,14 @@ cmd_screenshot() {
 cmd_sys_click() {
     local x=$1
     local y=$2
-    
+
     if [ -z "$x" ] || [ -z "$y" ]; then
-        print_error "Usage: sysclick <x> <y>"
+        print_error "Usage: sysClick <x> <y>"
         return 1
     fi
-    
+
     response=$(api_request "POST" "/system/mouse/click" "{\"x\":$x,\"y\":$y}")
-    
+
     if echo "$response" | grep -q '"clicked"'; then
         print_success "System clicked at ($x, $y)"
     else
@@ -590,17 +590,17 @@ cmd_sys_click() {
 
 cmd_sys_type() {
     local text="$*"
-    
+
     if [ -z "$text" ]; then
-        print_error "Usage: systype <text>"
+        print_error "Usage: sysType <text>"
         return 1
     fi
-    
+
     # Escape quotes in text
     text=$(echo "$text" | sed 's/"/\\"/g')
-    
+
     response=$(api_request "POST" "/system/keyboard/type" "{\"text\":\"$text\"}")
-    
+
     if echo "$response" | grep -q '"typed"'; then
         print_success "System typed text"
     else
@@ -688,7 +688,7 @@ interactive_mode() {
                 browser=${args:-$CURRENT_BROWSER}
                 [ -n "$browser" ] && api_request "POST" "/browsers/$browser/restart" "{}"
                 ;;
-            clear_data)
+            clearData)
                 browser=${args:-$CURRENT_BROWSER}
                 [ -n "$browser" ] && api_request "POST" "/browsers/$browser/clear" "{\"cookies\":true,\"cache\":true}"
                 ;;
@@ -696,7 +696,7 @@ interactive_mode() {
                 browser=${args:-$CURRENT_BROWSER}
                 [ -n "$browser" ] && api_request "GET" "/browsers/$browser/status"
                 ;;
-            
+
             # Tab Management
             tabs)
                 cmd_list_tabs
@@ -704,17 +704,17 @@ interactive_mode() {
             tab)
                 cmd_use_tab $args
                 ;;
-            newtab|nt)
+            newTab|nt)
                 cmd_new_tab $args
                 ;;
-            closetab|ct)
+            closeTab|ct)
                 tab=${args:-$CURRENT_TAB}
                 [ -n "$tab" ] && browser_request "DELETE" "tabs/$tab" "{}"
                 ;;
-            closealltabs)
+            closeAllTabs)
                 browser_request "DELETE" "tabs" "{}"
                 ;;
-            
+
             # Navigation
             nav|navigate|open|go)
                 cmd_navigate $args
@@ -725,10 +725,10 @@ interactive_mode() {
             forward)
                 browser_request "POST" "forward" "{}"
                 ;;
-            sd|scrolldown)
+            sd|scrollDown)
                 cmd_scroll_down $args
                 ;;
-            su|scrollup)
+            su|scrollUp)
                 cmd_scroll_up $args
                 ;;
             search)
@@ -737,20 +737,20 @@ interactive_mode() {
                 [ -z "$engine" ] && engine="google"
                 browser_request "POST" "search" "{\"query\":\"$query\",\"engine\":\"$engine\"}"
                 ;;
-            
+
             # Interaction
             click)
                 cmd_click $args
                 ;;
-            clickel)
+            clickEl)
                 selector="$args"
                 browser_request "POST" "click/element" "{\"selector\":\"$selector\"}"
                 ;;
-            clicklink)
+            clickLink)
                 text="$args"
                 browser_request "POST" "click/link" "{\"text\":\"$text\"}"
                 ;;
-            clickover)
+            clickOver)
                 label="$args"
                 browser_request "POST" "click/overlay" "{\"label\":\"$label\"}"
                 ;;
@@ -760,7 +760,7 @@ interactive_mode() {
             key)
                 cmd_key $args
                 ;;
-            
+
             # Content Extraction
             html)
                 cmd_get_html $args
@@ -800,28 +800,28 @@ for link in data['links']:
                 ;;
             
             # System Control
-            sysmove)
+            sysMove)
                 x=$(echo "$args" | cut -d' ' -f1)
                 y=$(echo "$args" | cut -d' ' -f2)
                 api_request "POST" "/system/mouse/move" "{\"x\":$x,\"y\":$y}"
                 ;;
-            sysclick)
+            sysClick)
                 cmd_sys_click $args
                 ;;
-            systype)
+            sysType)
                 cmd_sys_type $args
                 ;;
-            syskey)
+            sysKey)
                 key="$args"
                 api_request "POST" "/system/keyboard/key" "{\"key\":\"$key\"}"
                 ;;
-            sysscreen)
+            sysScreen)
                 response=$(api_request "POST" "/system/screen" "{}")
                 if echo "$response" | grep -q '"screenshot"'; then
                     print_success "System screenshot captured"
                 fi
                 ;;
-            
+
             # Utilities
             save)
                 cmd_save $args
