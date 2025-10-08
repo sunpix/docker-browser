@@ -283,7 +283,7 @@ router.get('/screen/info', asyncHandler(async (req, res) => {
   try {
     const { stdout } = await execAsync(`DISPLAY=:99 xdpyinfo | grep dimensions`);
     const match = stdout.match(/dimensions:\s+(\d+)x(\d+)/);
-    
+
     if (match) {
       return res.json({
         success: true,
@@ -296,6 +296,44 @@ router.get('/screen/info', asyncHandler(async (req, res) => {
     }
   } catch (error) {
     return errorResponse(res, `Failed to get screen info: ${error.message}`, 500);
+  }
+}));
+
+/**
+ * POST /system/window/activate
+ * Activate (bring to front) a browser window
+ */
+router.post('/window/activate', asyncHandler(async (req, res) => {
+  const { browserId } = req.body;
+
+  try {
+    // Try to find and activate Chrome/Chromium window
+    // If browserId is provided, we could try to match window title, but for now
+    // we'll just activate the first Chrome window found
+    const searchName = browserId ? `*${browserId}*` : 'Chrome';
+
+    // First, try to find the window
+    let { stdout: windowId } = await execAsync(`DISPLAY=:99 xdotool search --onlyvisible --class "Chrome" | head -1`).catch(() => ({ stdout: '' }));
+
+    if (!windowId || windowId.trim() === '') {
+      // Try with chromium
+      windowId = (await execAsync(`DISPLAY=:99 xdotool search --onlyvisible --class "Chromium" | head -1`).catch(() => ({ stdout: '' }))).stdout;
+    }
+
+    if (windowId && windowId.trim() !== '') {
+      // Activate the window
+      await execAsync(`DISPLAY=:99 xdotool windowactivate ${windowId.trim()}`);
+
+      return res.json({
+        success: true,
+        activated: true,
+        windowId: windowId.trim()
+      });
+    } else {
+      return errorResponse(res, 'No Chrome/Chromium window found', 404);
+    }
+  } catch (error) {
+    return errorResponse(res, `Failed to activate window: ${error.message}`, 500);
   }
 }));
 

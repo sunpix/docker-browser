@@ -200,7 +200,7 @@ cmd_help() {
     echo -e "${BOLD}${CYAN}Multi-Browser API Commands:${NC}"
     echo
     echo -e "${BOLD}Browser Management:${NC}"
-    echo -e "  ${CYAN}browser${NC} <name>             - Switch to browser (creates if not exists)"
+    echo -e "  ${CYAN}browser${NC} <name> <activate>  - Switch to browser (creates if not exists, activate defaults to false)"
     echo -e "  ${CYAN}browsers${NC}                   - List all browsers"
     echo -e "  ${CYAN}close${NC} <name>               - Close browser"
     echo -e "  ${CYAN}restart${NC} <name>             - Restart browser"
@@ -218,7 +218,7 @@ cmd_help() {
     echo -e "  ${CYAN}forward${NC}                    - Go forward"
     echo -e "  ${CYAN}sd${NC} <pixels>                - Scroll down"
     echo -e "  ${CYAN}su${NC} <pixels>                - Scroll up"
-    echo -e "  ${CYAN}search${NC} <query> <engine>    - Search"
+    echo -e "  ${CYAN}search${NC} <query> <engine>    - Search (engine: google/bing/duckduckgo/yahoo/brave, defaults to google)"
     echo
     echo -e "${BOLD}Interaction:${NC}"
     echo -e "  ${CYAN}click${NC} <x> <y>              - Click at viewport coordinates"
@@ -262,9 +262,10 @@ cmd_help() {
 # Browser Management Commands
 cmd_browser() {
     local name=$1
+    local activate=${2:-false}
 
     if [ -z "$name" ]; then
-        print_error "Usage: browser <name>"
+        print_error "Usage: browser <name> [activate]"
         return 1
     fi
 
@@ -275,7 +276,19 @@ cmd_browser() {
         # Browser exists, switch to it (like 'use')
         CURRENT_BROWSER="$name"
         CURRENT_TAB=""
-        print_success "Switched to browser: $name"
+
+        # Activate browser window if requested
+        if [ "$activate" = "true" ]; then
+            activate_response=$(api_request "POST" "/system/window/activate" "{\"browserId\":\"$name\"}")
+            if echo "$activate_response" | grep -q '"activated"'; then
+                print_success "Switched to browser: $name (activated)"
+            else
+                print_success "Switched to browser: $name (activation failed)"
+                [ "$VERBOSE" = true ] && show_error_details "$activate_response"
+            fi
+        else
+            print_success "Switched to browser: $name"
+        fi
     else
         # Browser doesn't exist, create it (like 'create')
         print_info "Browser '$name' not found, creating..."
@@ -287,7 +300,14 @@ cmd_browser() {
             print_success "Created browser: $name"
             CURRENT_BROWSER="$name"
             CURRENT_TAB=""
-            echo -e "${CYAN}Switched to browser: $name${NC}"
+
+            # Activate browser window if requested
+            if [ "$activate" = "true" ]; then
+                activate_response=$(api_request "POST" "/system/window/activate" "{\"browserId\":\"$name\"}")
+                if echo "$activate_response" | grep -q '"activated"'; then
+                    echo -e "${CYAN}Browser window activated${NC}"
+                fi
+            fi
         else
             show_error_details "$response"
         fi
@@ -936,10 +956,33 @@ interactive_mode() {
                 cmd_scroll_up $args
                 ;;
             search)
-                query=$(echo "$args" | cut -d' ' -f1)
-                engine=$(echo "$args" | cut -d' ' -f2)
-                [ -z "$engine" ] && engine="google"
-                browser_request "POST" "search" "{\"query\":\"$query\",\"engine\":\"$engine\"}"
+                # Valid search engines
+                valid_engines="google bing duckduckgo yahoo brave"
+
+                # Get the last word from args
+                last_word=$(echo "$args" | awk '{print $NF}')
+
+                # Check if last word is a valid engine
+                if echo "$valid_engines" | grep -qw "$last_word"; then
+                    # Last word is an engine, everything before is the query
+                    engine="$last_word"
+                    query=$(echo "$args" | sed "s/ $last_word$//")
+                else
+                    # No valid engine specified, entire args is the query
+                    query="$args"
+                    engine="google"
+                fi
+
+                if [ -z "$query" ]; then
+                    print_error "Usage: search <query> [engine]"
+                else
+                    response=$(browser_request "POST" "search" "{\"query\":\"$query\",\"engine\":\"$engine\"}")
+                    if echo "$response" | grep -q '"success"'; then
+                        print_success "Searched for: $query (using $engine)"
+                    else
+                        show_error_details "$response"
+                    fi
+                fi
                 ;;
 
             # Interaction
@@ -1022,7 +1065,33 @@ for link in data['links']:
             sysScreen)
                 response=$(api_request "POST" "/system/screen" "{}")
                 if echo "$response" | grep -q '"screenshot"'; then
-                    print_success "System screenshot captured"
+                    # Extract the base64 screenshot data
+                    screenshot_data=$(echo "$response" | grep -o '"screenshot":"[^"]*' | cut -d'"' -f4)
+
+                    # Check if screenshot data is not empty (should start with data:image/png;base64,)
+                    if echo "$screenshot_data" | grep -q "base64,.*[A-Za-z0-9]"; then
+                        # Remove the data:image/png;base64, prefix to get just the base64 data
+                        base64_data=$(echo "$screenshot_data" | sed 's/data:image\/png;base64,//')
+
+                        # Create screenshots directory if it doesn't exist
+                        mkdir -p screenshots
+
+                        # Generate filename with timestamp
+                        filename="screenshots/system_$(date +%Y%m%d_%H%M%S).png"
+
+                        # Decode and save the screenshot
+                        echo "$base64_data" | base64 -d > "$filename"
+
+                        print_success "System screenshot saved to: $filename"
+                        LAST_CONTENT="$filename"
+                    else
+                        print_error "Screenshot data is empty - the API may have encountered an error"
+                        if [ "$VERBOSE" = true ]; then
+                            echo "$response"
+                        fi
+                    fi
+                else
+                    show_error_details "$response"
                 fi
                 ;;
 
