@@ -1,8 +1,8 @@
 services:
   browser:
     depends_on:
-      - openvpn
-    network_mode: "service:openvpn"
+      - wireguard
+    network_mode: "service:wireguard"
     build:
       context: ./browser
       args:
@@ -20,23 +20,27 @@ services:
     env_file:
       - .env
 
-  openvpn:
+  wireguard:
     ports:
       - "9940:${NOVNC_PORT:-8080}"
       - "9941:${API_PORT:-3000}"
       - "9942:${MCP_PORT:-3001}"
     build:
-      context: ./openvpn
+      context: ./wireguard
     restart: unless-stopped
     cap_add:
       - NET_ADMIN
+      - SYS_MODULE
+    sysctls:
+      - net.ipv4.conf.all.src_valid_mark=1
+      - net.ipv6.conf.all.disable_ipv6=0
     devices:
       - "/dev/net/tun:/dev/net/tun"
     dns:
       - 1.1.1.1
       - 8.8.8.8
     volumes:
-      - ./openvpn/mullvad:/vpn
+      - ./wireguard/mullvad:/vpn
     env_file:
       - .env
 
