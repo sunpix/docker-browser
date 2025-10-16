@@ -25,6 +25,7 @@ services:
       - "9940:${NOVNC_PORT:-8080}"
       - "9941:${API_PORT:-3000}"
       - "9942:${MCP_PORT:-3001}"
+      - "9950:${VNC_PROXY_PORT:-9950}"
     build:
       context: ./wireguard
     restart: unless-stopped

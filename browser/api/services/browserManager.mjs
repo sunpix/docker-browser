@@ -7,6 +7,7 @@ import puppeteer from 'puppeteer';
 import path from 'path';
 import fs from 'fs/promises';
 import { BROWSER_CONFIG } from '../config/browser.mjs';
+import { startVncSession, stopVncSession, getVncSession } from './vncLifecycle.mjs';
 
 // Store for active browser instances
 const browsers = new Map();
@@ -47,7 +48,8 @@ const defaultBrowserConfig = {
   extensions: [],
   userAgent: null,
   timezone: null,
-  proxy: null
+  proxy: null,
+  enableVnc: true,
 };
 
 /**
@@ -168,13 +170,44 @@ export async function createBrowser(browserId, config = {}) {
       browserInfo.status = 'stopped';
     });
 
-    return {
+    // Start VNC session if enabled
+    let vncInfo = null;
+    if (browserConfig.enableVnc) {
+      try {
+        console.log(`Starting VNC session for browser '${browserId}'...`);
+        vncInfo = await startVncSession(browserId, browser);
+        browserInfo.vncInfo = vncInfo;
+        console.log(`✓ VNC session started for '${browserId}': ${vncInfo.vncUrl}`);
+      } catch (error) {
+        console.error(`Failed to start VNC for '${browserId}':`, error);
+        // Don't fail browser creation if VNC fails
+        // Just log the error
+      }
+    }
+
+    const result = {
       browserId,
       userDataDir,
       status: 'running',
       config: browserConfig,
       created: browserInfo.created
     };
+
+    // Add VNC info if available
+    if (vncInfo) {
+      result.vnc = {
+        enabled: true,
+        url: vncInfo.vncUrl,
+        globalUrl: 'http://localhost:9940',
+        windowId: vncInfo.windowId,
+        ports: {
+          vnc: vncInfo.vncPort,
+          noVnc: vncInfo.noVncPort
+        }
+      };
+    }
+
+    return result;
   } catch (error) {
     console.error(`Failed to create browser '${browserId}':`, error);
     throw error;
@@ -264,9 +297,17 @@ export async function deleteBrowser(browserId, keepUserData = false) {
   }
 
   try {
+    // Stop VNC session if it exists
+    const vncSession = getVncSession(browserId);
+    if (vncSession) {
+      console.log(`Stopping VNC session for browser '${browserId}'...`);
+      await stopVncSession(browserId);
+      console.log(`✓ VNC session stopped for '${browserId}'`);
+    }
+
     // Close browser
     await browserInfo.browser.close();
-    
+
     // Remove from store
     browsers.delete(browserId);
 
@@ -285,7 +326,8 @@ export async function deleteBrowser(browserId, keepUserData = false) {
     // When keepUserData is false, userDataDeleted should be true (if successful)
     return {
       message: `Browser '${browserId}' terminated`,
-      userDataDeleted: !keepUserData && userDataDeleted
+      userDataDeleted: !keepUserData && userDataDeleted,
+      vncStopped: vncSession !== null
     };
   } catch (error) {
     console.error(`Failed to delete browser '${browserId}':`, error);

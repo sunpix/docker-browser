@@ -7,6 +7,8 @@ import express from 'express';
 import { clearAllBrowsers } from './services/browserManager.mjs';
 import { API_CONFIG } from './config/browser.mjs';
 import { loadRoutesNested } from './utils/routeLoader.mjs';
+import { startVncProxy, stopVncProxy } from './services/vncProxy.mjs';
+import { stopAllVncSessions } from './services/vncLifecycle.mjs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -124,12 +126,18 @@ const startApplication = async () => {
   try {
     // No need to initialize a single browser anymore
     console.log('Multi-Browser API starting...');
-    
+
     // Start HTTP server
     app.listen(API_CONFIG.port, () => {
       console.log(`Multi-Browser Control API running at http://localhost:${API_CONFIG.port}`);
       console.log('Ready to create browser instances on demand');
     });
+
+    // Start VNC proxy server
+    const VNC_PROXY_PORT = parseInt(process.env.VNC_PROXY_PORT) || 9950;
+    console.log('\nStarting VNC Proxy...');
+    startVncProxy(VNC_PROXY_PORT);
+    console.log('');
   } catch (error) {
     console.error("Failed to start application:", error);
     process.exit(1);
@@ -141,11 +149,17 @@ const startApplication = async () => {
  */
 const gracefulShutdown = async (signal) => {
   console.log(`\n${signal} received. Shutting down gracefully...`);
-  
+
   try {
-    // Close all browser instances
+    // Stop all VNC sessions
+    await stopAllVncSessions();
+
+    // Stop VNC proxy
+    stopVncProxy();
+
+    // Close all browser instances (this will also clean up any remaining VNC sessions)
     await clearAllBrowsers();
-    
+
     console.log('Multi-Browser Control API shut down successfully');
     process.exit(0);
   } catch (error) {
