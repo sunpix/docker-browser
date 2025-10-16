@@ -90,10 +90,10 @@ export function startVncProxy(port = 9950) {
     }
 
     if (targetPort) {
-      console.log(`Proxying WebSocket ${pathname} → localhost:${targetPort}`);
+      console.log(`Proxying WebSocket ${pathname} → 127.0.0.1:${targetPort}`);
 
       proxy.ws(req, socket, head, {
-        target: `ws://localhost:${targetPort}`
+        target: `ws://127.0.0.1:${targetPort}`
       }, (err) => {
         if (err) {
           console.error('WebSocket proxy error:', err);

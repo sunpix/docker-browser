@@ -23,6 +23,9 @@ const app = express();
 // Middleware
 app.use(express.json({ limit: '10mb' }));
 
+// Serve static files from public directory (dashboard)
+app.use(express.static(join(__dirname, 'public')));
+
 // JSON parsing error handler (must be placed before routes)
 app.use((error, req, res, next) => {
   if (error instanceof SyntaxError && error.status === 400 && 'body' in error) {

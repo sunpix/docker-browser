@@ -1,0 +1,874 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Browser Automation Dashboard</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    :root {
+      --bg-dark: #0f0f23;
+      --bg-card: #1a1a2e;
+      --bg-hover: #252538;
+      --accent: #00d9ff;
+      --accent-hover: #00b8d4;
+      --text-primary: #ffffff;
+      --text-secondary: #a0a0b8;
+      --success: #00e676;
+      --danger: #ff5252;
+      --warning: #ffc107;
+      --border: #2d2d44;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg-dark);
+      color: var(--text-primary);
+      line-height: 1.6;
+    }
+
+    .container {
+      display: flex;
+      gap: 0;
+      height: calc(100vh - 70px);
+      overflow: hidden;
+    }
+
+    .left-panel {
+      flex: 0 0 450px;
+      overflow-y: auto;
+      padding: 20px;
+      border-right: 2px solid var(--border);
+    }
+
+    .right-panel {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-dark);
+      overflow: hidden;
+    }
+
+    .right-panel.empty {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Header */
+    header {
+      background: var(--bg-card);
+      border-bottom: 2px solid var(--border);
+      padding: 20px 0;
+      margin-bottom: 30px;
+    }
+
+    .header-content {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 0 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    h1 {
+      font-size: 28px;
+      font-weight: 600;
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--bg-hover);
+      padding: 8px 16px;
+      border-radius: 20px;
+      font-size: 14px;
+      color: var(--text-secondary);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      background: var(--success);
+      border-radius: 50%;
+      animation: pulse 2s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.5; }
+    }
+
+    /* Controls */
+    .controls {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 30px;
+    }
+
+    .btn {
+      padding: 12px 24px;
+      border: none;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.2s;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      text-decoration: none;
+    }
+
+    .controls .btn {
+      width: 100%;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: var(--bg-dark);
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+      transform: translateY(-1px);
+    }
+
+    .btn-secondary {
+      background: var(--bg-card);
+      color: var(--text-primary);
+      border: 1px solid var(--border);
+    }
+
+    .btn-secondary:hover {
+      background: var(--bg-hover);
+    }
+
+    .btn-danger {
+      background: var(--danger);
+      color: white;
+    }
+
+    .btn-danger:hover {
+      background: #ff1744;
+    }
+
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    /* Browser List */
+    .browser-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+      margin-bottom: 30px;
+    }
+
+    .browser-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      transition: all 0.3s;
+      cursor: pointer;
+    }
+
+    .browser-card:hover {
+      border-color: var(--accent);
+      transform: translateY(-2px);
+      box-shadow: 0 8px 24px rgba(0, 217, 255, 0.1);
+    }
+
+    .browser-card.active {
+      border-color: var(--accent);
+      background: var(--bg-hover);
+    }
+
+    .browser-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      margin-bottom: 15px;
+    }
+
+    .browser-name {
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--text-primary);
+      margin-bottom: 5px;
+    }
+
+    .browser-status {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 12px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      background: var(--success);
+      color: var(--bg-dark);
+    }
+
+    .browser-info {
+      display: grid;
+      gap: 8px;
+      margin-bottom: 15px;
+    }
+
+    .info-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .info-label {
+      font-weight: 500;
+    }
+
+    .info-value {
+      color: var(--text-primary);
+      font-family: 'Courier New', monospace;
+    }
+
+    .browser-actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 15px;
+    }
+
+    .btn-sm {
+      padding: 8px 16px;
+      font-size: 13px;
+      flex: 1;
+    }
+
+    /* VNC Viewer in Right Panel */
+    .vnc-panel-header {
+      background: var(--bg-card);
+      padding: 15px 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .vnc-panel-title {
+      font-size: 16px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--accent);
+    }
+
+    .vnc-panel-actions {
+      display: flex;
+      gap: 10px;
+    }
+
+    .vnc-panel-content {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+      background: #000;
+    }
+
+    .vnc-iframe {
+      width: 100%;
+      height: 100%;
+      border: none;
+    }
+
+    .placeholder-content {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+      color: var(--text-secondary);
+    }
+
+    .placeholder-icon {
+      font-size: 64px;
+      margin-bottom: 20px;
+      opacity: 0.3;
+    }
+
+    /* Modal */
+    .modal {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(0, 0, 0, 0.8);
+      z-index: 2000;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .modal.active {
+      display: flex;
+    }
+
+    .modal-content {
+      background: var(--bg-card);
+      border-radius: 12px;
+      padding: 30px;
+      max-width: 500px;
+      width: 100%;
+      border: 1px solid var(--border);
+    }
+
+    .modal-header {
+      font-size: 20px;
+      font-weight: 600;
+      margin-bottom: 20px;
+      color: var(--accent);
+    }
+
+    .form-group {
+      margin-bottom: 20px;
+    }
+
+    .form-label {
+      display: block;
+      margin-bottom: 8px;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    .form-input {
+      width: 100%;
+      padding: 12px;
+      background: var(--bg-dark);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text-primary);
+      font-size: 14px;
+      transition: border-color 0.2s;
+    }
+
+    .form-input:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    .form-checkbox {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+    }
+
+    .form-checkbox input {
+      width: 18px;
+      height: 18px;
+      cursor: pointer;
+    }
+
+    .modal-actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 25px;
+    }
+
+    /* Empty State */
+    .empty-state {
+      text-align: center;
+      padding: 80px 20px;
+      color: var(--text-secondary);
+    }
+
+    .empty-state-icon {
+      font-size: 64px;
+      margin-bottom: 20px;
+      opacity: 0.3;
+    }
+
+    .empty-state-title {
+      font-size: 20px;
+      font-weight: 600;
+      margin-bottom: 10px;
+      color: var(--text-primary);
+    }
+
+    /* Loading */
+    .loading {
+      display: none;
+      text-align: center;
+      padding: 40px;
+      color: var(--text-secondary);
+    }
+
+    .loading.active {
+      display: block;
+    }
+
+    .spinner {
+      display: inline-block;
+      width: 40px;
+      height: 40px;
+      border: 4px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+      margin-bottom: 15px;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* Notification */
+    .notification {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      padding: 16px 24px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+      z-index: 3000;
+      display: none;
+      align-items: center;
+      gap: 12px;
+      min-width: 300px;
+    }
+
+    .notification.active {
+      display: flex;
+      animation: slideIn 0.3s;
+    }
+
+    @keyframes slideIn {
+      from {
+        transform: translateX(400px);
+        opacity: 0;
+      }
+      to {
+        transform: translateX(0);
+        opacity: 1;
+      }
+    }
+
+    .notification.success { border-left: 4px solid var(--success); }
+    .notification.error { border-left: 4px solid var(--danger); }
+    .notification.warning { border-left: 4px solid var(--warning); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-content">
+      <h1>
+        <span>🖥️</span>
+        Browser Automation Dashboard
+      </h1>
+      <div class="status-badge">
+        <span class="status-dot"></span>
+        <span id="browserCount">0 Browsers Active</span>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <!-- Left Panel: Browser List -->
+    <div class="left-panel">
+      <div class="controls">
+        <button class="btn btn-primary" onclick="openCreateModal()">
+          <span>➕</span>
+          Create Browser
+        </button>
+        <button class="btn btn-secondary" onclick="refreshBrowsers()">
+          <span>🔄</span>
+          Refresh
+        </button>
+      </div>
+
+      <div class="loading active" id="loading">
+        <div class="spinner"></div>
+        <div>Loading browsers...</div>
+      </div>
+
+      <div class="browser-grid" id="browserGrid"></div>
+
+      <div class="empty-state" id="emptyState" style="display: none;">
+        <div class="empty-state-icon">🖥️</div>
+        <div class="empty-state-title">No browsers running</div>
+        <div>Create a browser to get started</div>
+      </div>
+    </div>
+
+    <!-- Right Panel: VNC Viewer -->
+    <div class="right-panel empty" id="rightPanel">
+      <div class="placeholder-content" id="placeholder">
+        <div class="placeholder-icon">🖥️</div>
+        <div style="font-size: 18px; font-weight: 500; margin-bottom: 10px;">No Browser Selected</div>
+        <div>Select a browser from the list to view its VNC session</div>
+      </div>
+
+      <div id="vncContainer" style="display: none; flex: 1; display: flex; flex-direction: column;">
+        <div class="vnc-panel-header">
+          <div class="vnc-panel-title">
+            <span>🖥️</span>
+            <span id="vncBrowserName">Browser VNC</span>
+          </div>
+          <div class="vnc-panel-actions">
+            <a href="http://localhost:9950/vnc/global" target="_blank" class="btn btn-secondary btn-sm">
+              Global VNC
+            </a>
+            <button class="btn btn-secondary btn-sm" onclick="clearSelection()">
+              <span>✕</span>
+              Close
+            </button>
+          </div>
+        </div>
+        <div class="vnc-panel-content">
+          <iframe id="vncFrame" class="vnc-iframe"></iframe>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create Browser Modal -->
+  <div class="modal" id="createModal">
+    <div class="modal-content">
+      <div class="modal-header">Create New Browser</div>
+      <form id="createForm" onsubmit="createBrowser(event)">
+        <div class="form-group">
+          <label class="form-label">Browser Name</label>
+          <input
+            type="text"
+            class="form-input"
+            id="browserName"
+            placeholder="e.g., my-browser-1"
+            required
+            pattern="[a-zA-Z0-9-_]+"
+            title="Only letters, numbers, hyphens, and underscores allowed"
+          >
+        </div>
+
+        <div class="form-group">
+          <label class="form-checkbox">
+            <input type="checkbox" id="enableVnc" checked>
+            <span>Enable VNC Access</span>
+          </label>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" onclick="closeCreateModal()" style="flex: 1;">
+            Cancel
+          </button>
+          <button type="submit" class="btn btn-primary" style="flex: 1;">
+            Create
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Notification -->
+  <div class="notification" id="notification">
+    <span id="notificationMessage"></span>
+  </div>
+
+  <script>
+    const API_URL = 'http://localhost:9941';
+    let browsers = [];
+    let refreshInterval = null;
+    let selectedBrowserId = null;
+
+    // Initialize
+    document.addEventListener('DOMContentLoaded', () => {
+      loadBrowsers();
+      startAutoRefresh();
+
+      // Handle URL-based browser selection
+      const params = new URLSearchParams(window.location.search);
+      const browserIdFromUrl = params.get('browser');
+      if (browserIdFromUrl) {
+        selectedBrowserId = browserIdFromUrl;
+      }
+
+      // Handle browser navigation (back/forward)
+      window.addEventListener('popstate', (event) => {
+        if (event.state && event.state.browserId) {
+          openVncViewer(event.state.browserId, false);
+        } else {
+          clearSelection(false);
+        }
+      });
+    });
+
+    // Load browsers from API
+    async function loadBrowsers() {
+      try {
+        const response = await fetch(`${API_URL}/browsers`);
+        const data = await response.json();
+
+        if (data.success) {
+          browsers = data.browsers;
+          renderBrowsers();
+          updateBrowserCount();
+
+          // Restore selected browser after refresh if it still exists
+          if (selectedBrowserId) {
+            const browserExists = browsers.some(b => b.browserId === selectedBrowserId);
+            if (browserExists) {
+              openVncViewer(selectedBrowserId, false);
+            } else {
+              clearSelection(false);
+            }
+          }
+        }
+      } catch (error) {
+        console.error('Failed to load browsers:', error);
+        showNotification('Failed to connect to API', 'error');
+      } finally {
+        document.getElementById('loading').classList.remove('active');
+      }
+    }
+
+    // Render browser cards
+    function renderBrowsers() {
+      const grid = document.getElementById('browserGrid');
+      const emptyState = document.getElementById('emptyState');
+
+      if (browsers.length === 0) {
+        grid.innerHTML = '';
+        emptyState.style.display = 'block';
+        return;
+      }
+
+      emptyState.style.display = 'none';
+      grid.innerHTML = browsers.map(browser => {
+        const isSelected = browser.browserId === selectedBrowserId;
+        return `
+        <div class="browser-card ${isSelected ? 'active' : ''}" onclick="openVncViewer('${browser.browserId}')">
+          <div class="browser-header">
+            <div>
+              <div class="browser-name">${browser.browserId}</div>
+              <span class="browser-status">${browser.status}</span>
+            </div>
+          </div>
+
+          <div class="browser-info">
+            <div class="info-row">
+              <span class="info-label">Tabs:</span>
+              <span class="info-value">${browser.tabs}</span>
+            </div>
+            <div class="info-row">
+              <span class="info-label">Memory:</span>
+              <span class="info-value">${browser.memory}</span>
+            </div>
+            <div class="info-row">
+              <span class="info-label">Uptime:</span>
+              <span class="info-value">${browser.uptime}</span>
+            </div>
+          </div>
+
+          <div class="browser-actions" onclick="event.stopPropagation()">
+            <button class="btn btn-danger btn-sm" onclick="deleteBrowser('${browser.browserId}')">
+              <span>🗑️</span>
+              Delete
+            </button>
+          </div>
+        </div>
+      `;
+      }).join('');
+    }
+
+    // Update browser count
+    function updateBrowserCount() {
+      const count = browsers.length;
+      document.getElementById('browserCount').textContent =
+        `${count} Browser${count !== 1 ? 's' : ''} Active`;
+    }
+
+    // Create browser
+    async function createBrowser(event) {
+      event.preventDefault();
+
+      const name = document.getElementById('browserName').value;
+      const enableVnc = document.getElementById('enableVnc').checked;
+
+      try {
+        const response = await fetch(`${API_URL}/browsers`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name,
+            config: { enableVnc }
+          })
+        });
+
+        const data = await response.json();
+
+        if (data.success) {
+          showNotification(`Browser "${name}" created successfully`, 'success');
+          closeCreateModal();
+          await loadBrowsers();
+
+          // Auto-open VNC if enabled
+          if (enableVnc && data.vnc) {
+            setTimeout(() => openVncViewer(name), 500);
+          }
+        } else {
+          showNotification(data.error || 'Failed to create browser', 'error');
+        }
+      } catch (error) {
+        console.error('Create browser error:', error);
+        showNotification('Failed to create browser', 'error');
+      }
+    }
+
+    // Delete browser
+    async function deleteBrowser(browserId) {
+      if (!confirm(`Are you sure you want to delete "${browserId}"?`)) {
+        return;
+      }
+
+      try {
+        const response = await fetch(`${API_URL}/browsers/${browserId}`, {
+          method: 'DELETE'
+        });
+
+        const data = await response.json();
+
+        if (data.success) {
+          showNotification(`Browser "${browserId}" deleted`, 'success');
+          await loadBrowsers();
+        } else {
+          showNotification(data.error || 'Failed to delete browser', 'error');
+        }
+      } catch (error) {
+        console.error('Delete browser error:', error);
+        showNotification('Failed to delete browser', 'error');
+      }
+    }
+
+    // Open VNC viewer in right panel
+    function openVncViewer(browserId, updateHistory = true) {
+      selectedBrowserId = browserId;
+
+      // Update URL if requested
+      if (updateHistory) {
+        const newUrl = `${window.location.pathname}?browser=${browserId}`;
+        history.pushState({ browserId }, '', newUrl);
+      }
+
+      // Update UI
+      const vncUrl = `http://localhost:9950/vnc/${browserId}`;
+      document.getElementById('vncBrowserName').textContent = `${browserId}`;
+      document.getElementById('vncFrame').src = vncUrl;
+
+      // Show VNC container, hide placeholder
+      document.getElementById('placeholder').style.display = 'none';
+      document.getElementById('vncContainer').style.display = 'flex';
+      document.getElementById('rightPanel').classList.remove('empty');
+
+      // Update active state on browser cards
+      renderBrowsers();
+    }
+
+    // Clear selection and show placeholder
+    function clearSelection(updateHistory = true) {
+      selectedBrowserId = null;
+
+      // Update URL if requested
+      if (updateHistory) {
+        const newUrl = window.location.pathname;
+        history.pushState({}, '', newUrl);
+      }
+
+      // Stop VNC iframe
+      document.getElementById('vncFrame').src = '';
+
+      // Show placeholder, hide VNC container
+      document.getElementById('placeholder').style.display = 'flex';
+      document.getElementById('vncContainer').style.display = 'none';
+      document.getElementById('rightPanel').classList.add('empty');
+
+      // Update active state on browser cards
+      renderBrowsers();
+    }
+
+    // Refresh browsers
+    async function refreshBrowsers() {
+      document.getElementById('loading').classList.add('active');
+      await loadBrowsers();
+    }
+
+    // Auto-refresh
+    function startAutoRefresh() {
+      refreshInterval = setInterval(loadBrowsers, 5000); // Refresh every 5 seconds
+    }
+
+    function stopAutoRefresh() {
+      if (refreshInterval) {
+        clearInterval(refreshInterval);
+      }
+    }
+
+    // Modal controls
+    function openCreateModal() {
+      document.getElementById('createModal').classList.add('active');
+      document.getElementById('browserName').value = '';
+      document.getElementById('browserName').focus();
+    }
+
+    function closeCreateModal() {
+      document.getElementById('createModal').classList.remove('active');
+    }
+
+    // Notification
+    function showNotification(message, type = 'success') {
+      const notification = document.getElementById('notification');
+      const messageEl = document.getElementById('notificationMessage');
+
+      notification.className = `notification ${type} active`;
+      messageEl.textContent = message;
+
+      setTimeout(() => {
+        notification.classList.remove('active');
+      }, 4000);
+    }
+
+    // Close modal on escape
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeCreateModal();
+        clearSelection();
+      }
+    });
+
+    // Close modal on click outside
+    document.getElementById('createModal').addEventListener('click', (e) => {
+      if (e.target.id === 'createModal') {
+        closeCreateModal();
+      }
+    });
+  </script>
+</body>
+</html>
