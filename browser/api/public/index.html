@@ -111,7 +111,7 @@
     .status-dot {
       width: 6px;
       height: 6px;
-      background: #22c55e;
+      background: #0a0a0a;
       border-radius: 50%;
       animation: pulse 2s infinite;
     }
@@ -172,14 +172,14 @@
     }
 
     .btn-danger {
-      background: var(--destructive);
-      color: var(--destructive-foreground);
-      border-color: var(--destructive);
+      background: var(--foreground);
+      color: var(--background);
+      border-color: var(--foreground);
     }
 
     .btn-danger:hover {
-      background: var(--destructive);
-      opacity: 0.9;
+      background: var(--foreground);
+      opacity: 0.8;
     }
 
     .btn:disabled {
@@ -197,14 +197,14 @@
     .browser-grid {
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 8px;
     }
 
     .browser-card {
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 16px;
+      padding: 12px;
       transition: all 0.15s ease;
       cursor: pointer;
     }
@@ -222,15 +222,15 @@
     .browser-header {
       display: flex;
       justify-content: space-between;
-      align-items: flex-start;
-      margin-bottom: 12px;
+      align-items: center;
+      gap: 12px;
     }
 
     .browser-name {
-      font-size: 16px;
+      font-size: 15px;
       font-weight: 600;
       color: var(--foreground);
-      margin-bottom: 4px;
+      margin-bottom: 6px;
       letter-spacing: -0.01em;
     }
 
@@ -241,22 +241,23 @@
       font-size: 11px;
       font-weight: 500;
       text-transform: uppercase;
-      background: #22c55e;
+      background: #0a0a0a;
       color: white;
       letter-spacing: 0.025em;
     }
 
     .browser-info {
-      display: grid;
-      gap: 6px;
-      margin-bottom: 12px;
+      display: flex;
+      gap: 16px;
+      font-size: 12px;
+      color: var(--muted-foreground);
+      align-items: center;
     }
 
-    .info-row {
+    .info-item {
       display: flex;
-      justify-content: space-between;
-      font-size: 13px;
-      color: var(--muted-foreground);
+      gap: 4px;
+      align-items: center;
     }
 
     .info-label {
@@ -266,13 +267,33 @@
     .info-value {
       color: var(--foreground);
       font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
-      font-size: 12px;
+      font-size: 11px;
     }
 
     .browser-actions {
       display: flex;
       gap: 8px;
-      margin-top: 12px;
+      align-items: center;
+    }
+
+    .btn-icon {
+      padding: 4px;
+      width: 28px;
+      height: 28px;
+      border: 1px solid var(--border);
+      border-radius: calc(var(--radius) - 2px);
+      background: var(--background);
+      cursor: pointer;
+      transition: all 0.15s ease;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+    }
+
+    .btn-icon:hover {
+      background: var(--accent);
+      border-color: var(--foreground);
     }
 
     .btn-sm {
@@ -510,9 +531,9 @@
       }
     }
 
-    .notification.success { border-left: 3px solid #22c55e; }
-    .notification.error { border-left: 3px solid var(--destructive); }
-    .notification.warning { border-left: 3px solid #f59e0b; }
+    .notification.success { border-left: 3px solid #0a0a0a; }
+    .notification.error { border-left: 3px solid #0a0a0a; }
+    .notification.warning { border-left: 3px solid #0a0a0a; }
   </style>
 </head>
 <body>
@@ -718,31 +739,29 @@
         return `
         <div class="browser-card ${isSelected ? 'active' : ''}" onclick="openVncViewer('${browser.browserId}')">
           <div class="browser-header">
-            <div>
+            <div style="flex: 1;">
               <div class="browser-name">${browser.browserId}</div>
-              <span class="browser-status">${browser.status}</span>
+              <div class="browser-info">
+                <div class="info-item">
+                  <span class="info-label">Tabs:</span>
+                  <span class="info-value">${browser.tabs}</span>
+                </div>
+                <div class="info-item">
+                  <span class="info-label">Mem:</span>
+                  <span class="info-value">${browser.memory}</span>
+                </div>
+                <div class="info-item">
+                  <span class="info-label">Up:</span>
+                  <span class="info-value">${browser.uptime}</span>
+                </div>
+                <span class="browser-status">${browser.status}</span>
+              </div>
             </div>
-          </div>
-
-          <div class="browser-info">
-            <div class="info-row">
-              <span class="info-label">Tabs:</span>
-              <span class="info-value">${browser.tabs}</span>
+            <div class="browser-actions" onclick="event.stopPropagation()">
+              <button class="btn-icon" onclick="deleteBrowser('${browser.browserId}')" title="Delete browser">
+                🗑️
+              </button>
             </div>
-            <div class="info-row">
-              <span class="info-label">Memory:</span>
-              <span class="info-value">${browser.memory}</span>
-            </div>
-            <div class="info-row">
-              <span class="info-label">Uptime:</span>
-              <span class="info-value">${browser.uptime}</span>
-            </div>
-          </div>
-
-          <div class="browser-actions" onclick="event.stopPropagation()">
-            <button class="btn btn-danger btn-sm" onclick="deleteBrowser('${browser.browserId}')">
-              Delete
-            </button>
           </div>
         </div>
       `;
