@@ -1,12 +1,14 @@
 /**
- * VNC WebSocket Proxy
+ * VNC & CDP WebSocket Proxy
  * Routes VNC WebSocket connections to the correct internal websockify instance
+ * Routes CDP WebSocket connections to browser DevTools Protocol endpoints
  */
 
 import http from 'http';
 import httpProxy from 'http-proxy';
 import { parse } from 'url';
 import { getVncSession, listVncSessions } from './vncLifecycle.mjs';
+import { getBrowser } from './browserManager.mjs';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -61,38 +63,71 @@ export function startVncProxy(port = 9950) {
     res.end('Not Found\nTry /vnc to see available VNC sessions');
   });
 
-  // Handle WebSocket upgrade for VNC connections
+  // Handle WebSocket upgrade for VNC and CDP connections
   proxyServer.on('upgrade', (req, socket, head) => {
     const { pathname } = parse(req.url);
 
-    let targetPort = null;
+    // Browser-specific CDP WebSocket (e.g., /cdp/my-browser)
+    const cdpMatch = pathname.match(/^\/cdp\/([^\/]+)/);
+    if (cdpMatch) {
+      const browserId = cdpMatch[1];
+      const browserInfo = getBrowser(browserId);
 
-    // Browser-specific VNC WebSocket
-    const match = pathname.match(/^\/vnc\/([^\/]+)\//);
-    if (match) {
-      const browserId = match[1];
-      const session = getVncSession(browserId);
+      if (browserInfo) {
+        try {
+          const cdpUrl = browserInfo.browser.wsEndpoint();
+          // Parse CDP URL: ws://127.0.0.1:43873/devtools/browser/...
+          const cdpUrlObj = new URL(cdpUrl);
+          const targetUrl = `ws://${cdpUrlObj.host}${cdpUrlObj.pathname}`;
 
-      if (session) {
-        targetPort = session.noVncPort;
+          console.log(`Proxying CDP WebSocket ${pathname} → ${targetUrl}`);
+
+          proxy.ws(req, socket, head, {
+            target: targetUrl,
+            ws: true
+          }, (err) => {
+            if (err) {
+              console.error('CDP WebSocket proxy error:', err);
+              socket.destroy();
+            }
+          });
+          return;
+        } catch (err) {
+          console.error(`Failed to proxy CDP for ${browserId}:`, err);
+          socket.destroy();
+          return;
+        }
+      } else {
+        console.warn(`No browser found for CDP WebSocket ${pathname}`);
+        socket.destroy();
+        return;
       }
     }
 
-    if (targetPort) {
-      console.log(`Proxying WebSocket ${pathname} → 127.0.0.1:${targetPort}`);
+    // Browser-specific VNC WebSocket
+    const vncMatch = pathname.match(/^\/vnc\/([^\/]+)\//);
+    if (vncMatch) {
+      const browserId = vncMatch[1];
+      const session = getVncSession(browserId);
 
-      proxy.ws(req, socket, head, {
-        target: `ws://127.0.0.1:${targetPort}`
-      }, (err) => {
-        if (err) {
-          console.error('WebSocket proxy error:', err);
-          socket.destroy();
-        }
-      });
-    } else {
-      console.warn(`No target found for WebSocket ${pathname}`);
-      socket.destroy();
+      if (session) {
+        const targetPort = session.noVncPort;
+        console.log(`Proxying VNC WebSocket ${pathname} → 127.0.0.1:${targetPort}`);
+
+        proxy.ws(req, socket, head, {
+          target: `ws://127.0.0.1:${targetPort}`
+        }, (err) => {
+          if (err) {
+            console.error('VNC WebSocket proxy error:', err);
+            socket.destroy();
+          }
+        });
+        return;
+      }
     }
+
+    console.warn(`No target found for WebSocket ${pathname}`);
+    socket.destroy();
   });
 
   // Handle proxy errors
