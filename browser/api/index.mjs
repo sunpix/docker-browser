@@ -6,14 +6,12 @@
 import express from 'express';
 import { clearAllBrowsers } from './services/browserManager.mjs';
 import { API_CONFIG } from './config/browser.mjs';
+import { loadRoutesNested } from './utils/routeLoader.mjs';
+import { join, dirname } from 'path';
+import { fileURLToPath } from 'url';
 
-// Import route modules
-import browsersRoutes from './routes/browsers.mjs';
-import tabsRoutes from './routes/multiBrowserTabs.mjs';
-import navigationRoutes from './routes/browserNavigation.mjs';
-import interactionRoutes from './routes/browserInteraction.mjs';
-import contentRoutes from './routes/browserContent.mjs';
-import systemRoutes from './routes/system.mjs';
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
 
 // Enable debug mode
 process.env.DEBUG = "puppeteer:*";
@@ -34,17 +32,12 @@ app.use((error, req, res, next) => {
   next(error);
 });
 
-// Multi-Browser Routes
-app.use('/browsers', browsersRoutes); // Browser management
-app.use('/browsers/:browserId/tabs', tabsRoutes); // Tab management within browsers
-
-// Browser-scoped operation routes
-app.use('/browsers/:browserId', navigationRoutes); // Navigation, scrolling, search
-app.use('/browsers/:browserId', interactionRoutes); // Clicking, typing, keyboard
-app.use('/browsers/:browserId', contentRoutes); // Content extraction, screenshots
-
-// System-level routes (unchanged - not browser-specific)
-app.use('/system', systemRoutes);
+// Auto-discover and mount all routes
+console.log('\n🔍 Auto-discovering routes...\n');
+const routesPath = join(__dirname, 'routes');
+const router = await loadRoutesNested(routesPath);
+app.use('/', router);
+console.log('\n✅ All routes loaded successfully!\n');
 
 // Global status endpoint
 app.get('/status', async (req, res) => {

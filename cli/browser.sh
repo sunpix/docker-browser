@@ -200,7 +200,7 @@ cmd_help() {
     echo -e "${BOLD}${CYAN}Multi-Browser API Commands:${NC}"
     echo
     echo -e "${BOLD}Browser Management:${NC}"
-    echo -e "  ${CYAN}browser${NC} <name> <activate>  - Switch to browser (creates if not exists, activate defaults to false)"
+    echo -e "  ${CYAN}browser${NC} <name> <activate>  - Switch to browser (creates if not exists, activate defaults to true)"
     echo -e "  ${CYAN}browsers${NC}                   - List all browsers"
     echo -e "  ${CYAN}close${NC} <name>               - Close browser"
     echo -e "  ${CYAN}restart${NC} <name>             - Restart browser"
@@ -262,7 +262,7 @@ cmd_help() {
 # Browser Management Commands
 cmd_browser() {
     local name=$1
-    local activate=${2:-false}
+    local activate=${2:-true}
 
     if [ -z "$name" ]; then
         print_error "Usage: browser <name> [activate]"

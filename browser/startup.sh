@@ -49,8 +49,8 @@ mkdir -p /home/user/.config/chromium/
 
 # Conditionally start API server
 if [ "${START_API:-true}" = "true" ]; then
-    echo "Starting Puppeteer API..."
-    cd /home/user/browser/api 
+    echo "Starting Puppeteer API with hot-reload..."
+    cd /home/user/browser/api
 
     # Export search-related environment variables explicitly
     export SEARCH_ENGINES="${SEARCH_ENGINES}"
@@ -60,7 +60,16 @@ if [ "${START_API:-true}" = "true" ]; then
     export SEARCH_ENGINE_BING="${SEARCH_ENGINE_BING}"
 
     npm install
-    npm run start &
+
+    # Use dev mode for hot-reloading (NODE_ENV can override)
+    if [ "${NODE_ENV}" = "production" ]; then
+        echo "Running in production mode (no hot-reload)"
+        npm run start &
+    else
+        echo "Running in development mode (hot-reload enabled)"
+        npm run dev &
+    fi
+
     API_PID=$!
 else
     echo "API server disabled (START_API=false)"

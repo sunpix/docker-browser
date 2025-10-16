@@ -11,6 +11,28 @@ import { BROWSER_CONFIG } from '../config/browser.mjs';
 // Store for active browser instances
 const browsers = new Map();
 
+/**
+ * Unlock browser profile by removing stale lock files
+ * This prevents "profile is in use" errors when previous instances didn't close cleanly
+ * @param {string} userDataDir - Path to user data directory
+ */
+async function unlockProfile(userDataDir) {
+  const lockFiles = ['SingletonLock', 'SingletonSocket', 'SingletonCookie'];
+
+  for (const lockFile of lockFiles) {
+    const lockPath = path.join(userDataDir, lockFile);
+    try {
+      await fs.unlink(lockPath);
+      console.log(`Removed stale lock file: ${lockFile}`);
+    } catch (error) {
+      // Ignore errors - file might not exist, which is fine
+      if (error.code !== 'ENOENT') {
+        console.warn(`Warning: Could not remove ${lockFile}:`, error.message);
+      }
+    }
+  }
+}
+
 // Browser configuration defaults
 // Read from environment, -1 means responsive/dynamic viewport
 const browserWindowWidth = parseInt(process.env.BROWSER_WINDOW_WIDTH) || 1920;
@@ -44,9 +66,12 @@ export async function createBrowser(browserId, config = {}) {
   
   // Set up user data directory
   const userDataDir = config.userDataDir || path.join('/home/user/.config/chromium', browserId);
-  
+
   // Ensure directory exists
   await fs.mkdir(userDataDir, { recursive: true });
+
+  // Unlock profile by removing stale lock files
+  await unlockProfile(userDataDir);
 
   // Build launch arguments
   const launchArgs = [
