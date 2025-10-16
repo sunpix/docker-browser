@@ -12,45 +12,54 @@
     }
 
     :root {
-      --bg-dark: #0f0f23;
-      --bg-card: #1a1a2e;
-      --bg-hover: #252538;
-      --accent: #00d9ff;
-      --accent-hover: #00b8d4;
-      --text-primary: #ffffff;
-      --text-secondary: #a0a0b8;
-      --success: #00e676;
-      --danger: #ff5252;
-      --warning: #ffc107;
-      --border: #2d2d44;
+      --background: #ffffff;
+      --foreground: #0a0a0a;
+      --card: #ffffff;
+      --card-foreground: #0a0a0a;
+      --primary: #0a0a0a;
+      --primary-foreground: #fafafa;
+      --secondary: #f4f4f5;
+      --secondary-foreground: #0a0a0a;
+      --muted: #f4f4f5;
+      --muted-foreground: #71717a;
+      --accent: #f4f4f5;
+      --accent-foreground: #0a0a0a;
+      --destructive: #ef4444;
+      --destructive-foreground: #fafafa;
+      --border: #e4e4e7;
+      --input: #e4e4e7;
+      --ring: #0a0a0a;
+      --radius: 0.5rem;
     }
 
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-      background: var(--bg-dark);
-      color: var(--text-primary);
-      line-height: 1.6;
+      background: var(--background);
+      color: var(--foreground);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
     }
 
     .container {
       display: flex;
       gap: 0;
-      height: calc(100vh - 70px);
+      height: calc(100vh - 73px);
       overflow: hidden;
     }
 
     .left-panel {
-      flex: 0 0 450px;
+      flex: 0 0 420px;
       overflow-y: auto;
-      padding: 20px;
-      border-right: 2px solid var(--border);
+      padding: 24px;
+      border-right: 1px solid var(--border);
+      background: var(--background);
     }
 
     .right-panel {
       flex: 1;
       display: flex;
       flex-direction: column;
-      background: var(--bg-dark);
+      background: var(--muted);
       overflow: hidden;
     }
 
@@ -62,75 +71,79 @@
 
     /* Header */
     header {
-      background: var(--bg-card);
-      border-bottom: 2px solid var(--border);
-      padding: 20px 0;
-      margin-bottom: 30px;
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+      padding: 16px 0;
     }
 
     .header-content {
       max-width: 1400px;
       margin: 0 auto;
-      padding: 0 20px;
+      padding: 0 24px;
       display: flex;
       justify-content: space-between;
       align-items: center;
     }
 
     h1 {
-      font-size: 28px;
+      font-size: 24px;
       font-weight: 600;
-      color: var(--accent);
+      color: var(--foreground);
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 12px;
+      letter-spacing: -0.025em;
     }
 
     .status-badge {
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      background: var(--bg-hover);
-      padding: 8px 16px;
-      border-radius: 20px;
-      font-size: 14px;
-      color: var(--text-secondary);
+      background: var(--secondary);
+      padding: 6px 12px;
+      border-radius: var(--radius);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--muted-foreground);
+      border: 1px solid var(--border);
     }
 
     .status-dot {
-      width: 8px;
-      height: 8px;
-      background: var(--success);
+      width: 6px;
+      height: 6px;
+      background: #22c55e;
       border-radius: 50%;
       animation: pulse 2s infinite;
     }
 
     @keyframes pulse {
       0%, 100% { opacity: 1; }
-      50% { opacity: 0.5; }
+      50% { opacity: 0.4; }
     }
 
     /* Controls */
     .controls {
       display: flex;
       flex-direction: column;
-      gap: 10px;
-      margin-bottom: 30px;
+      gap: 8px;
+      margin-bottom: 24px;
     }
 
     .btn {
-      padding: 12px 24px;
-      border: none;
-      border-radius: 8px;
+      padding: 0 16px;
+      height: 40px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
       font-size: 14px;
       font-weight: 500;
       cursor: pointer;
-      transition: all 0.2s;
+      transition: all 0.15s ease;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 8px;
       text-decoration: none;
+      white-space: nowrap;
     }
 
     .controls .btn {
@@ -138,103 +151,112 @@
     }
 
     .btn-primary {
-      background: var(--accent);
-      color: var(--bg-dark);
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
     }
 
     .btn-primary:hover {
-      background: var(--accent-hover);
-      transform: translateY(-1px);
+      background: var(--primary);
+      opacity: 0.9;
     }
 
     .btn-secondary {
-      background: var(--bg-card);
-      color: var(--text-primary);
+      background: var(--background);
+      color: var(--foreground);
       border: 1px solid var(--border);
     }
 
     .btn-secondary:hover {
-      background: var(--bg-hover);
+      background: var(--accent);
     }
 
     .btn-danger {
-      background: var(--danger);
-      color: white;
+      background: var(--destructive);
+      color: var(--destructive-foreground);
+      border-color: var(--destructive);
     }
 
     .btn-danger:hover {
-      background: #ff1744;
+      background: var(--destructive);
+      opacity: 0.9;
     }
 
     .btn:disabled {
       opacity: 0.5;
       cursor: not-allowed;
+      pointer-events: none;
+    }
+
+    .btn:focus-visible {
+      outline: 2px solid var(--ring);
+      outline-offset: 2px;
     }
 
     /* Browser List */
     .browser-grid {
       display: flex;
       flex-direction: column;
-      gap: 15px;
-      margin-bottom: 30px;
+      gap: 12px;
     }
 
     .browser-card {
-      background: var(--bg-card);
+      background: var(--card);
       border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 20px;
-      transition: all 0.3s;
+      border-radius: var(--radius);
+      padding: 16px;
+      transition: all 0.15s ease;
       cursor: pointer;
     }
 
     .browser-card:hover {
-      border-color: var(--accent);
-      transform: translateY(-2px);
-      box-shadow: 0 8px 24px rgba(0, 217, 255, 0.1);
+      border-color: var(--primary);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
     }
 
     .browser-card.active {
-      border-color: var(--accent);
-      background: var(--bg-hover);
+      border-color: var(--primary);
+      background: var(--muted);
     }
 
     .browser-header {
       display: flex;
       justify-content: space-between;
       align-items: flex-start;
-      margin-bottom: 15px;
+      margin-bottom: 12px;
     }
 
     .browser-name {
-      font-size: 18px;
+      font-size: 16px;
       font-weight: 600;
-      color: var(--text-primary);
-      margin-bottom: 5px;
+      color: var(--foreground);
+      margin-bottom: 4px;
+      letter-spacing: -0.01em;
     }
 
     .browser-status {
       display: inline-block;
-      padding: 4px 10px;
-      border-radius: 12px;
+      padding: 2px 8px;
+      border-radius: calc(var(--radius) - 2px);
       font-size: 11px;
-      font-weight: 600;
+      font-weight: 500;
       text-transform: uppercase;
-      background: var(--success);
-      color: var(--bg-dark);
+      background: #22c55e;
+      color: white;
+      letter-spacing: 0.025em;
     }
 
     .browser-info {
       display: grid;
-      gap: 8px;
-      margin-bottom: 15px;
+      gap: 6px;
+      margin-bottom: 12px;
     }
 
     .info-row {
       display: flex;
       justify-content: space-between;
       font-size: 13px;
-      color: var(--text-secondary);
+      color: var(--muted-foreground);
     }
 
     .info-label {
@@ -242,26 +264,28 @@
     }
 
     .info-value {
-      color: var(--text-primary);
-      font-family: 'Courier New', monospace;
+      color: var(--foreground);
+      font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+      font-size: 12px;
     }
 
     .browser-actions {
       display: flex;
-      gap: 10px;
-      margin-top: 15px;
+      gap: 8px;
+      margin-top: 12px;
     }
 
     .btn-sm {
-      padding: 8px 16px;
+      padding: 0 12px;
+      height: 32px;
       font-size: 13px;
       flex: 1;
     }
 
     /* VNC Viewer in Right Panel */
     .vnc-panel-header {
-      background: var(--bg-card);
-      padding: 15px 20px;
+      background: var(--card);
+      padding: 12px 16px;
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -270,17 +294,17 @@
     }
 
     .vnc-panel-title {
-      font-size: 16px;
+      font-size: 14px;
       font-weight: 600;
       display: flex;
       align-items: center;
-      gap: 10px;
-      color: var(--accent);
+      gap: 8px;
+      color: var(--foreground);
     }
 
     .vnc-panel-actions {
       display: flex;
-      gap: 10px;
+      gap: 8px;
     }
 
     .vnc-panel-content {
@@ -302,13 +326,13 @@
       align-items: center;
       justify-content: center;
       height: 100%;
-      color: var(--text-secondary);
+      color: var(--muted-foreground);
     }
 
     .placeholder-icon {
-      font-size: 64px;
-      margin-bottom: 20px;
-      opacity: 0.3;
+      font-size: 48px;
+      margin-bottom: 16px;
+      opacity: 0.2;
     }
 
     /* Modal */
@@ -318,7 +342,7 @@
       left: 0;
       right: 0;
       bottom: 0;
-      background: rgba(0, 0, 0, 0.8);
+      background: rgba(0, 0, 0, 0.5);
       z-index: 2000;
       display: none;
       align-items: center;
@@ -331,94 +355,105 @@
     }
 
     .modal-content {
-      background: var(--bg-card);
-      border-radius: 12px;
-      padding: 30px;
-      max-width: 500px;
+      background: var(--card);
+      border-radius: var(--radius);
+      padding: 24px;
+      max-width: 480px;
       width: 100%;
       border: 1px solid var(--border);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
     }
 
     .modal-header {
-      font-size: 20px;
+      font-size: 18px;
       font-weight: 600;
       margin-bottom: 20px;
-      color: var(--accent);
+      color: var(--foreground);
+      letter-spacing: -0.01em;
     }
 
     .form-group {
-      margin-bottom: 20px;
+      margin-bottom: 16px;
     }
 
     .form-label {
       display: block;
-      margin-bottom: 8px;
+      margin-bottom: 6px;
       font-size: 14px;
       font-weight: 500;
-      color: var(--text-secondary);
+      color: var(--foreground);
     }
 
     .form-input {
       width: 100%;
-      padding: 12px;
-      background: var(--bg-dark);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      color: var(--text-primary);
+      padding: 0 12px;
+      height: 40px;
+      background: var(--background);
+      border: 1px solid var(--input);
+      border-radius: var(--radius);
+      color: var(--foreground);
       font-size: 14px;
-      transition: border-color 0.2s;
+      transition: border-color 0.15s;
     }
 
     .form-input:focus {
       outline: none;
-      border-color: var(--accent);
+      border-color: var(--ring);
+      box-shadow: 0 0 0 1px var(--ring);
     }
 
     .form-checkbox {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       cursor: pointer;
     }
 
     .form-checkbox input {
-      width: 18px;
-      height: 18px;
+      width: 16px;
+      height: 16px;
       cursor: pointer;
+      accent-color: var(--primary);
+    }
+
+    .form-checkbox span {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--foreground);
     }
 
     .modal-actions {
       display: flex;
-      gap: 10px;
-      margin-top: 25px;
+      gap: 8px;
+      margin-top: 20px;
     }
 
     /* Empty State */
     .empty-state {
       text-align: center;
-      padding: 80px 20px;
-      color: var(--text-secondary);
+      padding: 60px 20px;
+      color: var(--muted-foreground);
     }
 
     .empty-state-icon {
-      font-size: 64px;
-      margin-bottom: 20px;
-      opacity: 0.3;
+      font-size: 48px;
+      margin-bottom: 16px;
+      opacity: 0.2;
     }
 
     .empty-state-title {
-      font-size: 20px;
+      font-size: 16px;
       font-weight: 600;
-      margin-bottom: 10px;
-      color: var(--text-primary);
+      margin-bottom: 8px;
+      color: var(--foreground);
     }
 
     /* Loading */
     .loading {
       display: none;
       text-align: center;
-      padding: 40px;
-      color: var(--text-secondary);
+      padding: 40px 20px;
+      color: var(--muted-foreground);
     }
 
     .loading.active {
@@ -427,13 +462,13 @@
 
     .spinner {
       display: inline-block;
-      width: 40px;
-      height: 40px;
-      border: 4px solid var(--border);
-      border-top-color: var(--accent);
+      width: 32px;
+      height: 32px;
+      border: 3px solid var(--border);
+      border-top-color: var(--primary);
       border-radius: 50%;
-      animation: spin 1s linear infinite;
-      margin-bottom: 15px;
+      animation: spin 0.8s linear infinite;
+      margin-bottom: 12px;
     }
 
     @keyframes spin {
@@ -443,23 +478,25 @@
     /* Notification */
     .notification {
       position: fixed;
-      top: 20px;
-      right: 20px;
-      padding: 16px 24px;
-      background: var(--bg-card);
+      top: 16px;
+      right: 16px;
+      padding: 12px 16px;
+      background: var(--card);
       border: 1px solid var(--border);
-      border-radius: 8px;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+      border-radius: var(--radius);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
       z-index: 3000;
       display: none;
       align-items: center;
       gap: 12px;
-      min-width: 300px;
+      min-width: 320px;
+      font-size: 14px;
+      font-weight: 500;
     }
 
     .notification.active {
       display: flex;
-      animation: slideIn 0.3s;
+      animation: slideIn 0.2s ease;
     }
 
     @keyframes slideIn {
@@ -473,18 +510,15 @@
       }
     }
 
-    .notification.success { border-left: 4px solid var(--success); }
-    .notification.error { border-left: 4px solid var(--danger); }
-    .notification.warning { border-left: 4px solid var(--warning); }
+    .notification.success { border-left: 3px solid #22c55e; }
+    .notification.error { border-left: 3px solid var(--destructive); }
+    .notification.warning { border-left: 3px solid #f59e0b; }
   </style>
 </head>
 <body>
   <header>
     <div class="header-content">
-      <h1>
-        <span>🖥️</span>
-        Browser Automation Dashboard
-      </h1>
+      <h1>Browser Automation Dashboard</h1>
       <div class="status-badge">
         <span class="status-dot"></span>
         <span id="browserCount">0 Browsers Active</span>
@@ -497,12 +531,10 @@
     <div class="left-panel">
       <div class="controls">
         <button class="btn btn-primary" onclick="openCreateModal()">
-          <span>➕</span>
           Create Browser
         </button>
         <button class="btn btn-secondary" onclick="refreshBrowsers()">
-          <span>🔄</span>
-          Refresh
+          Refresh List
         </button>
       </div>
 
@@ -514,7 +546,7 @@
       <div class="browser-grid" id="browserGrid"></div>
 
       <div class="empty-state" id="emptyState" style="display: none;">
-        <div class="empty-state-icon">🖥️</div>
+        <div class="empty-state-icon">○</div>
         <div class="empty-state-title">No browsers running</div>
         <div>Create a browser to get started</div>
       </div>
@@ -523,20 +555,18 @@
     <!-- Right Panel: VNC Viewer -->
     <div class="right-panel empty" id="rightPanel">
       <div class="placeholder-content" id="placeholder">
-        <div class="placeholder-icon">🖥️</div>
-        <div style="font-size: 18px; font-weight: 500; margin-bottom: 10px;">No Browser Selected</div>
-        <div>Select a browser from the list to view its VNC session</div>
+        <div class="placeholder-icon">○</div>
+        <div style="font-size: 16px; font-weight: 500; margin-bottom: 8px; color: var(--foreground);">No Browser Selected</div>
+        <div style="font-size: 14px;">Select a browser from the list to view its VNC session</div>
       </div>
 
       <div id="vncContainer" style="display: none; flex: 1; display: flex; flex-direction: column;">
         <div class="vnc-panel-header">
           <div class="vnc-panel-title">
-            <span>🖥️</span>
             <span id="vncBrowserName">Browser VNC</span>
           </div>
           <div class="vnc-panel-actions">
             <button class="btn btn-secondary btn-sm" onclick="clearSelection()">
-              <span>✕</span>
               Close
             </button>
           </div>
@@ -564,6 +594,19 @@
             pattern="[a-zA-Z0-9-_]+"
             title="Only letters, numbers, hyphens, and underscores allowed"
           >
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Proxy Server (Optional)</label>
+          <input
+            type="text"
+            class="form-input"
+            id="proxyServer"
+            placeholder="e.g., socks5://proxy.example.com:1080"
+          >
+          <div style="font-size: 12px; color: var(--muted-foreground); margin-top: 4px;">
+            Formats: socks5://host:port, socks5://user:pass@host:port (socks5h:// auto-converted)
+          </div>
         </div>
 
         <div class="form-group">
@@ -633,8 +676,19 @@
           if (selectedBrowserId) {
             const browserExists = browsers.some(b => b.browserId === selectedBrowserId);
             if (browserExists) {
-              openVncViewer(selectedBrowserId, false);
+              // Only update the UI, don't reload the iframe if it's already showing
+              const vncFrame = document.getElementById('vncFrame');
+              const expectedUrl = `http://localhost:9950/vnc/${selectedBrowserId}`;
+
+              // If iframe is not showing the correct browser, open it
+              if (!vncFrame.src || !vncFrame.src.includes(selectedBrowserId)) {
+                openVncViewer(selectedBrowserId, false);
+              } else {
+                // Just update the browser cards to show active state
+                renderBrowsers();
+              }
             } else {
+              // Browser was deleted, clear selection
               clearSelection(false);
             }
           }
@@ -687,7 +741,6 @@
 
           <div class="browser-actions" onclick="event.stopPropagation()">
             <button class="btn btn-danger btn-sm" onclick="deleteBrowser('${browser.browserId}')">
-              <span>🗑️</span>
               Delete
             </button>
           </div>
@@ -709,6 +762,18 @@
 
       const name = document.getElementById('browserName').value;
       const enableVnc = document.getElementById('enableVnc').checked;
+      let proxyServer = document.getElementById('proxyServer').value.trim();
+
+      // Normalize proxy URL (Chrome doesn't support socks5h://, but socks5:// does remote DNS by default)
+      if (proxyServer) {
+        proxyServer = proxyServer.replace(/^socks5h:\/\//, 'socks5://');
+      }
+
+      // Build config object
+      const config = { enableVnc };
+      if (proxyServer) {
+        config.proxy = proxyServer;
+      }
 
       try {
         const response = await fetch(`${API_URL}/browsers`, {
@@ -716,7 +781,7 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             name,
-            config: { enableVnc }
+            config
           })
         });
 
@@ -832,6 +897,8 @@
     function openCreateModal() {
       document.getElementById('createModal').classList.add('active');
       document.getElementById('browserName').value = '';
+      document.getElementById('proxyServer').value = '';
+      document.getElementById('enableVnc').checked = true;
       document.getElementById('browserName').focus();
     }
 

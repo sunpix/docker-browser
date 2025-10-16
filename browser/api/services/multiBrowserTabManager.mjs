@@ -3,7 +3,7 @@
  * Manages tabs within browser instances
  */
 
-import { getBrowser } from './browserManager.mjs';
+import { getBrowser, applyStealthToPage } from './browserManager.mjs';
 
 /**
  * Create a new tab in a browser
@@ -31,7 +31,10 @@ export async function createTab(browserId, tabId = null, url = null) {
   try {
     // Create new page
     const page = await browserInfo.browser.newPage();
-    
+
+    // Apply stealth measures to new tab
+    await applyStealthToPage(page, browserInfo.config.userAgent);
+
     // Navigate to URL if provided
     if (url) {
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });

@@ -3,7 +3,8 @@
  * Manages multiple browser instances with independent profiles
  */
 
-import puppeteer from 'puppeteer';
+import puppeteer from 'puppeteer-extra';
+import StealthPlugin from 'puppeteer-extra-plugin-stealth';
 import path from 'path';
 import fs from 'fs/promises';
 import { exec } from 'child_process';
@@ -13,8 +14,191 @@ import { startVncSession, stopVncSession, getVncSession } from './vncLifecycle.m
 
 const execAsync = promisify(exec);
 
+// Enable stealth plugin for anti-detection
+puppeteer.use(StealthPlugin());
+
 // Store for active browser instances
 const browsers = new Map();
+
+/**
+ * Apply stealth measures to a page
+ * @param {Page} page - Puppeteer page object
+ * @param {string} userAgent - Optional custom user agent
+ */
+export async function applyStealthToPage(page, userAgent = null) {
+  // Set realistic user agent
+  if (userAgent) {
+    await page.setUserAgent(userAgent);
+  } else {
+    await page.setUserAgent(
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+    );
+  }
+
+  // Additional stealth measures - run on every page navigation
+  await page.evaluateOnNewDocument(() => {
+    // Override navigator.webdriver
+    Object.defineProperty(navigator, 'webdriver', {
+      get: () => false,
+    });
+
+    // Override navigator properties
+    Object.defineProperty(navigator, 'plugins', {
+      get: () => [1, 2, 3, 4, 5],
+    });
+
+    Object.defineProperty(navigator, 'languages', {
+      get: () => ['en-US', 'en'],
+    });
+
+    // Override chrome runtime
+    window.chrome = {
+      runtime: {},
+    };
+
+    // Override permissions
+    const originalQuery = window.navigator.permissions.query;
+    window.navigator.permissions.query = (parameters) => (
+      parameters.name === 'notifications' ?
+        Promise.resolve({ state: Notification.permission }) :
+        originalQuery(parameters)
+    );
+
+    // Add realistic screen properties (consistent values)
+    Object.defineProperty(navigator, 'hardwareConcurrency', {
+      get: () => 8,
+    });
+
+    Object.defineProperty(navigator, 'deviceMemory', {
+      get: () => 8,
+    });
+
+    // Fix Worker inconsistencies - Use Proxy to intercept Worker creation
+    const OriginalWorker = window.Worker;
+    const workerHandler = {
+      construct(target, args) {
+        const [scriptURL, options] = args;
+
+        // Convert URL to string
+        let url = scriptURL;
+        if (scriptURL instanceof URL) {
+          url = scriptURL.href;
+        }
+
+        // Create the injection script
+        const injectionCode = `
+// Stealth worker overrides - must run before any other code
+(function() {
+  const descriptorOverrides = {
+    hardwareConcurrency: { value: 8 },
+    deviceMemory: { value: 8 },
+    webdriver: { value: false },
+    languages: { value: Object.freeze(['en-US', 'en']) },
+    language: { value: 'en-US' },
+    platform: { value: 'Win32' },
+    userAgent: { value: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' }
+  };
+
+  Object.keys(descriptorOverrides).forEach(key => {
+    Object.defineProperty(self.navigator, key, {
+      ...descriptorOverrides[key],
+      writable: false,
+      enumerable: true,
+      configurable: true
+    });
+  });
+})();
+
+// Now load the original worker script
+`;
+
+        // Handle both URL and inline scripts
+        if (url.startsWith('blob:') || url.startsWith('data:') || url.startsWith('http')) {
+          // For external/blob URLs, prepend our injection code
+          const modifiedScript = injectionCode + `importScripts("${url}");`;
+          const blob = new Blob([modifiedScript], { type: 'application/javascript' });
+          const newURL = URL.createObjectURL(blob);
+
+          const worker = new target(newURL, options);
+
+          // Clean up
+          URL.revokeObjectURL(newURL);
+          return worker;
+        } else {
+          // For inline code (string), wrap it
+          const modifiedScript = injectionCode + url;
+          const blob = new Blob([modifiedScript], { type: 'application/javascript' });
+          const newURL = URL.createObjectURL(blob);
+
+          const worker = new target(newURL, options);
+
+          // Clean up
+          URL.revokeObjectURL(newURL);
+          return worker;
+        }
+      }
+    };
+
+    window.Worker = new Proxy(OriginalWorker, workerHandler);
+
+    // Also ensure consistent platform
+    Object.defineProperty(navigator, 'platform', {
+      get: () => 'Win32',
+    });
+
+    // Override userAgentData with consistent client hints
+    Object.defineProperty(navigator, 'userAgentData', {
+      get: () => ({
+        brands: [
+          { brand: 'Google Chrome', version: '131' },
+          { brand: 'Chromium', version: '131' },
+          { brand: 'Not_A Brand', version: '24' }
+        ],
+        mobile: false,
+        platform: 'Windows',
+        getHighEntropyValues: async (hints) => {
+          const values = {
+            platform: 'Windows',
+            platformVersion: '10.0.0',
+            architecture: 'x86',
+            model: '',
+            uaFullVersion: '131.0.6778.86',
+            bitness: '64',
+            fullVersionList: [
+              { brand: 'Google Chrome', version: '131.0.6778.86' },
+              { brand: 'Chromium', version: '131.0.6778.86' },
+              { brand: 'Not_A Brand', version: '24.0.0.0' }
+            ],
+            brands: [
+              { brand: 'Google Chrome', version: '131' },
+              { brand: 'Chromium', version: '131' },
+              { brand: 'Not_A Brand', version: '24' }
+            ],
+            mobile: false
+          };
+
+          if (!hints) return values;
+
+          const result = {};
+          hints.forEach(hint => {
+            if (values[hint] !== undefined) {
+              result[hint] = values[hint];
+            }
+          });
+          return result;
+        },
+        toJSON: function() {
+          return {
+            brands: this.brands,
+            mobile: this.mobile,
+            platform: this.platform
+          };
+        }
+      }),
+      configurable: true
+    });
+  });
+}
 
 /**
  * Maximize browser window to fill display (keeping browser chrome visible)
@@ -146,14 +330,45 @@ export async function createBrowser(browserId, config = {}) {
     }
   }
 
-  // Build launch arguments
+  // Build launch arguments with stealth configurations
   const displayNumber = vncInfo ? vncInfo.displayNumber : 99;
   const launchArgs = [
     '--no-sandbox',
     '--disable-setuid-sandbox',
     '--disable-dev-shm-usage',
     '--disable-gpu',
-    `--display=:${displayNumber}`
+    `--display=:${displayNumber}`,
+
+    // Anti-detection measures
+    '--disable-blink-features=AutomationControlled',
+    '--exclude-switches=enable-automation',
+    '--disable-infobars',
+    '--disable-web-security',
+    '--disable-features=IsolateOrigins,site-per-process',
+    '--allow-running-insecure-content',
+    '--disable-webgl',
+    '--disable-features=VizDisplayCompositor',
+
+    // Realistic browser behavior
+    '--disable-background-timer-throttling',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
+    '--disable-features=TranslateUI',
+    '--disable-ipc-flooding-protection',
+    '--disable-hang-monitor',
+    '--disable-client-side-phishing-detection',
+    '--disable-popup-blocking',
+    '--disable-prompt-on-repost',
+    '--disable-sync',
+    '--disable-features=Translate',
+
+    // Language and localization
+    '--lang=en-US',
+    '--accept-lang=en-US,en',
+
+    // Media settings
+    '--mute-audio',
+    '--autoplay-policy=no-user-gesture-required'
   ];
 
   // For VNC-enabled browsers, always use 1920x1080 to match Xvfb display
@@ -200,10 +415,8 @@ export async function createBrowser(browserId, config = {}) {
       initialPage = await browser.newPage();
     }
 
-    // Set user agent if specified
-    if (browserConfig.userAgent) {
-      await initialPage.setUserAgent(browserConfig.userAgent);
-    }
+    // Apply stealth measures to initial page
+    await applyStealthToPage(initialPage, browserConfig.userAgent);
 
     // Set timezone if specified
     if (browserConfig.timezone) {
