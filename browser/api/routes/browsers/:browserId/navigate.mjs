@@ -22,7 +22,7 @@ export default {
       // Validate URL format
       try {
         const parsedUrl = new URL(url);
-        if (!['http:', 'https:', 'file:', 'about:', 'chrome:'].includes(parsedUrl.protocol)) {
+        if (!['http:', 'https:', 'file:', 'about:', 'chrome:', 'data:'].includes(parsedUrl.protocol)) {
           return res.status(400).json({
             success: false,
             error: `Invalid URL protocol: ${parsedUrl.protocol}`

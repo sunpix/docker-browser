@@ -33,7 +33,7 @@ curl -s -X POST "$API_URL/browsers/$BROWSER_NAME/navigate" \
 
 echo ""
 echo "⏳ Waiting 10 seconds for detection tests to complete..."
-for i in {10..1}; do
+for i in {5..1}; do
   echo -n "   $i... "
   sleep 1
 done
@@ -41,7 +41,7 @@ echo "done!"
 
 echo ""
 echo "📄 Getting page content as markdown..."
-markdown_response=$(curl -s "$API_URL/browsers/$BROWSER_NAME/get/markdown")
+markdown_response=$(curl -s -X POST "$API_URL/browsers/$BROWSER_NAME/get/markdown" -H "Content-Type: application/json")
 markdown_content=$(echo "$markdown_response" | jq -r '.markdown' 2>/dev/null)
 
 # Save markdown
@@ -73,19 +73,22 @@ echo "📊 Navigator Properties Check:"
 echo "=============================="
 
 # Create a check tab and test navigator properties
-curl -s -X POST "$API_URL/browsers/$BROWSER_NAME/tabs/create" \
+curl -s -X POST "$API_URL/browsers/$BROWSER_NAME/tabs" \
   -H "Content-Type: application/json" \
   -d '{"tabId": "check"}' > /dev/null
 
 check_url='data:text/html,<html><body><pre id="info"></pre><script>document.getElementById("info").textContent="webdriver: "+navigator.webdriver+"\nhardwareConcurrency: "+navigator.hardwareConcurrency+"\ndeviceMemory: "+navigator.deviceMemory+"\nlanguages: "+navigator.languages.join(", ")+"\nplatform: "+navigator.platform+"\nuserAgent: "+navigator.userAgent;</script></body></html>'
 
+# Use jq to properly escape the URL in JSON
 curl -s -X POST "$API_URL/browsers/$BROWSER_NAME/navigate" \
   -H "Content-Type: application/json" \
-  -d "{\"url\": \"$check_url\", \"tabId\": \"check\"}" > /dev/null
+  -d "$(jq -n --arg url "$check_url" --arg tabId "check" '{url: $url, tabId: $tabId}')" > /dev/null
 
 sleep 2
 
-props=$(curl -s "$API_URL/browsers/$BROWSER_NAME/get/text?tabId=check" | jq -r '.text' 2>/dev/null)
+props=$(curl -s -X POST "$API_URL/browsers/$BROWSER_NAME/get/text" \
+  -H "Content-Type: application/json" \
+  -d '{"tabId": "check"}' | jq -r '.text' 2>/dev/null)
 echo "$props"
 
 echo ""
