@@ -17,7 +17,7 @@ RUN apt update && apt install -y \
     curl wget unzip git nano \
     x11vnc xvfb openbox \
     websockify novnc autocutsel \
-    xdotool xautomation \
+    xdotool xautomation wmctrl \
     && apt clean && rm -rf /var/lib/apt/lists/*
 
 RUN curl -fsS https://dl.brave.com/install.sh | sh

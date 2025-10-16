@@ -338,7 +338,7 @@ function serveVncList(res) {
       sessions.map(s => `
         <div class="session-card">
           <h3>🌐 ${s.browserId}</h3>
-          <div class="info">Window ID: ${s.windowId}</div>
+          <div class="info">Display: :${s.displayNumber}</div>
           <div class="info">VNC Port: ${s.vncPort}</div>
           <div class="info">noVNC Port: ${s.noVncPort}</div>
           <a href="/vnc/${s.browserId}">Open VNC →</a>

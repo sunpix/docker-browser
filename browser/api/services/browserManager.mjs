@@ -6,11 +6,69 @@
 import puppeteer from 'puppeteer';
 import path from 'path';
 import fs from 'fs/promises';
+import { exec } from 'child_process';
+import { promisify } from 'util';
 import { BROWSER_CONFIG } from '../config/browser.mjs';
 import { startVncSession, stopVncSession, getVncSession } from './vncLifecycle.mjs';
 
+const execAsync = promisify(exec);
+
 // Store for active browser instances
 const browsers = new Map();
+
+/**
+ * Maximize browser window to fill display (keeping browser chrome visible)
+ * @param {number} displayNumber - X display number
+ * @param {string} browserId - Browser identifier for logging
+ */
+async function forceFullscreen(displayNumber, browserId) {
+  try {
+    // Wait a bit for window to be ready
+    await new Promise(resolve => setTimeout(resolve, 1500));
+
+    // Find browser window on the specific display
+    const classNames = ['brave', 'Brave-browser', 'chrome', 'Chrome', 'chromium', 'Chromium'];
+    let windowId = null;
+
+    for (const className of classNames) {
+      try {
+        const { stdout } = await execAsync(`DISPLAY=:${displayNumber} xdotool search --class "${className}" 2>/dev/null`);
+        const windowIds = stdout.trim().split('\n').filter(id => id);
+
+        if (windowIds.length > 0) {
+          // Get the last window (most recently created)
+          windowId = windowIds[windowIds.length - 1];
+          console.log(`✓ Found window ID ${windowId} for maximizing (${className})`);
+          break;
+        }
+      } catch (err) {
+        continue;
+      }
+    }
+
+    if (!windowId) {
+      console.warn(`Could not find window for browser ${browserId} to maximize`);
+      return;
+    }
+
+    // Maximize window to fill display while keeping browser chrome:
+    // 1. Activate the window
+    await execAsync(`DISPLAY=:${displayNumber} xdotool windowactivate --sync ${windowId}`).catch(() => {});
+
+    // 2. Move window to position 0,0
+    await execAsync(`DISPLAY=:${displayNumber} xdotool windowmove ${windowId} 0 0`).catch(() => {});
+
+    // 3. Resize to fill entire display (1920x1080)
+    await execAsync(`DISPLAY=:${displayNumber} xdotool windowsize ${windowId} 1920 1080`).catch(() => {});
+
+    // 4. Maximize using wmctrl (keeps chrome visible, no decorations)
+    await execAsync(`DISPLAY=:${displayNumber} wmctrl -i -r ${windowId} -b add,maximized_vert,maximized_horz`).catch(() => {});
+
+    console.log(`✓ Maximized browser ${browserId} on display :${displayNumber} (chrome visible)`);
+  } catch (error) {
+    console.warn(`Warning: Could not maximize browser for ${browserId}:`, error.message);
+  }
+}
 
 /**
  * Unlock browser profile by removing stale lock files
@@ -75,27 +133,40 @@ export async function createBrowser(browserId, config = {}) {
   // Unlock profile by removing stale lock files
   await unlockProfile(userDataDir);
 
+  // Start VNC session first if enabled (creates dedicated Xvfb display)
+  let vncInfo = null;
+  if (browserConfig.enableVnc) {
+    try {
+      console.log(`Starting VNC session for browser '${browserId}'...`);
+      vncInfo = await startVncSession(browserId);
+      console.log(`✓ VNC session started for '${browserId}' on display :${vncInfo.displayNumber}`);
+    } catch (error) {
+      console.error(`Failed to start VNC for '${browserId}':`, error);
+      throw error; // Fail browser creation if VNC fails
+    }
+  }
+
   // Build launch arguments
+  const displayNumber = vncInfo ? vncInfo.displayNumber : 99;
   const launchArgs = [
     '--no-sandbox',
     '--disable-setuid-sandbox',
     '--disable-dev-shm-usage',
     '--disable-gpu',
-    '--display=:99'
+    `--display=:${displayNumber}`
   ];
 
-  // Add window size if viewport is specified (not dynamic)
-  if (browserConfig.viewport !== null) {
-    launchArgs.push(`--window-size=${browserConfig.viewport.width},${browserConfig.viewport.height}`);
+  // For VNC-enabled browsers, always use 1920x1080 to match Xvfb display
+  if (browserConfig.enableVnc) {
+    launchArgs.push('--window-size=1920,1080');
+    launchArgs.push('--window-position=0,0');
+    launchArgs.push('--start-maximized');
   } else {
-    // For dynamic viewport, start maximized UNLESS VNC is enabled
-    // VNC with -sid requires specific window size for grid layout
-    if (!browserConfig.enableVnc) {
-      launchArgs.push('--start-maximized');
-    } else {
-      // For VNC: use grid tile size (2x2 grid on 1920x1080 display)
-      launchArgs.push('--window-size=960,540');
+    // For non-VNC browsers, use configured viewport or maximized
+    if (browserConfig.viewport !== null) {
+      launchArgs.push(`--window-size=${browserConfig.viewport.width},${browserConfig.viewport.height}`);
     }
+    launchArgs.push('--start-maximized');
   }
 
   // Add proxy if specified
@@ -176,19 +247,14 @@ export async function createBrowser(browserId, config = {}) {
       browserInfo.status = 'stopped';
     });
 
-    // Start VNC session if enabled
-    let vncInfo = null;
-    if (browserConfig.enableVnc) {
-      try {
-        console.log(`Starting VNC session for browser '${browserId}'...`);
-        vncInfo = await startVncSession(browserId, browser);
-        browserInfo.vncInfo = vncInfo;
-        console.log(`✓ VNC session started for '${browserId}': ${vncInfo.vncUrl}`);
-      } catch (error) {
-        console.error(`Failed to start VNC for '${browserId}':`, error);
-        // Don't fail browser creation if VNC fails
-        // Just log the error
-      }
+    // Store VNC info if it was started
+    if (vncInfo) {
+      browserInfo.vncInfo = vncInfo;
+
+      // Force fullscreen on the VNC display (non-blocking)
+      forceFullscreen(vncInfo.displayNumber, browserId).catch(err => {
+        console.warn(`Failed to force fullscreen for ${browserId}:`, err.message);
+      });
     }
 
     const result = {
@@ -204,7 +270,7 @@ export async function createBrowser(browserId, config = {}) {
       result.vnc = {
         enabled: true,
         url: vncInfo.vncUrl,
-        windowId: vncInfo.windowId,
+        displayNumber: vncInfo.displayNumber,
         ports: {
           vnc: vncInfo.vncPort,
           noVnc: vncInfo.noVncPort

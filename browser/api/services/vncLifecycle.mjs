@@ -1,6 +1,7 @@
 /**
  * VNC Lifecycle Manager
  * Manages x11vnc and websockify processes for individual browsers
+ * Each browser gets its own Xvfb display for complete isolation
  */
 
 import { exec, spawn } from 'child_process';
@@ -10,7 +11,10 @@ import { allocatePorts, releasePorts } from './portAllocator.mjs';
 const execAsync = promisify(exec);
 
 // Track active VNC sessions
-const vncSessions = new Map(); // browserId → { vncPid, websockifyPid, vncPort, noVncPort, windowId }
+const vncSessions = new Map(); // browserId → { vncPid, websockifyPid, vncPort, noVncPort, displayNumber, xvfbPid }
+
+// Track next available display number (start from 100)
+let nextDisplayNumber = 100;
 
 /**
  * Get window ID for a Puppeteer browser instance
@@ -86,63 +90,58 @@ async function getWindowId(browser) {
 }
 
 /**
- * Start VNC session for a browser window
+ * Start VNC session for a browser
+ * Creates dedicated Xvfb display for complete isolation
  * @param {string} browserId - Browser identifier
- * @param {Browser} browser - Puppeteer browser instance
- * @returns {Promise<{ vncUrl: string, vncPort: number, noVncPort: number, windowId: string }>}
+ * @returns {Promise<{ vncUrl: string, vncPort: number, noVncPort: number, displayNumber: number }>}
  */
-export async function startVncSession(browserId, browser) {
+export async function startVncSession(browserId) {
   if (vncSessions.has(browserId)) {
     throw new Error(`VNC session already exists for browser ${browserId}`);
   }
 
   try {
-    // Get window ID
-    const windowId = await getWindowId(browser);
-    console.log(`✓ Found window ID ${windowId} for browser ${browserId}`);
+    // Allocate display number
+    const displayNumber = nextDisplayNumber++;
+    console.log(`✓ Allocated display :${displayNumber} for browser ${browserId}`);
 
-    // Position windows in a grid to avoid overlap
-    // With -sid, VNC captures from root display at window position
-    try {
-      const existingSessionCount = vncSessions.size;
-      const windowWidth = 960;
-      const windowHeight = 540;
+    // Start Xvfb for this display
+    console.log(`Starting Xvfb on display :${displayNumber}...`);
+    const xvfbProcess = spawn('Xvfb', [
+      `:${displayNumber}`,
+      '-screen', '0', '1920x1080x24',
+      '-ac',
+      '+extension', 'GLX',
+      '+render',
+      '-noreset'
+    ], {
+      detached: false,
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
 
-      // Grid layout: 2 columns
-      const col = existingSessionCount % 2;
-      const row = Math.floor(existingSessionCount / 2);
-      const xOffset = col * windowWidth;
-      const yOffset = row * windowHeight;
+    // Wait for Xvfb to start
+    await new Promise(resolve => setTimeout(resolve, 1000));
 
-      // Wait a moment for window to be ready
-      await new Promise(resolve => setTimeout(resolve, 300));
-
-      // Move and resize window
-      await execAsync(`DISPLAY=:99 xdotool windowmove ${windowId} ${xOffset} ${yOffset}`);
-      await execAsync(`DISPLAY=:99 xdotool windowsize ${windowId} ${windowWidth} ${windowHeight}`);
-
-      console.log(`✓ Positioned window ${windowId} at (${xOffset}, ${yOffset}) ${windowWidth}x${windowHeight}`);
-    } catch (err) {
-      console.warn(`Warning: Could not position window ${windowId}:`, err.message);
+    if (xvfbProcess.exitCode !== null) {
+      throw new Error(`Xvfb failed to start on display :${displayNumber}`);
     }
+
+    console.log(`✓ Xvfb started for ${browserId} on :${displayNumber} (PID: ${xvfbProcess.pid})`);
 
     // Allocate ports
     const { vncPort, noVncPort } = allocatePorts(browserId);
 
-    // Start x11vnc for this specific window
-    console.log(`Starting x11vnc for window ${windowId} on port ${vncPort}...`);
+    // Start x11vnc for the entire display
+    console.log(`Starting x11vnc for display :${displayNumber} on port ${vncPort}...`);
 
     let x11vncError = '';
     const x11vncProcess = spawn('x11vnc', [
-      '-sid', windowId,    // Use -sid: captures from root display at window position
+      '-display', `:${displayNumber}`,
       '-rfbport', vncPort.toString(),
       '-shared',
       '-forever',
       '-nopw',
-      '-display', ':99',
-      '-noxdamage',     // Disable X DAMAGE extension
-      '-wait', '10',    // Wait 10ms between polls
-      '-defer', '10'    // Defer updates by 10ms
+      '-noxdamage'
     ], {
       detached: false,
       stdio: ['ignore', 'pipe', 'pipe']
@@ -197,11 +196,13 @@ export async function startVncSession(browserId, browser) {
     const session = {
       vncPid: x11vncProcess.pid,
       websockifyPid: websockifyProcess.pid,
+      xvfbPid: xvfbProcess.pid,
       vncPort,
       noVncPort,
-      windowId,
+      displayNumber,
       x11vncProcess,
-      websockifyProcess
+      websockifyProcess,
+      xvfbProcess
     };
 
     vncSessions.set(browserId, session);
@@ -215,11 +216,15 @@ export async function startVncSession(browserId, browser) {
       console.log(`websockify for ${browserId} exited with code ${code}`);
     });
 
+    xvfbProcess.on('exit', (code) => {
+      console.log(`Xvfb for ${browserId} exited with code ${code}`);
+    });
+
     return {
       vncUrl: `http://localhost:9950/vnc/${browserId}`,
       vncPort,
       noVncPort,
-      windowId
+      displayNumber
     };
 
   } catch (error) {
@@ -255,6 +260,12 @@ export async function stopVncSession(browserId) {
     if (session.websockifyProcess && !session.websockifyProcess.killed) {
       session.websockifyProcess.kill('SIGTERM');
       console.log(`✓ Killed websockify (PID: ${session.websockifyPid})`);
+    }
+
+    // Kill Xvfb
+    if (session.xvfbProcess && !session.xvfbProcess.killed) {
+      session.xvfbProcess.kill('SIGTERM');
+      console.log(`✓ Killed Xvfb display :${session.displayNumber} (PID: ${session.xvfbPid})`);
     }
 
     // Release ports
@@ -301,9 +312,10 @@ export function getVncSession(browserId) {
     browserId,
     vncPort: session.vncPort,
     noVncPort: session.noVncPort,
-    windowId: session.windowId,
+    displayNumber: session.displayNumber,
     vncPid: session.vncPid,
     websockifyPid: session.websockifyPid,
+    xvfbPid: session.xvfbPid,
     vncUrl: `http://localhost:9950/vnc/${browserId}`
   };
 }
