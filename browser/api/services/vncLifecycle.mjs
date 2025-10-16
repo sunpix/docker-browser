@@ -101,34 +101,72 @@ export async function startVncSession(browserId, browser) {
     const windowId = await getWindowId(browser);
     console.log(`✓ Found window ID ${windowId} for browser ${browserId}`);
 
+    // Position windows in a grid to avoid overlap
+    // With -sid, VNC captures from root display at window position
+    try {
+      const existingSessionCount = vncSessions.size;
+      const windowWidth = 960;
+      const windowHeight = 540;
+
+      // Grid layout: 2 columns
+      const col = existingSessionCount % 2;
+      const row = Math.floor(existingSessionCount / 2);
+      const xOffset = col * windowWidth;
+      const yOffset = row * windowHeight;
+
+      // Wait a moment for window to be ready
+      await new Promise(resolve => setTimeout(resolve, 300));
+
+      // Move and resize window
+      await execAsync(`DISPLAY=:99 xdotool windowmove ${windowId} ${xOffset} ${yOffset}`);
+      await execAsync(`DISPLAY=:99 xdotool windowsize ${windowId} ${windowWidth} ${windowHeight}`);
+
+      console.log(`✓ Positioned window ${windowId} at (${xOffset}, ${yOffset}) ${windowWidth}x${windowHeight}`);
+    } catch (err) {
+      console.warn(`Warning: Could not position window ${windowId}:`, err.message);
+    }
+
     // Allocate ports
     const { vncPort, noVncPort } = allocatePorts(browserId);
 
     // Start x11vnc for this specific window
     console.log(`Starting x11vnc for window ${windowId} on port ${vncPort}...`);
+
+    let x11vncError = '';
     const x11vncProcess = spawn('x11vnc', [
-      '-id', windowId,
+      '-sid', windowId,    // Use -sid: captures from root display at window position
       '-rfbport', vncPort.toString(),
       '-shared',
       '-forever',
       '-nopw',
-      '-display', ':99'
+      '-display', ':99',
+      '-noxdamage',     // Disable X DAMAGE extension
+      '-wait', '10',    // Wait 10ms between polls
+      '-defer', '10'    // Defer updates by 10ms
     ], {
       detached: false,
       stdio: ['ignore', 'pipe', 'pipe']
+    });
+
+    // Capture stderr for error logging
+    x11vncProcess.stderr.on('data', (data) => {
+      x11vncError += data.toString();
     });
 
     // Wait a bit for x11vnc to start
     await new Promise(resolve => setTimeout(resolve, 500));
 
     if (x11vncProcess.exitCode !== null) {
-      throw new Error('x11vnc failed to start');
+      console.error(`x11vnc error output: ${x11vncError}`);
+      throw new Error(`x11vnc failed to start (exit code: ${x11vncProcess.exitCode}). Error: ${x11vncError.slice(0, 200)}`);
     }
 
     console.log(`✓ x11vnc started for ${browserId} (PID: ${x11vncProcess.pid})`);
 
     // Start websockify for this VNC session
     console.log(`Starting websockify on port ${noVncPort} → VNC ${vncPort}...`);
+
+    let websockifyError = '';
     const websockifyProcess = spawn('websockify', [
       '--web', '/usr/share/novnc',
       noVncPort.toString(),
@@ -138,13 +176,19 @@ export async function startVncSession(browserId, browser) {
       stdio: ['ignore', 'pipe', 'pipe']
     });
 
+    // Capture stderr for error logging
+    websockifyProcess.stderr.on('data', (data) => {
+      websockifyError += data.toString();
+    });
+
     // Wait a bit for websockify to start
     await new Promise(resolve => setTimeout(resolve, 500));
 
     if (websockifyProcess.exitCode !== null) {
       // If websockify failed, kill x11vnc
       x11vncProcess.kill();
-      throw new Error('websockify failed to start');
+      console.error(`websockify error output: ${websockifyError}`);
+      throw new Error(`websockify failed to start (exit code: ${websockifyProcess.exitCode}). Error: ${websockifyError.slice(0, 200)}`);
     }
 
     console.log(`✓ websockify started for ${browserId} (PID: ${websockifyProcess.pid})`);

@@ -88,8 +88,14 @@ export async function createBrowser(browserId, config = {}) {
   if (browserConfig.viewport !== null) {
     launchArgs.push(`--window-size=${browserConfig.viewport.width},${browserConfig.viewport.height}`);
   } else {
-    // For dynamic viewport, start maximized
-    launchArgs.push('--start-maximized');
+    // For dynamic viewport, start maximized UNLESS VNC is enabled
+    // VNC with -sid requires specific window size for grid layout
+    if (!browserConfig.enableVnc) {
+      launchArgs.push('--start-maximized');
+    } else {
+      // For VNC: use grid tile size (2x2 grid on 1920x1080 display)
+      launchArgs.push('--window-size=960,540');
+    }
   }
 
   // Add proxy if specified
@@ -198,7 +204,6 @@ export async function createBrowser(browserId, config = {}) {
       result.vnc = {
         enabled: true,
         url: vncInfo.vncUrl,
-        globalUrl: 'http://localhost:9940',
         windowId: vncInfo.windowId,
         ports: {
           vnc: vncInfo.vncPort,

@@ -33,11 +33,6 @@ export function startVncProxy(port = 9950) {
   proxyServer = http.createServer((req, res) => {
     const { pathname } = parse(req.url);
 
-    // Route: /vnc/global → Global VNC viewer
-    if (pathname === '/vnc/global' || pathname === '/vnc/global/') {
-      return serveNoVncHtml(res, 8080, 'Global VNC - All Browsers');
-    }
-
     // Route: /vnc → List of available VNC sessions
     if (pathname === '/vnc' || pathname === '/vnc/') {
       return serveVncList(res);
@@ -72,20 +67,14 @@ export function startVncProxy(port = 9950) {
 
     let targetPort = null;
 
-    // Global VNC WebSocket
-    if (pathname.startsWith('/vnc/global/')) {
-      targetPort = 8080;
-    }
     // Browser-specific VNC WebSocket
-    else {
-      const match = pathname.match(/^\/vnc\/([^\/]+)\//);
-      if (match) {
-        const browserId = match[1];
-        const session = getVncSession(browserId);
+    const match = pathname.match(/^\/vnc\/([^\/]+)\//);
+    if (match) {
+      const browserId = match[1];
+      const session = getVncSession(browserId);
 
-        if (session) {
-          targetPort = session.noVncPort;
-        }
+      if (session) {
+        targetPort = session.noVncPort;
       }
     }
 
@@ -117,8 +106,7 @@ export function startVncProxy(port = 9950) {
 
   proxyServer.listen(port, () => {
     console.log(`✓ VNC Proxy listening on port ${port}`);
-    console.log(`  Global VNC:  http://localhost:${port}/vnc/global`);
-    console.log(`  VNC List:    http://localhost:${port}/vnc`);
+    console.log(`  VNC List: http://localhost:${port}/vnc`);
   });
 }
 
@@ -196,7 +184,6 @@ function serveNoVncHtml(res, targetPort, title) {
 <body>
   <div id="header">
     <h1>${title}</h1>
-    <a href="/vnc">← Back to VNC list</a>
   </div>
   <div id="status">Connecting...</div>
   <div id="screen"></div>
@@ -346,15 +333,6 @@ function serveVncList(res) {
   <h1>🖥️ Available VNC Sessions</h1>
 
   <div class="session-grid">
-    <!-- Global VNC -->
-    <div class="session-card global-session">
-      <h3>🌐 Global VNC</h3>
-      <div class="info">View all browsers on the desktop</div>
-      <div class="info">Port: 8080 (internal)</div>
-      <a href="/vnc/global">Open Global VNC →</a>
-    </div>
-
-    <!-- Browser VNC sessions -->
     ${sessions.length === 0 ?
       '<div class="empty">No browser VNC sessions active<br>Create a browser with <code>enableVnc: true</code></div>' :
       sessions.map(s => `

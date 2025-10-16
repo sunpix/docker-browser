@@ -535,9 +535,6 @@
             <span id="vncBrowserName">Browser VNC</span>
           </div>
           <div class="vnc-panel-actions">
-            <a href="http://localhost:9950/vnc/global" target="_blank" class="btn btn-secondary btn-sm">
-              Global VNC
-            </a>
             <button class="btn btn-secondary btn-sm" onclick="clearSelection()">
               <span>✕</span>
               Close
@@ -730,8 +727,8 @@
           closeCreateModal();
           await loadBrowsers();
 
-          // Auto-open VNC if enabled
-          if (enableVnc && data.vnc) {
+          // Auto-open VNC if enabled and no browser is currently selected
+          if (enableVnc && data.vnc && !selectedBrowserId) {
             setTimeout(() => openVncViewer(name), 500);
           }
         } else {
