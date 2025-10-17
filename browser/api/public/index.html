@@ -94,6 +94,12 @@
     body.resizing-vertical {
       cursor: row-resize;
     }
+
+    /* Disable iframe pointer events during resize */
+    body.resizing iframe,
+    body.resizing-vertical iframe {
+      pointer-events: none;
+    }
   </style>
 </head>
 <body class="font-sans antialiased bg-white text-zinc-950" x-data="frontbrowser()" x-init="init()">
@@ -571,6 +577,17 @@
         },
 
         init() {
+          // Load saved resize positions from localStorage
+          const savedSidebarWidth = localStorage.getItem('frontbrowser_sidebarWidth');
+          const savedVncHeight = localStorage.getItem('frontbrowser_vncHeight');
+
+          if (savedSidebarWidth) {
+            this.sidebarWidth = parseInt(savedSidebarWidth, 10);
+          }
+          if (savedVncHeight) {
+            this.vncHeight = parseFloat(savedVncHeight);
+          }
+
           this.loadBrowsers();
           this.loadExtensions();
           this.startAutoRefresh();
@@ -1045,6 +1062,9 @@
             document.body.classList.remove('resizing');
             document.removeEventListener('mousemove', handleMouseMove);
             document.removeEventListener('mouseup', handleMouseUp);
+
+            // Save to localStorage
+            localStorage.setItem('frontbrowser_sidebarWidth', this.sidebarWidth);
           };
 
           document.addEventListener('mousemove', handleMouseMove);
@@ -1077,6 +1097,9 @@
             document.body.classList.remove('resizing-vertical');
             document.removeEventListener('mousemove', handleMouseMove);
             document.removeEventListener('mouseup', handleMouseUp);
+
+            // Save to localStorage
+            localStorage.setItem('frontbrowser_vncHeight', this.vncHeight);
           };
 
           document.addEventListener('mousemove', handleMouseMove);
