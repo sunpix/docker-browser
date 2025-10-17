@@ -3,521 +3,16 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Browser Automation Dashboard</title>
+  <title>Frontbrowser</title>
+  <script src="https://cdn.tailwindcss.com"></script>
   <style>
-    * {
-      margin: 0;
-      padding: 0;
-      box-sizing: border-box;
-    }
-
-    :root {
-      --background: #ffffff;
-      --foreground: #0a0a0a;
-      --card: #ffffff;
-      --card-foreground: #0a0a0a;
-      --primary: #0a0a0a;
-      --primary-foreground: #fafafa;
-      --secondary: #f4f4f5;
-      --secondary-foreground: #0a0a0a;
-      --muted: #f4f4f5;
-      --muted-foreground: #71717a;
-      --accent: #f4f4f5;
-      --accent-foreground: #0a0a0a;
-      --destructive: #ef4444;
-      --destructive-foreground: #fafafa;
-      --border: #e4e4e7;
-      --input: #e4e4e7;
-      --ring: #0a0a0a;
-      --radius: 0.5rem;
-    }
-
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-      background: var(--background);
-      color: var(--foreground);
-      line-height: 1.5;
-      -webkit-font-smoothing: antialiased;
-    }
-
-    .container {
-      display: flex;
-      gap: 0;
-      height: calc(100vh - 73px);
-      overflow: hidden;
-    }
-
-    .left-panel {
-      flex: 0 0 420px;
-      overflow-y: auto;
-      padding: 24px;
-      border-right: 1px solid var(--border);
-      background: var(--background);
-    }
-
-    .right-panel {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      background: var(--muted);
-      overflow: hidden;
-    }
-
-    .right-panel.empty {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-
-    /* Header */
-    header {
-      background: var(--card);
-      border-bottom: 1px solid var(--border);
-      padding: 16px 0;
-    }
-
-    .header-content {
-      max-width: 1400px;
-      margin: 0 auto;
-      padding: 0 24px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-
-    h1 {
-      font-size: 24px;
-      font-weight: 600;
-      color: var(--foreground);
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      letter-spacing: -0.025em;
-    }
-
-    .status-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      background: var(--secondary);
-      padding: 6px 12px;
-      border-radius: var(--radius);
-      font-size: 13px;
-      font-weight: 500;
-      color: var(--muted-foreground);
-      border: 1px solid var(--border);
-    }
-
-    .status-dot {
-      width: 6px;
-      height: 6px;
-      background: #0a0a0a;
-      border-radius: 50%;
-      animation: pulse 2s infinite;
-    }
-
-    @keyframes pulse {
+    @keyframes pulse-dot {
       0%, 100% { opacity: 1; }
       50% { opacity: 0.4; }
     }
 
-    /* Controls */
-    .controls {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      margin-bottom: 24px;
-    }
-
-    .btn {
-      padding: 0 16px;
-      height: 40px;
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      font-size: 14px;
-      font-weight: 500;
-      cursor: pointer;
-      transition: all 0.15s ease;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      text-decoration: none;
-      white-space: nowrap;
-    }
-
-    .controls .btn {
-      width: 100%;
-    }
-
-    .btn-primary {
-      background: var(--primary);
-      color: var(--primary-foreground);
-      border-color: var(--primary);
-    }
-
-    .btn-primary:hover {
-      background: var(--primary);
-      opacity: 0.9;
-    }
-
-    .btn-secondary {
-      background: var(--background);
-      color: var(--foreground);
-      border: 1px solid var(--border);
-    }
-
-    .btn-secondary:hover {
-      background: var(--accent);
-    }
-
-    .btn-danger {
-      background: var(--foreground);
-      color: var(--background);
-      border-color: var(--foreground);
-    }
-
-    .btn-danger:hover {
-      background: var(--foreground);
-      opacity: 0.8;
-    }
-
-    .btn:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-      pointer-events: none;
-    }
-
-    .btn:focus-visible {
-      outline: 2px solid var(--ring);
-      outline-offset: 2px;
-    }
-
-    /* Browser List */
-    .browser-grid {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .browser-card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 12px;
-      transition: all 0.15s ease;
-      cursor: pointer;
-    }
-
-    .browser-card:hover {
-      border-color: var(--primary);
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-    }
-
-    .browser-card.active {
-      border-color: var(--primary);
-      background: var(--muted);
-    }
-
-    .browser-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-    }
-
-    .browser-name {
-      font-size: 15px;
-      font-weight: 600;
-      color: var(--foreground);
-      margin-bottom: 6px;
-      letter-spacing: -0.01em;
-    }
-
-    .browser-status {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: calc(var(--radius) - 2px);
-      font-size: 11px;
-      font-weight: 500;
-      text-transform: uppercase;
-      background: #0a0a0a;
-      color: white;
-      letter-spacing: 0.025em;
-    }
-
-    .browser-info {
-      display: flex;
-      gap: 16px;
-      font-size: 12px;
-      color: var(--muted-foreground);
-      align-items: center;
-    }
-
-    .info-item {
-      display: flex;
-      gap: 4px;
-      align-items: center;
-    }
-
-    .info-label {
-      font-weight: 500;
-    }
-
-    .info-value {
-      color: var(--foreground);
-      font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
-      font-size: 11px;
-    }
-
-    .browser-actions {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-    }
-
-    .btn-icon {
-      padding: 4px;
-      width: 28px;
-      height: 28px;
-      border: 1px solid var(--border);
-      border-radius: calc(var(--radius) - 2px);
-      background: var(--background);
-      cursor: pointer;
-      transition: all 0.15s ease;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 14px;
-    }
-
-    .btn-icon:hover {
-      background: var(--accent);
-      border-color: var(--foreground);
-    }
-
-    .btn-sm {
-      padding: 0 12px;
-      height: 32px;
-      font-size: 13px;
-      flex: 1;
-    }
-
-    /* VNC Viewer in Right Panel */
-    .vnc-panel-header {
-      background: var(--card);
-      padding: 12px 16px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      border-bottom: 1px solid var(--border);
-      flex-shrink: 0;
-    }
-
-    .vnc-panel-title {
-      font-size: 14px;
-      font-weight: 600;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      color: var(--foreground);
-    }
-
-    .vnc-panel-actions {
-      display: flex;
-      gap: 8px;
-    }
-
-    .vnc-panel-content {
-      flex: 1;
-      position: relative;
-      overflow: hidden;
-      background: #000;
-    }
-
-    .vnc-iframe {
-      width: 100%;
-      height: 100%;
-      border: none;
-    }
-
-    .placeholder-content {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      height: 100%;
-      color: var(--muted-foreground);
-    }
-
-    .placeholder-icon {
-      font-size: 48px;
-      margin-bottom: 16px;
-      opacity: 0.2;
-    }
-
-    /* Modal */
-    .modal {
-      position: fixed;
-      top: 0;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      background: rgba(0, 0, 0, 0.5);
-      z-index: 2000;
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 20px;
-    }
-
-    .modal.active {
-      display: flex;
-    }
-
-    .modal-content {
-      background: var(--card);
-      border-radius: var(--radius);
-      padding: 24px;
-      max-width: 480px;
-      width: 100%;
-      border: 1px solid var(--border);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
-    }
-
-    .modal-header {
-      font-size: 18px;
-      font-weight: 600;
-      margin-bottom: 20px;
-      color: var(--foreground);
-      letter-spacing: -0.01em;
-    }
-
-    .form-group {
-      margin-bottom: 16px;
-    }
-
-    .form-label {
-      display: block;
-      margin-bottom: 6px;
-      font-size: 14px;
-      font-weight: 500;
-      color: var(--foreground);
-    }
-
-    .form-input {
-      width: 100%;
-      padding: 0 12px;
-      height: 40px;
-      background: var(--background);
-      border: 1px solid var(--input);
-      border-radius: var(--radius);
-      color: var(--foreground);
-      font-size: 14px;
-      transition: border-color 0.15s;
-    }
-
-    .form-input:focus {
-      outline: none;
-      border-color: var(--ring);
-      box-shadow: 0 0 0 1px var(--ring);
-    }
-
-    .form-checkbox {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      cursor: pointer;
-    }
-
-    .form-checkbox input {
-      width: 16px;
-      height: 16px;
-      cursor: pointer;
-      accent-color: var(--primary);
-    }
-
-    .form-checkbox span {
-      font-size: 14px;
-      font-weight: 500;
-      color: var(--foreground);
-    }
-
-    .modal-actions {
-      display: flex;
-      gap: 8px;
-      margin-top: 20px;
-    }
-
-    /* Empty State */
-    .empty-state {
-      text-align: center;
-      padding: 60px 20px;
-      color: var(--muted-foreground);
-    }
-
-    .empty-state-icon {
-      font-size: 48px;
-      margin-bottom: 16px;
-      opacity: 0.2;
-    }
-
-    .empty-state-title {
-      font-size: 16px;
-      font-weight: 600;
-      margin-bottom: 8px;
-      color: var(--foreground);
-    }
-
-    /* Loading */
-    .loading {
-      display: none;
-      text-align: center;
-      padding: 40px 20px;
-      color: var(--muted-foreground);
-    }
-
-    .loading.active {
-      display: block;
-    }
-
-    .spinner {
-      display: inline-block;
-      width: 32px;
-      height: 32px;
-      border: 3px solid var(--border);
-      border-top-color: var(--primary);
-      border-radius: 50%;
-      animation: spin 0.8s linear infinite;
-      margin-bottom: 12px;
-    }
-
     @keyframes spin {
       to { transform: rotate(360deg); }
-    }
-
-    /* Notification */
-    .notification {
-      position: fixed;
-      top: 16px;
-      right: 16px;
-      padding: 12px 16px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-      z-index: 3000;
-      display: none;
-      align-items: center;
-      gap: 12px;
-      min-width: 320px;
-      font-size: 14px;
-      font-weight: 500;
-    }
-
-    .notification.active {
-      display: flex;
-      animation: slideIn 0.2s ease;
     }
 
     @keyframes slideIn {
@@ -531,84 +26,97 @@
       }
     }
 
-    .notification.success { border-left: 3px solid #0a0a0a; }
-    .notification.error { border-left: 3px solid #0a0a0a; }
-    .notification.warning { border-left: 3px solid #0a0a0a; }
+    .pulse-dot {
+      animation: pulse-dot 2s infinite;
+    }
+
+    .spinner {
+      animation: spin 0.8s linear infinite;
+    }
+
+    .slide-in {
+      animation: slideIn 0.2s ease;
+    }
   </style>
 </head>
-<body>
-  <header>
-    <div class="header-content">
-      <h1>Browser Automation Dashboard</h1>
-      <div class="status-badge">
-        <span class="status-dot"></span>
+<body class="font-sans antialiased bg-white text-zinc-950">
+  <header class="bg-white border-b border-zinc-200">
+    <div class="max-w-screen-2xl mx-auto px-6 py-4 flex justify-between items-center">
+      <h1 class="text-2xl font-semibold tracking-tight flex items-center gap-3">
+        Frontbrowser
+      </h1>
+      <div class="inline-flex items-center gap-2 bg-zinc-100 px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-600 border border-zinc-200">
+        <span class="w-1.5 h-1.5 bg-zinc-950 rounded-full pulse-dot"></span>
         <span id="browserCount">0 Browsers Active</span>
       </div>
     </div>
   </header>
 
-  <div class="container">
+  <div class="flex gap-0 h-[calc(100vh-73px)] overflow-hidden">
     <!-- Left Panel: Browser List -->
-    <div class="left-panel">
-      <div class="controls">
-        <button class="btn btn-primary" onclick="openCreateModal()">
-          Create Browser
-        </button>
-        <button class="btn btn-secondary" onclick="refreshBrowsers()">
-          Refresh List
+    <div class="flex-none w-[420px] overflow-y-auto p-6 border-r border-zinc-200 bg-white">
+      <div class="flex flex-row gap-2 mb-6 items-center">
+        <!-- <button class="px-4 h-10 border border-zinc-200 rounded-lg text-sm font-medium bg-white text-zinc-950 hover:bg-zinc-100 transition-colors inline-flex items-center justify-center gap-2" onclick="refreshBrowsers()">
+           <svg class="w-6 h-6" fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 11H7.101l.001-.009a4.956 4.956 0 0 1 .752-1.787 5.054 5.054 0 0 1 2.2-1.811c.302-.128.617-.226.938-.291a5.078 5.078 0 0 1 2.018 0 4.978 4.978 0 0 1 2.525 1.361l1.416-1.412a7.036 7.036 0 0 0-2.224-1.501 6.921 6.921 0 0 0-1.315-.408 7.079 7.079 0 0 0-2.819 0 6.94 6.94 0 0 0-1.316.409 7.04 7.04 0 0 0-3.08 2.534 6.978 6.978 0 0 0-1.054 2.505c-.028.135-.043.273-.063.41H2l4 4 4-4zm4 2h2.899l-.001.008a4.976 4.976 0 0 1-2.103 3.138 4.943 4.943 0 0 1-1.787.752 5.073 5.073 0 0 1-2.017 0 4.956 4.956 0 0 1-1.787-.752 5.072 5.072 0 0 1-.74-.61L7.05 16.95a7.032 7.032 0 0 0 2.225 1.5c.424.18.867.317 1.315.408a7.07 7.07 0 0 0 2.818 0 7.031 7.031 0 0 0 4.395-2.945 6.974 6.974 0 0 0 1.053-2.503c.027-.135.043-.273.063-.41H22l-4-4-4 4z"/></svg> 
+          Refresh
+        </button> -->
+        <h3 class="text-sm font-medium text-zinc-900 text-lg">Active browsers</h3>
+        <button class="ml-auto px-2 h-9 border border-zinc-950 rounded-lg text-sm font-medium bg-zinc-950 text-white hover:opacity-90 transition-opacity inline-flex items-center justify-center gap-2" onclick="openCreateModal()">
+           <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"> <path fill-rule="evenodd" clip-rule="evenodd" d="M12 3.75C12.4142 3.75 12.75 4.08579 12.75 4.5V11.25H19.5C19.9142 11.25 20.25 11.5858 20.25 12C20.25 12.4142 19.9142 12.75 19.5 12.75H12.75V19.5C12.75 19.9142 12.4142 20.25 12 20.25C11.5858 20.25 11.25 19.9142 11.25 19.5V12.75H4.5C4.08579 12.75 3.75 12.4142 3.75 12C3.75 11.5858 4.08579 11.25 4.5 11.25H11.25V4.5C11.25 4.08579 11.5858 3.75 12 3.75Z"/> </svg> 
+           Create browser
         </button>
       </div>
 
-      <div class="loading active" id="loading">
-        <div class="spinner"></div>
+      <div class="hidden text-center py-10 text-zinc-600" id="loading">
+        <div class="inline-block w-8 h-8 border-3 border-zinc-200 border-t-zinc-950 rounded-full spinner mb-3"></div>
         <div>Loading browsers...</div>
       </div>
 
-      <div class="browser-grid" id="browserGrid"></div>
+      <div class="flex flex-col gap-2" id="browserGrid"></div>
 
-      <div class="empty-state" id="emptyState" style="display: none;">
-        <div class="empty-state-icon">○</div>
-        <div class="empty-state-title">No browsers running</div>
-        <div>Create a browser to get started</div>
+      <div class="text-center py-14 text-zinc-600 hidden" id="emptyState">
+        <div class="text-5xl mb-4 opacity-20">○</div>
+        <div class="text-base font-semibold mb-2 text-zinc-950">No browsers running</div>
+        <div class="text-sm">Create a browser to get started</div>
       </div>
     </div>
 
     <!-- Right Panel: VNC Viewer -->
-    <div class="right-panel empty" id="rightPanel">
-      <div class="placeholder-content" id="placeholder">
-        <div class="placeholder-icon">○</div>
-        <div style="font-size: 16px; font-weight: 500; margin-bottom: 8px; color: var(--foreground);">No Browser Selected</div>
-        <div style="font-size: 14px;">Select a browser from the list to view its VNC session</div>
+    <div class="flex-1 flex flex-col bg-zinc-100 overflow-hidden" id="rightPanel">
+      <div class="flex-1 flex flex-col items-center justify-center text-zinc-600" id="placeholder">
+        <div class="text-5xl mb-4 opacity-20">○</div>
+        <div class="text-base font-medium mb-2 text-zinc-950">No Browser Selected</div>
+        <div class="text-sm">Select a browser from the list to view its VNC session</div>
       </div>
 
-      <div id="vncContainer" style="display: none; flex: 1; display: flex; flex-direction: column;">
-        <div class="vnc-panel-header">
-          <div class="vnc-panel-title">
+      <div id="vncContainer" class="hidden flex-1 flex flex-col">
+        <div class="bg-white px-4 py-3 flex justify-between items-center border-b border-zinc-200 flex-shrink-0">
+          <div class="text-sm font-semibold flex items-center gap-2 text-zinc-950">
             <span id="vncBrowserName">Browser VNC</span>
           </div>
-          <div class="vnc-panel-actions">
-            <button class="btn btn-secondary btn-sm" onclick="clearSelection()">
+          <div class="flex gap-2">
+            <button class="px-3 h-8 text-xs font-medium flex-1 border border-zinc-200 rounded-lg bg-white text-zinc-950 hover:bg-zinc-100 transition-colors" onclick="clearSelection()">
               Close
             </button>
           </div>
         </div>
-        <div class="vnc-panel-content">
-          <iframe id="vncFrame" class="vnc-iframe"></iframe>
+        <div class="flex-1 relative overflow-hidden bg-black">
+          <iframe id="vncFrame" class="w-full h-full border-0"></iframe>
         </div>
       </div>
     </div>
   </div>
 
   <!-- Create Browser Modal -->
-  <div class="modal" id="createModal">
-    <div class="modal-content">
-      <div class="modal-header">Create New Browser</div>
+  <div class="fixed inset-0 bg-black/50 z-[2000] hidden items-center justify-center p-5" id="createModal">
+    <div class="bg-white rounded-lg p-6 max-w-md w-full border border-zinc-200 shadow-2xl">
+      <div class="text-lg font-semibold mb-5 text-zinc-950 tracking-tight">Create New Browser</div>
       <form id="createForm" onsubmit="createBrowser(event)">
-        <div class="form-group">
-          <label class="form-label">Browser Name</label>
+        <div class="mb-4">
+          <label class="block mb-1.5 text-sm font-medium text-zinc-950">Browser Name</label>
           <input
             type="text"
-            class="form-input"
+            class="w-full px-3 h-10 bg-white border border-zinc-300 rounded-lg text-zinc-950 text-sm transition-colors focus:outline-none focus:border-zinc-950 focus:ring-1 focus:ring-zinc-950"
             id="browserName"
             placeholder="e.g., my-browser-1"
             required
@@ -617,31 +125,31 @@
           >
         </div>
 
-        <div class="form-group">
-          <label class="form-label">Proxy Server (Optional)</label>
+        <div class="mb-4">
+          <label class="block mb-1.5 text-sm font-medium text-zinc-950">Proxy Server (Optional)</label>
           <input
             type="text"
-            class="form-input"
+            class="w-full px-3 h-10 bg-white border border-zinc-300 rounded-lg text-zinc-950 text-sm transition-colors focus:outline-none focus:border-zinc-950 focus:ring-1 focus:ring-zinc-950"
             id="proxyServer"
             placeholder="e.g., socks5://proxy.example.com:1080"
           >
-          <div style="font-size: 12px; color: var(--muted-foreground); margin-top: 4px;">
+          <div class="text-xs text-zinc-600 mt-1">
             Formats: socks5://host:port, socks5://user:pass@host:port (socks5h:// auto-converted)
           </div>
         </div>
 
-        <div class="form-group">
-          <label class="form-checkbox">
-            <input type="checkbox" id="enableVnc" checked>
-            <span>Enable VNC Access</span>
+        <div class="mb-4">
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" id="enableVnc" checked class="w-4 h-4 cursor-pointer accent-zinc-950">
+            <span class="text-sm font-medium text-zinc-950">Enable VNC Access</span>
           </label>
         </div>
 
-        <div class="modal-actions">
-          <button type="button" class="btn btn-secondary" onclick="closeCreateModal()" style="flex: 1;">
+        <div class="flex gap-2 mt-5">
+          <button type="button" class="px-4 h-10 border border-zinc-200 rounded-lg text-sm font-medium bg-white text-zinc-950 hover:bg-zinc-100 transition-colors flex-1" onclick="closeCreateModal()">
             Cancel
           </button>
-          <button type="submit" class="btn btn-primary" style="flex: 1;">
+          <button type="submit" class="px-4 h-10 border border-zinc-950 rounded-lg text-sm font-medium bg-zinc-950 text-white hover:opacity-90 transition-opacity flex-1">
             Create
           </button>
         </div>
@@ -650,7 +158,7 @@
   </div>
 
   <!-- Notification -->
-  <div class="notification" id="notification">
+  <div class="fixed top-4 right-4 px-4 py-3 bg-white border border-zinc-200 rounded-lg shadow-xl z-[3000] hidden items-center gap-3 min-w-[320px] text-sm font-medium" id="notification">
     <span id="notificationMessage"></span>
   </div>
 
@@ -718,7 +226,8 @@
         console.error('Failed to load browsers:', error);
         showNotification('Failed to connect to API', 'error');
       } finally {
-        document.getElementById('loading').classList.remove('active');
+        document.getElementById('loading').classList.remove('hidden');
+        document.getElementById('loading').classList.add('hidden');
       }
     }
 
@@ -729,36 +238,36 @@
 
       if (browsers.length === 0) {
         grid.innerHTML = '';
-        emptyState.style.display = 'block';
+        emptyState.classList.remove('hidden');
         return;
       }
 
-      emptyState.style.display = 'none';
+      emptyState.classList.add('hidden');
       grid.innerHTML = browsers.map(browser => {
         const isSelected = browser.browserId === selectedBrowserId;
         return `
-        <div class="browser-card ${isSelected ? 'active' : ''}" onclick="openVncViewer('${browser.browserId}')">
-          <div class="browser-header">
-            <div style="flex: 1;">
-              <div class="browser-name">${browser.browserId}</div>
-              <div class="browser-info">
-                <div class="info-item">
-                  <span class="info-label">Tabs:</span>
-                  <span class="info-value">${browser.tabs}</span>
+        <div class="bg-white border ${isSelected ? 'border-zinc-950 bg-zinc-100' : 'border-zinc-200'} rounded-lg p-3 transition-all cursor-pointer hover:border-zinc-950 hover:shadow-sm" onclick="openVncViewer('${browser.browserId}')">
+          <div class="flex justify-between items-center gap-3">
+            <div class="flex-1">
+              <div class="text-sm font-semibold text-zinc-950 mb-1.5 tracking-tight">${browser.browserId}</div>
+              <div class="flex gap-4 text-xs text-zinc-600 items-center">
+                <div class="flex gap-1 items-center">
+                  <span class="font-medium">Tabs:</span>
+                  <span class="text-zinc-950 font-mono text-[11px]">${browser.tabs}</span>
                 </div>
-                <div class="info-item">
-                  <span class="info-label">Mem:</span>
-                  <span class="info-value">${browser.memory}</span>
+                <div class="flex gap-1 items-center">
+                  <span class="font-medium">Mem:</span>
+                  <span class="text-zinc-950 font-mono text-[11px]">${browser.memory}</span>
                 </div>
-                <div class="info-item">
-                  <span class="info-label">Up:</span>
-                  <span class="info-value">${browser.uptime}</span>
+                <div class="flex gap-1 items-center">
+                  <span class="font-medium">Up:</span>
+                  <span class="text-zinc-950 font-mono text-[11px]">${browser.uptime}</span>
                 </div>
-                <span class="browser-status">${browser.status}</span>
+                <span class="inline-block px-2 py-0.5 rounded text-[11px] font-medium uppercase bg-zinc-950 text-white tracking-wide">${browser.status}</span>
               </div>
             </div>
-            <div class="browser-actions" onclick="event.stopPropagation()">
-              <button class="btn-icon" onclick="deleteBrowser('${browser.browserId}')" title="Delete browser">
+            <div class="flex gap-2 items-center" onclick="event.stopPropagation()">
+              <button class="p-1 w-7 h-7 border border-zinc-200 rounded bg-white hover:bg-zinc-100 hover:border-zinc-950 transition-all inline-flex items-center justify-center text-sm" onclick="deleteBrowser('${browser.browserId}')" title="Delete browser">
                 🗑️
               </button>
             </div>
@@ -865,9 +374,9 @@
       document.getElementById('vncFrame').src = vncUrl;
 
       // Show VNC container, hide placeholder
-      document.getElementById('placeholder').style.display = 'none';
-      document.getElementById('vncContainer').style.display = 'flex';
-      document.getElementById('rightPanel').classList.remove('empty');
+      document.getElementById('placeholder').classList.add('hidden');
+      document.getElementById('vncContainer').classList.remove('hidden');
+      document.getElementById('vncContainer').classList.add('flex');
 
       // Update active state on browser cards
       renderBrowsers();
@@ -887,9 +396,9 @@
       document.getElementById('vncFrame').src = '';
 
       // Show placeholder, hide VNC container
-      document.getElementById('placeholder').style.display = 'flex';
-      document.getElementById('vncContainer').style.display = 'none';
-      document.getElementById('rightPanel').classList.add('empty');
+      document.getElementById('placeholder').classList.remove('hidden');
+      document.getElementById('vncContainer').classList.add('hidden');
+      document.getElementById('vncContainer').classList.remove('flex');
 
       // Update active state on browser cards
       renderBrowsers();
@@ -897,7 +406,7 @@
 
     // Refresh browsers
     async function refreshBrowsers() {
-      document.getElementById('loading').classList.add('active');
+      document.getElementById('loading').classList.remove('hidden');
       await loadBrowsers();
     }
 
@@ -914,7 +423,8 @@
 
     // Modal controls
     function openCreateModal() {
-      document.getElementById('createModal').classList.add('active');
+      document.getElementById('createModal').classList.remove('hidden');
+      document.getElementById('createModal').classList.add('flex');
       document.getElementById('browserName').value = '';
       document.getElementById('proxyServer').value = '';
       document.getElementById('enableVnc').checked = true;
@@ -922,7 +432,8 @@
     }
 
     function closeCreateModal() {
-      document.getElementById('createModal').classList.remove('active');
+      document.getElementById('createModal').classList.add('hidden');
+      document.getElementById('createModal').classList.remove('flex');
     }
 
     // Notification
@@ -930,11 +441,18 @@
       const notification = document.getElementById('notification');
       const messageEl = document.getElementById('notificationMessage');
 
-      notification.className = `notification ${type} active`;
+      notification.classList.remove('hidden');
+      notification.classList.add('flex', 'slide-in');
+
+      // Add border color based on type
+      notification.classList.remove('border-l-4', 'border-zinc-950');
+      notification.classList.add('border-l-4', 'border-zinc-950');
+
       messageEl.textContent = message;
 
       setTimeout(() => {
-        notification.classList.remove('active');
+        notification.classList.add('hidden');
+        notification.classList.remove('flex', 'slide-in');
       }, 4000);
     }
 
