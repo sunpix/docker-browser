@@ -51,6 +51,11 @@ export async function connect({
     // Remove "disable-component-update" flag
     const indexComponentUpdateFlag = flags.findIndex((flag) => flag.startsWith('--disable-component-update'));
     flags.splice(indexComponentUpdateFlag, 1);
+    // Remove "disable-extensions" flag to allow extensions to load
+    const indexDisableExtensions = flags.findIndex((flag) => flag === '--disable-extensions');
+    if (indexDisableExtensions !== -1) {
+      flags.splice(indexDisableExtensions, 1);
+    }
     chromeFlags = [
       ...flags,
       ...args,

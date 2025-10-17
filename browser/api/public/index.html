@@ -145,12 +145,26 @@
           </label>
         </div>
 
+        <div class="mb-4">
+          <label class="block mb-2 text-sm font-medium text-zinc-950">Extensions</label>
+          <div id="extensionsList" class="space-y-2 max-h-40 overflow-y-auto p-3 bg-zinc-50 rounded-lg border border-zinc-200">
+            <div class="text-xs text-zinc-500 text-center py-2">Loading extensions...</div>
+          </div>
+        </div>
+
         <div class="flex gap-2 mt-5">
           <button type="button" class="px-4 h-10 border border-zinc-200 rounded-lg text-sm font-medium bg-white text-zinc-950 hover:bg-zinc-100 transition-colors flex-1" onclick="closeCreateModal()">
             Cancel
           </button>
-          <button type="submit" class="px-4 h-10 border border-zinc-950 rounded-lg text-sm font-medium bg-zinc-950 text-white hover:opacity-90 transition-opacity flex-1">
-            Create
+          <button type="submit" id="createSubmitBtn" class="px-4 h-10 border border-zinc-950 rounded-lg text-sm font-medium bg-zinc-950 text-white hover:opacity-90 transition-opacity flex-1">
+            <span id="createSubmitBtnText">Create</span>
+            <span id="createSubmitBtnLoading" class="hidden">
+              <svg class="inline w-4 h-4 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+              </svg>
+              Creating...
+            </span>
           </button>
         </div>
       </form>
@@ -188,12 +202,26 @@
           </div>
         </div>
 
+        <div class="mb-4">
+          <label class="block mb-2 text-sm font-medium text-zinc-950">Extensions</label>
+          <div id="editExtensionsList" class="space-y-2 max-h-40 overflow-y-auto p-3 bg-zinc-50 rounded-lg border border-zinc-200">
+            <div class="text-xs text-zinc-500 text-center py-2">Loading extensions...</div>
+          </div>
+        </div>
+
         <div class="flex gap-2 mt-5">
           <button type="button" class="px-4 h-10 border border-zinc-200 rounded-lg text-sm font-medium bg-white text-zinc-950 hover:bg-zinc-100 transition-colors flex-1" onclick="closeEditModal()">
             Cancel
           </button>
-          <button type="submit" class="px-4 h-10 border border-zinc-950 rounded-lg text-sm font-medium bg-zinc-950 text-white hover:opacity-90 transition-opacity flex-1">
-            Save & Restart
+          <button type="submit" id="editSubmitBtn" class="px-4 h-10 border border-zinc-950 rounded-lg text-sm font-medium bg-zinc-950 text-white hover:opacity-90 transition-opacity flex-1">
+            <span id="editSubmitBtnText">Save & Restart</span>
+            <span id="editSubmitBtnLoading" class="hidden">
+              <svg class="inline w-4 h-4 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+              </svg>
+              Updating...
+            </span>
           </button>
         </div>
       </form>
@@ -208,12 +236,14 @@
   <script>
     const API_URL = 'http://localhost:9941';
     let browsers = [];
+    let availableExtensions = [];
     let refreshInterval = null;
     let selectedBrowserId = null;
 
     // Initialize
     document.addEventListener('DOMContentLoaded', () => {
       loadBrowsers();
+      loadExtensions();
       startAutoRefresh();
 
       // Handle URL-based browser selection
@@ -272,6 +302,64 @@
         document.getElementById('loading').classList.remove('hidden');
         document.getElementById('loading').classList.add('hidden');
       }
+    }
+
+    // Load available extensions
+    async function loadExtensions() {
+      try {
+        const response = await fetch(`${API_URL}/extensions`);
+        const data = await response.json();
+
+        if (data.success) {
+          availableExtensions = data.extensions;
+          renderExtensions();
+        }
+      } catch (error) {
+        console.error('Failed to load extensions:', error);
+      }
+    }
+
+    // Render extensions list
+    function renderExtensions() {
+      const container = document.getElementById('extensionsList');
+
+      if (availableExtensions.length === 0) {
+        container.innerHTML = '<div class="text-xs text-zinc-500 text-center py-2">No extensions available</div>';
+        return;
+      }
+
+      container.innerHTML = availableExtensions.map(ext => `
+        <label class="flex items-start gap-2 cursor-pointer group">
+          <input type="checkbox" class="extension-checkbox w-4 h-4 cursor-pointer accent-zinc-950 mt-0.5" value="${ext.id}" checked>
+          <div class="flex-1 min-w-0">
+            <div class="text-sm font-medium text-zinc-950 group-hover:text-zinc-700">${ext.name}</div>
+            ${ext.description ? `<div class="text-xs text-zinc-600 mt-0.5 line-clamp-2">${ext.description}</div>` : ''}
+          </div>
+        </label>
+      `).join('');
+    }
+
+    // Render extensions list for edit modal with current selection
+    function renderEditExtensions(currentExtensions = []) {
+      const container = document.getElementById('editExtensionsList');
+
+      if (availableExtensions.length === 0) {
+        container.innerHTML = '<div class="text-xs text-zinc-500 text-center py-2">No extensions available</div>';
+        return;
+      }
+
+      container.innerHTML = availableExtensions.map(ext => {
+        const isChecked = currentExtensions.includes(ext.id);
+        return `
+          <label class="flex items-start gap-2 cursor-pointer group">
+            <input type="checkbox" class="edit-extension-checkbox w-4 h-4 cursor-pointer accent-zinc-950 mt-0.5" value="${ext.id}" ${isChecked ? 'checked' : ''}>
+            <div class="flex-1 min-w-0">
+              <div class="text-sm font-medium text-zinc-950 group-hover:text-zinc-700">${ext.name}</div>
+              ${ext.description ? `<div class="text-xs text-zinc-600 mt-0.5 line-clamp-2">${ext.description}</div>` : ''}
+            </div>
+          </label>
+        `;
+      }).join('');
     }
 
     // Render browser cards
@@ -334,6 +422,14 @@
     async function createBrowser(event) {
       event.preventDefault();
 
+      // Show loading state
+      const submitBtn = document.getElementById('createSubmitBtn');
+      const submitBtnText = document.getElementById('createSubmitBtnText');
+      const submitBtnLoading = document.getElementById('createSubmitBtnLoading');
+      submitBtn.disabled = true;
+      submitBtnText.classList.add('hidden');
+      submitBtnLoading.classList.remove('hidden');
+
       const name = document.getElementById('browserName').value;
       const enableVnc = document.getElementById('enableVnc').checked;
       let proxyServer = document.getElementById('proxyServer').value.trim();
@@ -343,10 +439,17 @@
         proxyServer = proxyServer.replace(/^socks5h:\/\//, 'socks5://');
       }
 
+      // Get selected extensions
+      const selectedExtensions = Array.from(document.querySelectorAll('.extension-checkbox:checked'))
+        .map(checkbox => checkbox.value);
+
       // Build config object
       const config = { enableVnc };
       if (proxyServer) {
         config.proxy = proxyServer;
+      }
+      if (selectedExtensions.length > 0) {
+        config.extensions = selectedExtensions;
       }
 
       try {
@@ -376,6 +479,11 @@
       } catch (error) {
         console.error('Create browser error:', error);
         showNotification('Failed to create browser', 'error');
+      } finally {
+        // Reset loading state
+        submitBtn.disabled = false;
+        submitBtnText.classList.remove('hidden');
+        submitBtnLoading.classList.add('hidden');
       }
     }
 
@@ -474,6 +582,10 @@
       document.getElementById('browserName').value = '';
       document.getElementById('proxyServer').value = '';
       document.getElementById('enableVnc').checked = true;
+
+      // Re-render extensions to reset checkboxes to default (all checked)
+      renderExtensions();
+
       document.getElementById('browserName').focus();
     }
 
@@ -500,6 +612,10 @@
           document.getElementById('editBrowserName').value = browserId;
           document.getElementById('editProxyServer').value = data.config?.proxy || '';
 
+          // Render extensions with current selection
+          const currentExtensions = data.config?.extensions || [];
+          renderEditExtensions(currentExtensions);
+
           document.getElementById('editModal').classList.remove('hidden');
           document.getElementById('editModal').classList.add('flex');
           document.getElementById('editProxyServer').focus();
@@ -521,6 +637,14 @@
     async function updateBrowser(event) {
       event.preventDefault();
 
+      // Show loading state
+      const submitBtn = document.getElementById('editSubmitBtn');
+      const submitBtnText = document.getElementById('editSubmitBtnText');
+      const submitBtnLoading = document.getElementById('editSubmitBtnLoading');
+      submitBtn.disabled = true;
+      submitBtnText.classList.add('hidden');
+      submitBtnLoading.classList.remove('hidden');
+
       const browserId = document.getElementById('editBrowserName').value;
       let proxyServer = document.getElementById('editProxyServer').value.trim();
 
@@ -529,6 +653,10 @@
         proxyServer = proxyServer.replace(/^socks5h:\/\//, 'socks5://');
       }
 
+      // Get selected extensions
+      const selectedExtensions = Array.from(document.querySelectorAll('.edit-extension-checkbox:checked'))
+        .map(checkbox => checkbox.value);
+
       // Build config object
       const config = {};
       if (proxyServer) {
@@ -536,6 +664,9 @@
       } else {
         config.proxy = null; // Remove proxy if empty
       }
+
+      // Always set extensions (empty array if none selected)
+      config.extensions = selectedExtensions;
 
       try {
         const response = await fetch(`${API_URL}/browsers/${browserId}`, {
@@ -556,6 +687,11 @@
       } catch (error) {
         console.error('Update browser error:', error);
         showNotification('Failed to update browser', 'error');
+      } finally {
+        // Reset loading state
+        submitBtn.disabled = false;
+        submitBtnText.classList.remove('hidden');
+        submitBtnLoading.classList.add('hidden');
       }
     }
 

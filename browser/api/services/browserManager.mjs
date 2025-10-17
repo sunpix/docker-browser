@@ -8,7 +8,6 @@ import path from 'path';
 import fs from 'fs/promises';
 import { exec } from 'child_process';
 import { promisify } from 'util';
-import { BROWSER_CONFIG } from '../config/browser.mjs';
 import { startVncSession, stopVncSession, getVncSession } from './vncLifecycle.mjs';
 
 const execAsync = promisify(exec);
@@ -198,10 +197,12 @@ export async function createBrowser(browserId, config = {}) {
 
   // Add extensions
   if (browserConfig.extensions && browserConfig.extensions.length > 0) {
-    const extensionPaths = browserConfig.extensions.map(ext => 
-      path.join('/home/user/extensions', ext)
+    const extensionPaths = browserConfig.extensions.map(ext =>
+      path.join('/home/user/browser/extensions', ext)
     );
     launchArgs.push(`--load-extension=${extensionPaths.join(',')}`);
+    // Allow our extensions to load (chrome-launcher adds --disable-extensions by default)
+    launchArgs.push(`--disable-extensions-except=${extensionPaths.join(',')}`);
   }
 
   try {
