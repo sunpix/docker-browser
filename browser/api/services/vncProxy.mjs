@@ -166,70 +166,59 @@ function serveNoVncHtml(res, targetPort, title) {
 <head>
   <title>${title}</title>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <script src="https://cdn.tailwindcss.com"></script>
   <style>
-    body {
-      margin: 0;
-      padding: 0;
-      background-color: #1a1a1a;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(-10px); }
+      to { opacity: 1; transform: translateY(0); }
     }
-    #header {
-      background: #2d2d2d;
-      color: #fff;
-      padding: 10px 20px;
-      border-bottom: 1px solid #444;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
+
+    .fade-in {
+      animation: fadeIn 0.3s ease;
     }
-    #header h1 {
-      margin: 0;
-      font-size: 18px;
-      font-weight: 500;
-    }
-    #header a {
-      color: #5dadec;
-      text-decoration: none;
-      font-size: 14px;
-    }
-    #header a:hover {
-      text-decoration: underline;
-    }
-    #screen {
-      position: absolute;
-      top: 50px;
-      left: 0;
-      right: 0;
-      bottom: 0;
-    }
-    #status {
-      position: fixed;
-      top: 15px;
-      right: 20px;
-      background: #5dadec;
-      color: white;
-      padding: 5px 12px;
-      border-radius: 4px;
-      font-size: 12px;
-    }
-    #status.connected { background: #4caf50; }
-    #status.disconnected { background: #f44336; }
   </style>
 </head>
-<body>
-  <div id="header">
-    <h1>${title}</h1>
+<body class="m-0 p-0 overflow-hidden bg-black">
+  <!-- Status Overlay - Only shown when not connected -->
+  <div id="status" class="hidden fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-lg text-sm font-medium shadow-xl border fade-in">
+    <span id="statusText">Connecting...</span>
   </div>
-  <div id="status">Connecting...</div>
-  <div id="screen"></div>
+
+  <!-- Full Screen VNC Viewer -->
+  <div id="screen" class="fixed inset-0 w-full h-full"></div>
 
   <script type="module">
-    // Import noVNC from CDN (more reliable than local copy)
+    // Import noVNC from CDN
     import RFB from 'https://cdn.jsdelivr.net/npm/@novnc/novnc@1.4.0/core/rfb.js';
 
-    const status = document.getElementById('status');
+    const statusEl = document.getElementById('status');
+    const statusText = document.getElementById('statusText');
+
+    function showStatus(message, type = 'connecting') {
+      statusText.textContent = message;
+      statusEl.classList.remove('hidden');
+
+      // Apply styling based on type
+      statusEl.className = 'fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-lg text-sm font-medium shadow-xl border fade-in';
+
+      if (type === 'connected') {
+        statusEl.classList.add('bg-emerald-500', 'text-white', 'border-emerald-600');
+      } else if (type === 'disconnected' || type === 'error') {
+        statusEl.classList.add('bg-red-500', 'text-white', 'border-red-600');
+      } else {
+        statusEl.classList.add('bg-zinc-900', 'text-white', 'border-zinc-700');
+      }
+    }
+
+    function hideStatus() {
+      statusEl.classList.add('hidden');
+    }
 
     try {
+      // Show initial connecting status
+      showStatus('Connecting to VNC...', 'connecting');
+
       // Get WebSocket URL based on current path
       const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const wsPath = window.location.pathname.replace(/\\/?$/, '/websockify');
@@ -250,19 +239,22 @@ function serveNoVncHtml(res, targetPort, title) {
 
       // Event handlers
       rfb.addEventListener('connect', () => {
-        status.textContent = 'Connected';
-        status.className = 'connected';
         console.log('Connected to VNC server');
+        showStatus('Connected', 'connected');
+
+        // Hide status after 2 seconds when connected
+        setTimeout(() => {
+          hideStatus();
+        }, 2000);
       });
 
       rfb.addEventListener('disconnect', (e) => {
-        status.textContent = 'Disconnected';
-        status.className = 'disconnected';
         console.log('Disconnected:', e.detail.clean ? 'clean' : 'unclean');
+        showStatus('Disconnected from VNC', 'disconnected');
       });
 
       rfb.addEventListener('credentialsrequired', () => {
-        status.textContent = 'Credentials Required';
+        showStatus('Credentials Required', 'connecting');
         const password = prompt('VNC Password:');
         if (password) {
           rfb.sendCredentials({ password });
@@ -270,15 +262,13 @@ function serveNoVncHtml(res, targetPort, title) {
       });
 
       rfb.addEventListener('securityfailure', (e) => {
-        status.textContent = 'Security Failure';
         console.error('Security failure:', e.detail);
-        alert('Security failure: ' + e.detail.status);
+        showStatus('Security Failure: ' + e.detail.status, 'error');
       });
 
     } catch (err) {
       console.error('Error initializing VNC:', err);
-      status.textContent = 'Error: ' + err.message;
-      status.className = 'disconnected';
+      showStatus('Error: ' + err.message, 'error');
     }
   </script>
 </body>
@@ -299,86 +289,39 @@ function serveVncList(res) {
 <head>
   <title>Available VNC Sessions</title>
   <meta charset="utf-8">
-  <style>
-    body {
-      margin: 0;
-      padding: 20px;
-      background-color: #1a1a1a;
-      color: #fff;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    }
-    h1 {
-      margin-bottom: 30px;
-      font-weight: 500;
-    }
-    .session-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-      gap: 20px;
-      max-width: 1200px;
-    }
-    .session-card {
-      background: #2d2d2d;
-      border: 1px solid #444;
-      border-radius: 8px;
-      padding: 20px;
-      transition: transform 0.2s, border-color 0.2s;
-    }
-    .session-card:hover {
-      transform: translateY(-2px);
-      border-color: #5dadec;
-    }
-    .session-card h3 {
-      margin: 0 0 10px 0;
-      color: #5dadec;
-      font-size: 16px;
-    }
-    .session-card .info {
-      font-size: 13px;
-      color: #aaa;
-      margin: 5px 0;
-    }
-    .session-card a {
-      display: inline-block;
-      margin-top: 15px;
-      padding: 8px 16px;
-      background: #5dadec;
-      color: white;
-      text-decoration: none;
-      border-radius: 4px;
-      font-size: 14px;
-    }
-    .session-card a:hover {
-      background: #4a9dd6;
-    }
-    .global-session {
-      border-color: #4caf50;
-    }
-    .global-session h3 {
-      color: #4caf50;
-    }
-    .empty {
-      text-align: center;
-      padding: 60px 20px;
-      color: #666;
-    }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <script src="https://cdn.tailwindcss.com"></script>
 </head>
-<body>
-  <h1>🖥️ Available VNC Sessions</h1>
+<body class="font-sans antialiased bg-white text-zinc-950">
+  <div class="max-w-screen-xl mx-auto p-6">
+    <h1 class="text-3xl font-semibold tracking-tight mb-8">🖥️ Available VNC Sessions</h1>
 
-  <div class="session-grid">
     ${sessions.length === 0 ?
-      '<div class="empty">No browser VNC sessions active<br>Create a browser with <code>enableVnc: true</code></div>' :
-      sessions.map(s => `
-        <div class="session-card">
-          <h3>🌐 ${s.browserId}</h3>
-          <div class="info">Display: :${s.displayNumber}</div>
-          <div class="info">VNC Port: ${s.vncPort}</div>
-          <div class="info">noVNC Port: ${s.noVncPort}</div>
-          <a href="/vnc/${s.browserId}">Open VNC →</a>
-        </div>
-      `).join('')
+      '<div class="text-center py-20 text-zinc-600"><div class="text-5xl mb-4 opacity-20">○</div><div class="text-lg font-semibold mb-2 text-zinc-950">No browser VNC sessions active</div><div>Create a browser with <code class="px-2 py-1 bg-zinc-100 rounded text-sm font-mono">enableVnc: true</code></div></div>' :
+      `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        ${sessions.map(s => `
+          <div class="bg-white border border-zinc-200 rounded-lg p-5 transition-all hover:border-zinc-950 hover:shadow-sm">
+            <h3 class="text-base font-semibold text-zinc-950 mb-3 tracking-tight">🌐 ${s.browserId}</h3>
+            <div class="space-y-1.5 text-sm text-zinc-600 mb-4">
+              <div class="flex items-center gap-2">
+                <span class="font-medium">Display:</span>
+                <span class="font-mono text-xs text-zinc-950">:${s.displayNumber}</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="font-medium">VNC Port:</span>
+                <span class="font-mono text-xs text-zinc-950">${s.vncPort}</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="font-medium">noVNC Port:</span>
+                <span class="font-mono text-xs text-zinc-950">${s.noVncPort}</span>
+              </div>
+            </div>
+            <a href="/vnc/${s.browserId}" class="inline-block px-4 py-2 bg-zinc-950 text-white text-sm font-medium rounded-lg hover:opacity-90 transition-opacity">
+              Open VNC →
+            </a>
+          </div>
+        `).join('')}
+      </div>`
     }
   </div>
 </body>
