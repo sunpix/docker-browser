@@ -387,10 +387,10 @@ export async function getBrowserDetails(browserId) {
 /**
  * Delete browser instance
  * @param {string} browserId - Browser identifier
- * @param {boolean} keepUserData - Whether to preserve user data directory
+ * @param {boolean} keepUserData - Whether to preserve user data directory (default: true)
  * @returns {Promise<Object>} Deletion result
  */
-export async function deleteBrowser(browserId, keepUserData = false) {
+export async function deleteBrowser(browserId, keepUserData = true) {
   const browserInfo = browsers.get(browserId);
   if (!browserInfo) {
     throw new Error(`Browser '${browserId}' not found`);
@@ -447,12 +447,33 @@ export async function restartBrowser(browserId) {
   }
 
   const { config, userDataDir } = browserInfo;
-  
+
   // Delete browser but keep user data
   await deleteBrowser(browserId, true);
-  
+
   // Recreate with same config
   return await createBrowser(browserId, { ...config, userDataDir });
+}
+
+/**
+ * Update browser configuration and restart
+ * @param {string} browserId - Browser identifier
+ * @param {Object} newConfig - Updated browser configuration
+ * @returns {Promise<Object>} Browser information
+ */
+export async function updateBrowser(browserId, newConfig) {
+  const browserInfo = browsers.get(browserId);
+  if (!browserInfo) {
+    throw new Error(`Browser '${browserId}' not found`);
+  }
+
+  const { userDataDir } = browserInfo;
+
+  // Delete browser but keep user data
+  await deleteBrowser(browserId, true);
+
+  // Recreate with updated config
+  return await createBrowser(browserId, { ...newConfig, userDataDir });
 }
 
 /**
@@ -592,6 +613,7 @@ export default {
   getBrowserDetails,
   deleteBrowser,
   restartBrowser,
+  updateBrowser,
   clearBrowserData,
   getBrowserStatus,
   getAllBrowsers,

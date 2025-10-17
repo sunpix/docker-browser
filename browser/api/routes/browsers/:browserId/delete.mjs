@@ -10,7 +10,7 @@ export default {
   handler: async (req, res) => {
     try {
       const { browserId } = req.params;
-      const { keepUserData = false } = req.body;
+      const { keepUserData = true } = req.body;
 
       const result = await browserManager.deleteBrowser(browserId, keepUserData);
 
