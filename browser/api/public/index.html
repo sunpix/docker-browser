@@ -38,14 +38,70 @@
     .slide-in {
       animation: slideIn 0.2s ease;
     }
+
+    /* Resize handles */
+    .resize-handle-vertical {
+      width: 4px;
+      cursor: col-resize;
+      background: transparent;
+      position: relative;
+      flex-shrink: 0;
+      transition: background 0.2s;
+    }
+
+    .resize-handle-vertical:hover,
+    .resize-handle-vertical.dragging {
+      background: #3b82f6;
+    }
+
+    .resize-handle-vertical::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: -4px;
+      right: -4px;
+    }
+
+    .resize-handle-horizontal {
+      height: 4px;
+      cursor: row-resize;
+      background: transparent;
+      position: relative;
+      flex-shrink: 0;
+      transition: background 0.2s;
+    }
+
+    .resize-handle-horizontal:hover,
+    .resize-handle-horizontal.dragging {
+      background: #3b82f6;
+    }
+
+    .resize-handle-horizontal::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: -4px;
+      bottom: -4px;
+    }
+
+    body.resizing {
+      user-select: none;
+      cursor: col-resize;
+    }
+
+    body.resizing-vertical {
+      cursor: row-resize;
+    }
   </style>
 </head>
 <body class="font-sans antialiased bg-white text-zinc-950" x-data="frontbrowser()" x-init="init()">
 
 
-  <div class="flex gap-0 overflow-hidden">
+  <div class="flex gap-0 overflow-hidden h-screen">
     <!-- Left Panel: Browser List -->
-    <div class="flex-none w-[420px] overflow-y-auto p-4 border-r border-zinc-200 bg-white">
+    <div class="flex-none overflow-y-auto p-4 border-r border-zinc-200 bg-white" :style="`width: ${sidebarWidth}px`">
 
       <header class="mb-4">
         <div class="flex justify-between items-center">
@@ -109,6 +165,11 @@
       </div>
     </div>
 
+    <!-- Vertical Resize Handle -->
+    <div class="resize-handle-vertical"
+         @mousedown="startResizeSidebar($event)"
+         :class="{ 'dragging': isResizingSidebar }"></div>
+
     <!-- Right Panel: VNC Viewer and Tabs -->
     <div class="flex-1 flex flex-col bg-zinc-100 overflow-hidden h-screen">
       <div class="flex-1 flex flex-col items-center justify-center text-zinc-600" x-show="!selectedBrowserId">
@@ -118,13 +179,18 @@
       </div>
 
       <div class="flex-1 flex flex-col h-screen" x-show="selectedBrowserId">
-        <!-- VNC Viewer (60% height) -->
-        <div class="h-[50%] relative overflow-hidden bg-black border-b border-zinc-300">
+        <!-- VNC Viewer -->
+        <div class="relative overflow-hidden bg-black" :style="`height: ${vncHeight}%`">
           <iframe :src="vncUrl" class="w-full h-full border-0"></iframe>
         </div>
 
-        <!-- Tabs Interface (40% height) -->
-        <div class="h-[50%] flex flex-col bg-white">
+        <!-- Horizontal Resize Handle -->
+        <div class="resize-handle-horizontal"
+             @mousedown="startResizeVnc($event)"
+             :class="{ 'dragging': isResizingVnc }"></div>
+
+        <!-- Tabs Interface -->
+        <div class="flex flex-col bg-white" :style="`height: ${100 - vncHeight}%`">
           <!-- Tab Headers -->
           <div class="flex border-b border-zinc-200 bg-zinc-50">
             <button
@@ -490,6 +556,15 @@
           message: '',
           type: 'success'
         },
+        // Resize state
+        sidebarWidth: 420,
+        vncHeight: 50,
+        isResizingSidebar: false,
+        isResizingVnc: false,
+        resizeStartX: 0,
+        resizeStartY: 0,
+        resizeStartWidth: 0,
+        resizeStartHeight: 0,
 
         get vncUrl() {
           return this.selectedBrowserId ? `http://localhost:9950/vnc/${this.selectedBrowserId}` : '';
@@ -946,6 +1021,66 @@
           if (this.apiHistory.length > 50) {
             this.apiHistory = this.apiHistory.slice(0, 50);
           }
+        },
+
+        // Sidebar resize handlers
+        startResizeSidebar(event) {
+          this.isResizingSidebar = true;
+          this.resizeStartX = event.clientX;
+          this.resizeStartWidth = this.sidebarWidth;
+          document.body.classList.add('resizing');
+
+          const handleMouseMove = (e) => {
+            if (!this.isResizingSidebar) return;
+
+            const delta = e.clientX - this.resizeStartX;
+            const newWidth = this.resizeStartWidth + delta;
+
+            // Min width: 250px, Max width: 800px
+            this.sidebarWidth = Math.max(250, Math.min(800, newWidth));
+          };
+
+          const handleMouseUp = () => {
+            this.isResizingSidebar = false;
+            document.body.classList.remove('resizing');
+            document.removeEventListener('mousemove', handleMouseMove);
+            document.removeEventListener('mouseup', handleMouseUp);
+          };
+
+          document.addEventListener('mousemove', handleMouseMove);
+          document.addEventListener('mouseup', handleMouseUp);
+        },
+
+        // VNC resize handlers
+        startResizeVnc(event) {
+          this.isResizingVnc = true;
+          this.resizeStartY = event.clientY;
+          this.resizeStartHeight = this.vncHeight;
+          document.body.classList.add('resizing-vertical');
+
+          const container = event.target.parentElement;
+          const containerRect = container.getBoundingClientRect();
+
+          const handleMouseMove = (e) => {
+            if (!this.isResizingVnc) return;
+
+            const delta = e.clientY - this.resizeStartY;
+            const deltaPercent = (delta / containerRect.height) * 100;
+            const newHeight = this.resizeStartHeight + deltaPercent;
+
+            // Min height: 20%, Max height: 80%
+            this.vncHeight = Math.max(20, Math.min(80, newHeight));
+          };
+
+          const handleMouseUp = () => {
+            this.isResizingVnc = false;
+            document.body.classList.remove('resizing-vertical');
+            document.removeEventListener('mousemove', handleMouseMove);
+            document.removeEventListener('mouseup', handleMouseUp);
+          };
+
+          document.addEventListener('mousemove', handleMouseMove);
+          document.addEventListener('mouseup', handleMouseUp);
         }
       };
     }
