@@ -41,21 +41,25 @@
   </style>
 </head>
 <body class="font-sans antialiased bg-white text-zinc-950" x-data="frontbrowser()" x-init="init()">
-  <header class="bg-white border-b border-zinc-200">
-    <div class="max-w-screen-2xl mx-auto px-4 py-2 flex justify-between items-center">
-      <h1 class="text-2xl font-semibold tracking-tight flex items-center gap-3">
-        Frontbrowser
-      </h1>
-      <button class="ml-auto px-2 h-9 border border-zinc-950 rounded-lg text-sm font-medium bg-zinc-950 text-white hover:opacity-90 transition-opacity inline-flex items-center justify-center gap-2" @click="openCreateModal()">
-           <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"> <path fill-rule="evenodd" clip-rule="evenodd" d="M12 3.75C12.4142 3.75 12.75 4.08579 12.75 4.5V11.25H19.5C19.9142 11.25 20.25 11.5858 20.25 12C20.25 12.4142 19.9142 12.75 19.5 12.75H12.75V19.5C12.75 19.9142 12.4142 20.25 12 20.25C11.5858 20.25 11.25 19.9142 11.25 19.5V12.75H4.5C4.08579 12.75 3.75 12.4142 3.75 12C3.75 11.5858 4.08579 11.25 4.5 11.25H11.25V4.5C11.25 4.08579 11.5858 3.75 12 3.75Z"/> </svg>
-           Browser
-        </button>
-    </div>
-  </header>
 
-  <div class="flex gap-0 h-[calc(100vh-73px)] overflow-hidden">
+
+  <div class="flex gap-0 overflow-hidden">
     <!-- Left Panel: Browser List -->
     <div class="flex-none w-[420px] overflow-y-auto p-4 border-r border-zinc-200 bg-white">
+
+      <header class="mb-4">
+        <div class="flex justify-between items-center">
+          <h1 class="text-2xl font-semibold tracking-tight flex items-center gap-3">
+            Frontbrowser
+          </h1>
+          <button class="ml-auto px-2 h-9 border border-zinc-950 rounded-lg text-sm font-medium bg-zinc-950 text-white hover:opacity-90 transition-opacity inline-flex items-center justify-center gap-2" @click="openCreateModal()">
+              <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"> <path fill-rule="evenodd" clip-rule="evenodd" d="M12 3.75C12.4142 3.75 12.75 4.08579 12.75 4.5V11.25H19.5C19.9142 11.25 20.25 11.5858 20.25 12C20.25 12.4142 19.9142 12.75 19.5 12.75H12.75V19.5C12.75 19.9142 12.4142 20.25 12 20.25C11.5858 20.25 11.25 19.9142 11.25 19.5V12.75H4.5C4.08579 12.75 3.75 12.4142 3.75 12C3.75 11.5858 4.08579 11.25 4.5 11.25H11.25V4.5C11.25 4.08579 11.5858 3.75 12 3.75Z"/> </svg>
+              Browser
+          </button>
+        </div>
+      </header>
+
+
       <div class="text-center py-10 text-zinc-600" x-show="loading">
         <div class="inline-block w-8 h-8 border-3 border-zinc-200 border-t-zinc-950 rounded-full spinner mb-3"></div>
         <div>Loading browsers...</div>
@@ -105,17 +109,176 @@
       </div>
     </div>
 
-    <!-- Right Panel: VNC Viewer -->
-    <div class="flex-1 flex flex-col bg-zinc-100 overflow-hidden">
+    <!-- Right Panel: VNC Viewer and Tabs -->
+    <div class="flex-1 flex flex-col bg-zinc-100 overflow-hidden h-screen">
       <div class="flex-1 flex flex-col items-center justify-center text-zinc-600" x-show="!selectedBrowserId">
         <div class="text-5xl mb-4 opacity-20">○</div>
         <div class="text-base font-medium mb-2 text-zinc-950">No Browser Selected</div>
         <div class="text-sm">Select a browser from the list to view its VNC session</div>
       </div>
 
-      <div class="flex-1 flex flex-col" x-show="selectedBrowserId">
-        <div class="flex-1 relative overflow-hidden bg-black">
+      <div class="flex-1 flex flex-col h-screen" x-show="selectedBrowserId">
+        <!-- VNC Viewer (60% height) -->
+        <div class="h-[50%] relative overflow-hidden bg-black border-b border-zinc-300">
           <iframe :src="vncUrl" class="w-full h-full border-0"></iframe>
+        </div>
+
+        <!-- Tabs Interface (40% height) -->
+        <div class="h-[50%] flex flex-col bg-white">
+          <!-- Tab Headers -->
+          <div class="flex border-b border-zinc-200 bg-zinc-50">
+            <button
+              @click="activeTab = 'api'"
+              :class="activeTab === 'api' ? 'border-b-2 border-zinc-950 text-zinc-950 bg-white' : 'text-zinc-600 hover:text-zinc-950'"
+              class="px-6 py-3 text-sm font-medium transition-colors">
+              API
+            </button>
+            <button
+              @click="activeTab = 'history'"
+              :class="activeTab === 'history' ? 'border-b-2 border-zinc-950 text-zinc-950 bg-white' : 'text-zinc-600 hover:text-zinc-950'"
+              class="px-6 py-3 text-sm font-medium transition-colors">
+              History
+            </button>
+          </div>
+
+          <!-- Tab Content -->
+          <div class="flex-1 overflow-y-auto">
+            <!-- API Tab -->
+            <div x-show="activeTab === 'api'" class="p-4">
+              <div class="space-y-4">
+                <!-- Navigation Section -->
+                <div class="border border-zinc-200 rounded-lg p-4">
+                  <h3 class="text-sm font-semibold text-zinc-950 mb-3">Navigation</h3>
+                  <div class="grid grid-cols-2 gap-2">
+                    <button @click="apiAction('navigate')" class="px-3 py-2 text-xs bg-blue-500 text-white rounded hover:bg-blue-600">Navigate</button>
+                    <button @click="apiAction('back')" class="px-3 py-2 text-xs bg-blue-500 text-white rounded hover:bg-blue-600">Back</button>
+                    <button @click="apiAction('forward')" class="px-3 py-2 text-xs bg-blue-500 text-white rounded hover:bg-blue-600">Forward</button>
+                    <button @click="apiAction('reload')" class="px-3 py-2 text-xs bg-blue-500 text-white rounded hover:bg-blue-600">Reload</button>
+                  </div>
+                </div>
+
+                <!-- Interaction Section -->
+                <div class="border border-zinc-200 rounded-lg p-4">
+                  <h3 class="text-sm font-semibold text-zinc-950 mb-3">Interaction</h3>
+                  <div class="grid grid-cols-3 gap-2">
+                    <button @click="apiAction('click/element')" class="px-3 py-2 text-xs bg-green-500 text-white rounded hover:bg-green-600">Click Element</button>
+                    <button @click="apiAction('click/link')" class="px-3 py-2 text-xs bg-green-500 text-white rounded hover:bg-green-600">Click Link</button>
+                    <button @click="apiAction('click/viewport')" class="px-3 py-2 text-xs bg-green-500 text-white rounded hover:bg-green-600">Click Viewport</button>
+                    <button @click="apiAction('type')" class="px-3 py-2 text-xs bg-green-500 text-white rounded hover:bg-green-600">Type</button>
+                    <button @click="apiAction('key')" class="px-3 py-2 text-xs bg-green-500 text-white rounded hover:bg-green-600">Press Key</button>
+                    <button @click="apiAction('focus')" class="px-3 py-2 text-xs bg-green-500 text-white rounded hover:bg-green-600">Focus</button>
+                  </div>
+                </div>
+
+                <!-- Content Extraction Section -->
+                <div class="border border-zinc-200 rounded-lg p-4">
+                  <h3 class="text-sm font-semibold text-zinc-950 mb-3">Content Extraction</h3>
+                  <div class="grid grid-cols-3 gap-2">
+                    <button @click="apiAction('get/html')" class="px-3 py-2 text-xs bg-purple-500 text-white rounded hover:bg-purple-600">Get HTML</button>
+                    <button @click="apiAction('get/markdown')" class="px-3 py-2 text-xs bg-purple-500 text-white rounded hover:bg-purple-600">Get Markdown</button>
+                    <button @click="apiAction('get/text')" class="px-3 py-2 text-xs bg-purple-500 text-white rounded hover:bg-purple-600">Get Text</button>
+                    <button @click="apiAction('get/links')" class="px-3 py-2 text-xs bg-purple-500 text-white rounded hover:bg-purple-600">Get Links</button>
+                    <button @click="apiAction('get/metadata')" class="px-3 py-2 text-xs bg-purple-500 text-white rounded hover:bg-purple-600">Get Metadata</button>
+                  </div>
+                </div>
+
+                <!-- Scroll Section -->
+                <div class="border border-zinc-200 rounded-lg p-4">
+                  <h3 class="text-sm font-semibold text-zinc-950 mb-3">Scroll</h3>
+                  <div class="grid grid-cols-3 gap-2">
+                    <button @click="apiAction('scroll/up')" class="px-3 py-2 text-xs bg-orange-500 text-white rounded hover:bg-orange-600">Scroll Up</button>
+                    <button @click="apiAction('scroll/down')" class="px-3 py-2 text-xs bg-orange-500 text-white rounded hover:bg-orange-600">Scroll Down</button>
+                    <button @click="apiAction('scroll/to')" class="px-3 py-2 text-xs bg-orange-500 text-white rounded hover:bg-orange-600">Scroll To</button>
+                  </div>
+                </div>
+
+                <!-- Capture Section -->
+                <div class="border border-zinc-200 rounded-lg p-4">
+                  <h3 class="text-sm font-semibold text-zinc-950 mb-3">Capture</h3>
+                  <div class="grid grid-cols-2 gap-2">
+                    <button @click="apiAction('screenshot')" class="px-3 py-2 text-xs bg-pink-500 text-white rounded hover:bg-pink-600">Screenshot</button>
+                    <button @click="apiAction('pdf')" class="px-3 py-2 text-xs bg-pink-500 text-white rounded hover:bg-pink-600">Generate PDF</button>
+                  </div>
+                </div>
+
+                <!-- Tab Management Section -->
+                <div class="border border-zinc-200 rounded-lg p-4">
+                  <h3 class="text-sm font-semibold text-zinc-950 mb-3">Tab Management</h3>
+                  <div class="grid grid-cols-3 gap-2">
+                    <button @click="apiAction('tabs/list')" class="px-3 py-2 text-xs bg-cyan-500 text-white rounded hover:bg-cyan-600">List Tabs</button>
+                    <button @click="apiAction('tabs/create')" class="px-3 py-2 text-xs bg-cyan-500 text-white rounded hover:bg-cyan-600">Create Tab</button>
+                    <button @click="apiAction('tabs/deleteAll')" class="px-3 py-2 text-xs bg-cyan-500 text-white rounded hover:bg-cyan-600">Delete All Tabs</button>
+                  </div>
+                </div>
+
+                <!-- Other Actions Section -->
+                <div class="border border-zinc-200 rounded-lg p-4">
+                  <h3 class="text-sm font-semibold text-zinc-950 mb-3">Other</h3>
+                  <div class="grid grid-cols-3 gap-2">
+                    <button @click="apiAction('status')" class="px-3 py-2 text-xs bg-zinc-500 text-white rounded hover:bg-zinc-600">Status</button>
+                    <button @click="apiAction('clear')" class="px-3 py-2 text-xs bg-zinc-500 text-white rounded hover:bg-zinc-600">Clear</button>
+                    <button @click="apiAction('restart')" class="px-3 py-2 text-xs bg-zinc-500 text-white rounded hover:bg-zinc-600">Restart</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- History Tab -->
+            <div x-show="activeTab === 'history'" class="p-4">
+              <div x-show="apiHistory.length === 0" class="text-center py-10 text-zinc-600">
+                <div class="text-4xl mb-3 opacity-20">📋</div>
+                <div class="text-sm">No API calls yet</div>
+              </div>
+
+              <div x-show="apiHistory.length > 0" class="space-y-2">
+                <template x-for="(call, index) in apiHistory" :key="index">
+                  <div class="border border-zinc-200 rounded-lg p-3 bg-white">
+                    <div class="flex items-center justify-between mb-2">
+                      <div class="flex items-center gap-2">
+                        <span
+                          :class="{
+                            'bg-blue-500': call.method === 'GET',
+                            'bg-green-500': call.method === 'POST',
+                            'bg-red-500': call.method === 'DELETE',
+                            'bg-yellow-500': call.method === 'PATCH'
+                          }"
+                          class="px-2 py-0.5 text-xs font-mono font-bold text-white rounded"
+                          x-text="call.method">
+                        </span>
+                        <span class="text-xs font-mono text-zinc-700" x-text="call.endpoint"></span>
+                      </div>
+                      <div class="flex items-center gap-2">
+                        <span
+                          :class="call.success ? 'text-green-600' : 'text-red-600'"
+                          class="text-xs font-medium"
+                          x-text="call.status">
+                        </span>
+                        <span class="text-xs text-zinc-500" x-text="call.timestamp"></span>
+                      </div>
+                    </div>
+
+                    <div x-show="call.params && Object.keys(call.params).length > 0" class="mb-2">
+                      <div class="text-xs font-medium text-zinc-700 mb-1">Parameters:</div>
+                      <pre class="text-xs bg-zinc-50 p-2 rounded border border-zinc-200 overflow-x-auto" x-text="JSON.stringify(call.params, null, 2)"></pre>
+                    </div>
+
+                    <div x-show="call.response">
+                      <button
+                        @click="call.expanded = !call.expanded"
+                        class="text-xs text-blue-500 hover:text-blue-700 font-medium">
+                        <span x-text="call.expanded ? '▼ Hide Response' : '▶ Show Response'"></span>
+                      </button>
+                      <pre
+                        x-show="call.expanded"
+                        class="text-xs bg-zinc-50 p-2 rounded border border-zinc-200 overflow-x-auto mt-2 max-h-40 overflow-y-auto"
+                        x-text="JSON.stringify(call.response, null, 2)">
+                      </pre>
+                    </div>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -309,6 +472,8 @@
         showEditModal: false,
         createLoading: false,
         editLoading: false,
+        activeTab: 'api',
+        apiHistory: [],
         createForm: {
           name: '',
           proxy: '',
@@ -594,6 +759,193 @@
           setTimeout(() => {
             this.notification.show = false;
           }, 4000);
+        },
+
+        async apiAction(action) {
+          if (!this.selectedBrowserId) {
+            this.showNotification('Please select a browser first', 'error');
+            return;
+          }
+
+          // Get method and build params based on action
+          let method = 'POST';
+          let params = {};
+
+          // Collect parameters based on the action
+          switch (action) {
+            case 'navigate':
+              const url = prompt('Enter URL to navigate to:');
+              if (!url) {
+                this.showNotification('Action cancelled', 'error');
+                return;
+              }
+              params = { url };
+              break;
+
+            case 'click/element':
+              const selector = prompt('Enter CSS selector:');
+              if (!selector) {
+                this.showNotification('Action cancelled', 'error');
+                return;
+              }
+              params = { selector };
+              break;
+
+            case 'click/link':
+              const linkText = prompt('Enter link text:');
+              if (!linkText) {
+                this.showNotification('Action cancelled', 'error');
+                return;
+              }
+              params = { text: linkText };
+              break;
+
+            case 'click/viewport':
+              const x = prompt('Enter X coordinate:');
+              const y = prompt('Enter Y coordinate:');
+              if (x === null || y === null) {
+                this.showNotification('Action cancelled', 'error');
+                return;
+              }
+              params = { x: parseInt(x), y: parseInt(y) };
+              break;
+
+            case 'type':
+              const text = prompt('Enter text to type:');
+              if (!text) {
+                this.showNotification('Action cancelled', 'error');
+                return;
+              }
+              params = { text };
+              break;
+
+            case 'key':
+              const key = prompt('Enter key to press (e.g., Enter, Tab):');
+              if (!key) {
+                this.showNotification('Action cancelled', 'error');
+                return;
+              }
+              params = { key };
+              break;
+
+            case 'scroll/to':
+              const scrollY = prompt('Enter Y coordinate to scroll to:');
+              if (scrollY === null) {
+                this.showNotification('Action cancelled', 'error');
+                return;
+              }
+              params = { y: parseInt(scrollY) };
+              break;
+
+            case 'screenshot':
+              const fullPage = confirm('Take full page screenshot?');
+              params = { fullPage };
+              break;
+
+            case 'tabs/list':
+            case 'status':
+              method = 'GET';
+              break;
+
+            // Actions with no parameters
+            case 'back':
+            case 'forward':
+            case 'reload':
+            case 'focus':
+            case 'get/html':
+            case 'get/markdown':
+            case 'get/text':
+            case 'get/links':
+            case 'get/metadata':
+            case 'scroll/up':
+            case 'scroll/down':
+            case 'pdf':
+            case 'tabs/create':
+            case 'tabs/deleteAll':
+            case 'clear':
+            case 'restart':
+              // No params needed
+              break;
+
+            default:
+              this.showNotification('Unknown action', 'error');
+              return;
+          }
+
+          try {
+            const endpoint = `/browsers/${this.selectedBrowserId}/${action}`;
+            const url = `${this.API_URL}${endpoint}`;
+
+            const options = {
+              method: method,
+              headers: { 'Content-Type': 'application/json' }
+            };
+
+            if (method !== 'GET' && Object.keys(params).length > 0) {
+              options.body = JSON.stringify(params);
+            }
+
+            const startTime = Date.now();
+            const response = await fetch(url, options);
+            const data = await response.json();
+            const duration = Date.now() - startTime;
+
+            // Add to history
+            this.addToHistory(
+              method,
+              endpoint,
+              params,
+              response.status,
+              data,
+              response.ok
+            );
+
+            if (response.ok) {
+              this.showNotification(`${action} successful`, 'success');
+
+              // Special handling for screenshot
+              if (action === 'screenshot' && data.screenshot) {
+                // Open screenshot in new window
+                const win = window.open('', '_blank');
+                win.document.write(`<img src="${data.screenshot}" style="max-width: 100%;" />`);
+              }
+            } else {
+              this.showNotification(data.error || 'API call failed', 'error');
+            }
+          } catch (error) {
+            console.error('API action error:', error);
+            this.showNotification('Failed to execute action', 'error');
+
+            // Add error to history
+            this.addToHistory(
+              method,
+              `/browsers/${this.selectedBrowserId}/${action}`,
+              params,
+              0,
+              { error: error.message },
+              false
+            );
+          }
+        },
+
+        addToHistory(method, endpoint, params, status, response, success) {
+          const timestamp = new Date().toLocaleTimeString();
+
+          this.apiHistory.unshift({
+            method,
+            endpoint,
+            params,
+            status,
+            response,
+            success,
+            timestamp,
+            expanded: false
+          });
+
+          // Keep only last 50 calls
+          if (this.apiHistory.length > 50) {
+            this.apiHistory = this.apiHistory.slice(0, 50);
+          }
         }
       };
     }
