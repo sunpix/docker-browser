@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Frontbrowser</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
   <style>
     @keyframes pulse-dot {
       0%, 100% { opacity: 1; }
@@ -39,42 +40,65 @@
     }
   </style>
 </head>
-<body class="font-sans antialiased bg-white text-zinc-950">
+<body class="font-sans antialiased bg-white text-zinc-950" x-data="frontbrowser()" x-init="init()">
   <header class="bg-white border-b border-zinc-200">
     <div class="max-w-screen-2xl mx-auto px-4 py-2 flex justify-between items-center">
       <h1 class="text-2xl font-semibold tracking-tight flex items-center gap-3">
         Frontbrowser
       </h1>
-      <div class="inline-flex items-center gap-2 bg-zinc-100 px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-600 border border-zinc-200">
-        <span class="w-1.5 h-1.5 bg-zinc-950 rounded-full pulse-dot"></span>
-        <span id="browserCount">0 Browsers Active</span>
-      </div>
+      <button class="ml-auto px-2 h-9 border border-zinc-950 rounded-lg text-sm font-medium bg-zinc-950 text-white hover:opacity-90 transition-opacity inline-flex items-center justify-center gap-2" @click="openCreateModal()">
+           <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"> <path fill-rule="evenodd" clip-rule="evenodd" d="M12 3.75C12.4142 3.75 12.75 4.08579 12.75 4.5V11.25H19.5C19.9142 11.25 20.25 11.5858 20.25 12C20.25 12.4142 19.9142 12.75 19.5 12.75H12.75V19.5C12.75 19.9142 12.4142 20.25 12 20.25C11.5858 20.25 11.25 19.9142 11.25 19.5V12.75H4.5C4.08579 12.75 3.75 12.4142 3.75 12C3.75 11.5858 4.08579 11.25 4.5 11.25H11.25V4.5C11.25 4.08579 11.5858 3.75 12 3.75Z"/> </svg>
+           Browser
+        </button>
     </div>
   </header>
 
   <div class="flex gap-0 h-[calc(100vh-73px)] overflow-hidden">
     <!-- Left Panel: Browser List -->
     <div class="flex-none w-[420px] overflow-y-auto p-4 border-r border-zinc-200 bg-white">
-      <div class="flex flex-row gap-2 mb-6 items-center">
-        <!-- <button class="px-4 h-10 border border-zinc-200 rounded-lg text-sm font-medium bg-white text-zinc-950 hover:bg-zinc-100 transition-colors inline-flex items-center justify-center gap-2" onclick="refreshBrowsers()">
-           <svg class="w-6 h-6" fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 11H7.101l.001-.009a4.956 4.956 0 0 1 .752-1.787 5.054 5.054 0 0 1 2.2-1.811c.302-.128.617-.226.938-.291a5.078 5.078 0 0 1 2.018 0 4.978 4.978 0 0 1 2.525 1.361l1.416-1.412a7.036 7.036 0 0 0-2.224-1.501 6.921 6.921 0 0 0-1.315-.408 7.079 7.079 0 0 0-2.819 0 6.94 6.94 0 0 0-1.316.409 7.04 7.04 0 0 0-3.08 2.534 6.978 6.978 0 0 0-1.054 2.505c-.028.135-.043.273-.063.41H2l4 4 4-4zm4 2h2.899l-.001.008a4.976 4.976 0 0 1-2.103 3.138 4.943 4.943 0 0 1-1.787.752 5.073 5.073 0 0 1-2.017 0 4.956 4.956 0 0 1-1.787-.752 5.072 5.072 0 0 1-.74-.61L7.05 16.95a7.032 7.032 0 0 0 2.225 1.5c.424.18.867.317 1.315.408a7.07 7.07 0 0 0 2.818 0 7.031 7.031 0 0 0 4.395-2.945 6.974 6.974 0 0 0 1.053-2.503c.027-.135.043-.273.063-.41H22l-4-4-4 4z"/></svg> 
-          Refresh
-        </button> -->
-        <h3 class="text-sm font-medium text-zinc-900 text-lg">Active browsers</h3>
-        <button class="ml-auto px-2 h-9 border border-zinc-950 rounded-lg text-sm font-medium bg-zinc-950 text-white hover:opacity-90 transition-opacity inline-flex items-center justify-center gap-2" onclick="openCreateModal()">
-           <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"> <path fill-rule="evenodd" clip-rule="evenodd" d="M12 3.75C12.4142 3.75 12.75 4.08579 12.75 4.5V11.25H19.5C19.9142 11.25 20.25 11.5858 20.25 12C20.25 12.4142 19.9142 12.75 19.5 12.75H12.75V19.5C12.75 19.9142 12.4142 20.25 12 20.25C11.5858 20.25 11.25 19.9142 11.25 19.5V12.75H4.5C4.08579 12.75 3.75 12.4142 3.75 12C3.75 11.5858 4.08579 11.25 4.5 11.25H11.25V4.5C11.25 4.08579 11.5858 3.75 12 3.75Z"/> </svg> 
-           Create browser
-        </button>
-      </div>
-
-      <div class="hidden text-center py-10 text-zinc-600" id="loading">
+      <div class="text-center py-10 text-zinc-600" x-show="loading">
         <div class="inline-block w-8 h-8 border-3 border-zinc-200 border-t-zinc-950 rounded-full spinner mb-3"></div>
         <div>Loading browsers...</div>
       </div>
 
-      <div class="flex flex-col gap-2" id="browserGrid"></div>
+      <div class="flex flex-col gap-2">
+        <template x-for="browser in browsers" :key="browser.browserId">
+          <div class="bg-white border-none rounded-lg p-3 transition-all cursor-pointer hover:bg-zinc-50"
+               :class="{ 'bg-zinc-100': browser.browserId === selectedBrowserId }"
+               @click="openVncViewer(browser.browserId)">
+            <div class="flex justify-between items-center gap-3">
+              <div class="flex-1">
+                <div class="text-sm font-semibold text-zinc-950 mb-1.5 tracking-tight" x-text="browser.browserId"></div>
+                <div class="flex gap-4 text-xs text-zinc-600 items-center">
+                  <span class="inline-block px-2 py-0.5 rounded text-[11px] font-medium uppercase bg-zinc-950 text-white tracking-wide" x-text="browser.status"></span>
+                  <div class="flex gap-1 items-center">
+                    <span class="font-medium">Mem:</span>
+                    <span class="text-zinc-950 font-mono text-[11px]" x-text="browser.memory"></span>
+                  </div>
+                  <div class="flex gap-1 items-center">
+                    <span class="font-medium">Up:</span>
+                    <span class="text-zinc-950 font-mono text-[11px]" x-text="browser.uptime"></span>
+                  </div>
+                </div>
+              </div>
+              <div class="flex gap-2 items-center" @click.stop>
+                <button class="p-1 w-7 h-7 border border-zinc-200 rounded bg-white hover:bg-zinc-100 hover:border-zinc-950 transition-all inline-flex items-center justify-center text-sm"
+                        @click="openEditModal(browser.browserId)"
+                        title="Edit browser">
+                  ✏️
+                </button>
+                <button class="p-1 w-7 h-7 border border-zinc-200 rounded bg-white hover:bg-zinc-100 hover:border-zinc-950 transition-all inline-flex items-center justify-center text-sm"
+                        @click="deleteBrowser(browser.browserId)"
+                        title="Delete browser">
+                  🗑️
+                </button>
+              </div>
+            </div>
+          </div>
+        </template>
+      </div>
 
-      <div class="text-center py-14 text-zinc-600 hidden" id="emptyState">
+      <div class="text-center py-14 text-zinc-600" x-show="!loading && browsers.length === 0">
         <div class="text-5xl mb-4 opacity-20">○</div>
         <div class="text-base font-semibold mb-2 text-zinc-950">No browsers running</div>
         <div class="text-sm">Create a browser to get started</div>
@@ -82,42 +106,35 @@
     </div>
 
     <!-- Right Panel: VNC Viewer -->
-    <div class="flex-1 flex flex-col bg-zinc-100 overflow-hidden" id="rightPanel">
-      <div class="flex-1 flex flex-col items-center justify-center text-zinc-600" id="placeholder">
+    <div class="flex-1 flex flex-col bg-zinc-100 overflow-hidden">
+      <div class="flex-1 flex flex-col items-center justify-center text-zinc-600" x-show="!selectedBrowserId">
         <div class="text-5xl mb-4 opacity-20">○</div>
         <div class="text-base font-medium mb-2 text-zinc-950">No Browser Selected</div>
         <div class="text-sm">Select a browser from the list to view its VNC session</div>
       </div>
 
-      <div id="vncContainer" class="hidden flex-1 flex flex-col">
-        <div class="hidden bg-white px-4 py-3 flex justify-between items-center border-b border-zinc-200 flex-shrink-0">
-          <div class="text-sm font-semibold flex items-center gap-2 text-zinc-950">
-            <span id="vncBrowserName">Browser VNC</span>
-          </div>
-          <div class="flex gap-2">
-            <button class="px-3 h-8 text-xs font-medium flex-1 border border-zinc-200 rounded-lg bg-white text-zinc-950 hover:bg-zinc-100 transition-colors" onclick="clearSelection()">
-              Close
-            </button>
-          </div>
-        </div>
+      <div class="flex-1 flex flex-col" x-show="selectedBrowserId">
         <div class="flex-1 relative overflow-hidden bg-black">
-          <iframe id="vncFrame" class="w-full h-full border-0"></iframe>
+          <iframe :src="vncUrl" class="w-full h-full border-0"></iframe>
         </div>
       </div>
     </div>
   </div>
 
   <!-- Create Browser Modal -->
-  <div class="fixed inset-0 bg-black/50 z-[2000] hidden items-center justify-center p-5" id="createModal">
+  <div class="fixed inset-0 bg-black/50 z-[2000] flex items-center justify-center p-5"
+       x-show="showCreateModal"
+       @click.self="closeCreateModal()"
+       @keydown.escape.window="closeCreateModal()">
     <div class="bg-white rounded-lg p-6 max-w-md w-full border border-zinc-200 shadow-2xl">
       <div class="text-lg font-semibold mb-5 text-zinc-950 tracking-tight">Create New Browser</div>
-      <form id="createForm" onsubmit="createBrowser(event)">
+      <form @submit.prevent="createBrowser()">
         <div class="mb-4">
           <label class="block mb-1.5 text-sm font-medium text-zinc-950">Browser Name</label>
           <input
             type="text"
             class="w-full px-3 h-10 bg-white border border-zinc-300 rounded-lg text-zinc-950 text-sm transition-colors focus:outline-none focus:border-zinc-950 focus:ring-1 focus:ring-zinc-950"
-            id="browserName"
+            x-model="createForm.name"
             placeholder="e.g., my-browser-1"
             required
             pattern="[a-zA-Z0-9-_]+"
@@ -130,7 +147,7 @@
           <input
             type="text"
             class="w-full px-3 h-10 bg-white border border-zinc-300 rounded-lg text-zinc-950 text-sm transition-colors focus:outline-none focus:border-zinc-950 focus:ring-1 focus:ring-zinc-950"
-            id="proxyServer"
+            x-model="createForm.proxy"
             placeholder="e.g., socks5://proxy.example.com:1080"
           >
           <div class="text-xs text-zinc-600 mt-1">
@@ -140,25 +157,43 @@
 
         <div class="mb-4">
           <label class="flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" id="enableVnc" checked class="w-4 h-4 cursor-pointer accent-zinc-950">
+            <input type="checkbox" x-model="createForm.enableVnc" class="w-4 h-4 cursor-pointer accent-zinc-950">
             <span class="text-sm font-medium text-zinc-950">Enable VNC Access</span>
           </label>
         </div>
 
         <div class="mb-4">
           <label class="block mb-2 text-sm font-medium text-zinc-950">Extensions</label>
-          <div id="extensionsList" class="space-y-2 max-h-40 overflow-y-auto p-3 bg-zinc-50 rounded-lg border border-zinc-200">
-            <div class="text-xs text-zinc-500 text-center py-2">Loading extensions...</div>
+          <div class="space-y-2 max-h-40 overflow-y-auto p-3 bg-zinc-50 rounded-lg border border-zinc-200">
+            <template x-if="availableExtensions.length === 0">
+              <div class="text-xs text-zinc-500 text-center py-2">No extensions available</div>
+            </template>
+            <template x-for="ext in availableExtensions" :key="ext.id">
+              <label class="flex items-start gap-2 cursor-pointer group">
+                <input type="checkbox"
+                       :value="ext.id"
+                       x-model="createForm.extensions"
+                       class="w-4 h-4 cursor-pointer accent-zinc-950 mt-0.5">
+                <div class="flex-1 min-w-0">
+                  <div class="text-sm font-medium text-zinc-950 group-hover:text-zinc-700" x-text="ext.name"></div>
+                  <template x-if="ext.description">
+                    <div class="text-xs text-zinc-600 mt-0.5 line-clamp-2" x-text="ext.description"></div>
+                  </template>
+                </div>
+              </label>
+            </template>
           </div>
         </div>
 
         <div class="flex gap-2 mt-5">
-          <button type="button" class="px-4 h-10 border border-zinc-200 rounded-lg text-sm font-medium bg-white text-zinc-950 hover:bg-zinc-100 transition-colors flex-1" onclick="closeCreateModal()">
+          <button type="button" class="px-4 h-10 border border-zinc-200 rounded-lg text-sm font-medium bg-white text-zinc-950 hover:bg-zinc-100 transition-colors flex-1" @click="closeCreateModal()">
             Cancel
           </button>
-          <button type="submit" id="createSubmitBtn" class="px-4 h-10 border border-zinc-950 rounded-lg text-sm font-medium bg-zinc-950 text-white hover:opacity-90 transition-opacity flex-1">
-            <span id="createSubmitBtnText">Create</span>
-            <span id="createSubmitBtnLoading" class="hidden">
+          <button type="submit"
+                  class="px-4 h-10 border border-zinc-950 rounded-lg text-sm font-medium bg-zinc-950 text-white hover:opacity-90 transition-opacity flex-1"
+                  :disabled="createLoading">
+            <span x-show="!createLoading">Create</span>
+            <span x-show="createLoading">
               <svg class="inline w-4 h-4 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                 <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
                 <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
@@ -172,16 +207,19 @@
   </div>
 
   <!-- Edit Browser Modal -->
-  <div class="fixed inset-0 bg-black/50 z-[2000] hidden items-center justify-center p-5" id="editModal">
+  <div class="fixed inset-0 bg-black/50 z-[2000] flex items-center justify-center p-5"
+       x-show="showEditModal"
+       @click.self="closeEditModal()"
+       @keydown.escape.window="closeEditModal()">
     <div class="bg-white rounded-lg p-6 max-w-md w-full border border-zinc-200 shadow-2xl">
       <div class="text-lg font-semibold mb-5 text-zinc-950 tracking-tight">Edit Browser</div>
-      <form id="editForm" onsubmit="updateBrowser(event)">
+      <form @submit.prevent="updateBrowser()">
         <div class="mb-4">
           <label class="block mb-1.5 text-sm font-medium text-zinc-950">Browser Name</label>
           <input
             type="text"
             class="w-full px-3 h-10 bg-zinc-100 border border-zinc-300 rounded-lg text-zinc-600 text-sm"
-            id="editBrowserName"
+            x-model="editForm.name"
             readonly
             disabled
           >
@@ -192,7 +230,7 @@
           <input
             type="text"
             class="w-full px-3 h-10 bg-white border border-zinc-300 rounded-lg text-zinc-950 text-sm transition-colors focus:outline-none focus:border-zinc-950 focus:ring-1 focus:ring-zinc-950"
-            id="editProxyServer"
+            x-model="editForm.proxy"
             placeholder="e.g., socks5://proxy.example.com:1080"
           >
           <div class="text-xs text-zinc-600 mt-1">
@@ -204,18 +242,36 @@
 
         <div class="mb-4">
           <label class="block mb-2 text-sm font-medium text-zinc-950">Extensions</label>
-          <div id="editExtensionsList" class="space-y-2 max-h-40 overflow-y-auto p-3 bg-zinc-50 rounded-lg border border-zinc-200">
-            <div class="text-xs text-zinc-500 text-center py-2">Loading extensions...</div>
+          <div class="space-y-2 max-h-40 overflow-y-auto p-3 bg-zinc-50 rounded-lg border border-zinc-200">
+            <template x-if="availableExtensions.length === 0">
+              <div class="text-xs text-zinc-500 text-center py-2">No extensions available</div>
+            </template>
+            <template x-for="ext in availableExtensions" :key="ext.id">
+              <label class="flex items-start gap-2 cursor-pointer group">
+                <input type="checkbox"
+                       :value="ext.id"
+                       x-model="editForm.extensions"
+                       class="w-4 h-4 cursor-pointer accent-zinc-950 mt-0.5">
+                <div class="flex-1 min-w-0">
+                  <div class="text-sm font-medium text-zinc-950 group-hover:text-zinc-700" x-text="ext.name"></div>
+                  <template x-if="ext.description">
+                    <div class="text-xs text-zinc-600 mt-0.5 line-clamp-2" x-text="ext.description"></div>
+                  </template>
+                </div>
+              </label>
+            </template>
           </div>
         </div>
 
         <div class="flex gap-2 mt-5">
-          <button type="button" class="px-4 h-10 border border-zinc-200 rounded-lg text-sm font-medium bg-white text-zinc-950 hover:bg-zinc-100 transition-colors flex-1" onclick="closeEditModal()">
+          <button type="button" class="px-4 h-10 border border-zinc-200 rounded-lg text-sm font-medium bg-white text-zinc-950 hover:bg-zinc-100 transition-colors flex-1" @click="closeEditModal()">
             Cancel
           </button>
-          <button type="submit" id="editSubmitBtn" class="px-4 h-10 border border-zinc-950 rounded-lg text-sm font-medium bg-zinc-950 text-white hover:opacity-90 transition-opacity flex-1">
-            <span id="editSubmitBtnText">Save & Restart</span>
-            <span id="editSubmitBtnLoading" class="hidden">
+          <button type="submit"
+                  class="px-4 h-10 border border-zinc-950 rounded-lg text-sm font-medium bg-zinc-950 text-white hover:opacity-90 transition-opacity flex-1"
+                  :disabled="editLoading">
+            <span x-show="!editLoading">Save & Restart</span>
+            <span x-show="editLoading">
               <svg class="inline w-4 h-4 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                 <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
                 <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
@@ -229,509 +285,318 @@
   </div>
 
   <!-- Notification -->
-  <div class="fixed top-4 right-4 px-4 py-3 bg-white border border-zinc-200 rounded-lg shadow-xl z-[3000] hidden items-center gap-3 min-w-[320px] text-sm font-medium" id="notification">
-    <span id="notificationMessage"></span>
+  <div class="fixed top-4 right-4 px-4 py-3 bg-white border border-zinc-200 rounded-lg shadow-xl z-[3000] flex items-center gap-3 min-w-[320px] text-sm font-medium border-l-4 border-zinc-950"
+       x-show="notification.show"
+       x-transition:enter="transition ease-out duration-200"
+       x-transition:enter-start="transform translate-x-96 opacity-0"
+       x-transition:enter-end="transform translate-x-0 opacity-100"
+       x-transition:leave="transition ease-in duration-150"
+       x-transition:leave-start="transform translate-x-0 opacity-100"
+       x-transition:leave-end="transform translate-x-96 opacity-0">
+    <span x-text="notification.message"></span>
   </div>
 
   <script>
-    const API_URL = 'http://localhost:9941';
-    let browsers = [];
-    let availableExtensions = [];
-    let refreshInterval = null;
-    let selectedBrowserId = null;
+    function frontbrowser() {
+      return {
+        API_URL: 'http://localhost:9941',
+        browsers: [],
+        availableExtensions: [],
+        selectedBrowserId: null,
+        loading: false,
+        refreshInterval: null,
+        showCreateModal: false,
+        showEditModal: false,
+        createLoading: false,
+        editLoading: false,
+        createForm: {
+          name: '',
+          proxy: '',
+          enableVnc: true,
+          extensions: []
+        },
+        editForm: {
+          name: '',
+          proxy: '',
+          extensions: []
+        },
+        notification: {
+          show: false,
+          message: '',
+          type: 'success'
+        },
 
-    // Initialize
-    document.addEventListener('DOMContentLoaded', () => {
-      loadBrowsers();
-      loadExtensions();
-      startAutoRefresh();
+        get vncUrl() {
+          return this.selectedBrowserId ? `http://localhost:9950/vnc/${this.selectedBrowserId}` : '';
+        },
 
-      // Handle URL-based browser selection
-      const params = new URLSearchParams(window.location.search);
-      const browserIdFromUrl = params.get('browser');
-      if (browserIdFromUrl) {
-        selectedBrowserId = browserIdFromUrl;
-      }
+        init() {
+          this.loadBrowsers();
+          this.loadExtensions();
+          this.startAutoRefresh();
 
-      // Handle browser navigation (back/forward)
-      window.addEventListener('popstate', (event) => {
-        if (event.state && event.state.browserId) {
-          openVncViewer(event.state.browserId, false);
-        } else {
-          clearSelection(false);
-        }
-      });
-    });
+          // Handle URL-based browser selection
+          const params = new URLSearchParams(window.location.search);
+          const browserIdFromUrl = params.get('browser');
+          if (browserIdFromUrl) {
+            this.selectedBrowserId = browserIdFromUrl;
+          }
 
-    // Load browsers from API
-    async function loadBrowsers() {
-      try {
-        const response = await fetch(`${API_URL}/browsers`);
-        const data = await response.json();
+          // Handle browser navigation (back/forward)
+          window.addEventListener('popstate', (event) => {
+            if (event.state && event.state.browserId) {
+              this.openVncViewer(event.state.browserId, false);
+            } else {
+              this.clearSelection(false);
+            }
+          });
+        },
 
-        if (data.success) {
-          browsers = data.browsers;
-          renderBrowsers();
-          updateBrowserCount();
+        async loadBrowsers() {
+          try {
+            const response = await fetch(`${this.API_URL}/browsers`);
+            const data = await response.json();
 
-          // Restore selected browser after refresh if it still exists
-          if (selectedBrowserId) {
-            const browserExists = browsers.some(b => b.browserId === selectedBrowserId);
-            if (browserExists) {
-              // Only update the UI, don't reload the iframe if it's already showing
-              const vncFrame = document.getElementById('vncFrame');
-              const expectedUrl = `http://localhost:9950/vnc/${selectedBrowserId}`;
+            if (data.success) {
+              this.browsers = data.browsers;
 
-              // If iframe is not showing the correct browser, open it
-              if (!vncFrame.src || !vncFrame.src.includes(selectedBrowserId)) {
-                openVncViewer(selectedBrowserId, false);
-              } else {
-                // Just update the browser cards to show active state
-                renderBrowsers();
+              // Restore selected browser after refresh if it still exists
+              if (this.selectedBrowserId) {
+                const browserExists = this.browsers.some(b => b.browserId === this.selectedBrowserId);
+                if (!browserExists) {
+                  // Browser was deleted, clear selection
+                  this.clearSelection(false);
+                }
+              }
+            }
+          } catch (error) {
+            console.error('Failed to load browsers:', error);
+            this.showNotification('Failed to connect to API', 'error');
+          } finally {
+            this.loading = false;
+          }
+        },
+
+        async loadExtensions() {
+          try {
+            const response = await fetch(`${this.API_URL}/extensions`);
+            const data = await response.json();
+
+            if (data.success) {
+              this.availableExtensions = data.extensions;
+              // Set all extensions as selected by default for create form
+              this.createForm.extensions = data.extensions.map(ext => ext.id);
+            }
+          } catch (error) {
+            console.error('Failed to load extensions:', error);
+          }
+        },
+
+        async createBrowser() {
+          this.createLoading = true;
+
+          let proxyServer = this.createForm.proxy.trim();
+
+          // Normalize proxy URL
+          if (proxyServer) {
+            proxyServer = proxyServer.replace(/^socks5h:\/\//, 'socks5://');
+          }
+
+          // Build config object
+          const config = { enableVnc: this.createForm.enableVnc };
+          if (proxyServer) {
+            config.proxy = proxyServer;
+          }
+          if (this.createForm.extensions.length > 0) {
+            config.extensions = this.createForm.extensions;
+          }
+
+          try {
+            const response = await fetch(`${this.API_URL}/browsers`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                name: this.createForm.name,
+                config
+              })
+            });
+
+            const data = await response.json();
+
+            if (data.success) {
+              this.showNotification(`Browser "${this.createForm.name}" created successfully`, 'success');
+              this.closeCreateModal();
+              await this.loadBrowsers();
+
+              // Auto-open VNC if enabled and no browser is currently selected
+              if (this.createForm.enableVnc && data.vnc && !this.selectedBrowserId) {
+                setTimeout(() => this.openVncViewer(this.createForm.name), 500);
               }
             } else {
-              // Browser was deleted, clear selection
-              clearSelection(false);
+              this.showNotification(data.error || 'Failed to create browser', 'error');
             }
+          } catch (error) {
+            console.error('Create browser error:', error);
+            this.showNotification('Failed to create browser', 'error');
+          } finally {
+            this.createLoading = false;
           }
-        }
-      } catch (error) {
-        console.error('Failed to load browsers:', error);
-        showNotification('Failed to connect to API', 'error');
-      } finally {
-        document.getElementById('loading').classList.remove('hidden');
-        document.getElementById('loading').classList.add('hidden');
-      }
-    }
+        },
 
-    // Load available extensions
-    async function loadExtensions() {
-      try {
-        const response = await fetch(`${API_URL}/extensions`);
-        const data = await response.json();
-
-        if (data.success) {
-          availableExtensions = data.extensions;
-          renderExtensions();
-        }
-      } catch (error) {
-        console.error('Failed to load extensions:', error);
-      }
-    }
-
-    // Render extensions list
-    function renderExtensions() {
-      const container = document.getElementById('extensionsList');
-
-      if (availableExtensions.length === 0) {
-        container.innerHTML = '<div class="text-xs text-zinc-500 text-center py-2">No extensions available</div>';
-        return;
-      }
-
-      container.innerHTML = availableExtensions.map(ext => `
-        <label class="flex items-start gap-2 cursor-pointer group">
-          <input type="checkbox" class="extension-checkbox w-4 h-4 cursor-pointer accent-zinc-950 mt-0.5" value="${ext.id}" checked>
-          <div class="flex-1 min-w-0">
-            <div class="text-sm font-medium text-zinc-950 group-hover:text-zinc-700">${ext.name}</div>
-            ${ext.description ? `<div class="text-xs text-zinc-600 mt-0.5 line-clamp-2">${ext.description}</div>` : ''}
-          </div>
-        </label>
-      `).join('');
-    }
-
-    // Render extensions list for edit modal with current selection
-    function renderEditExtensions(currentExtensions = []) {
-      const container = document.getElementById('editExtensionsList');
-
-      if (availableExtensions.length === 0) {
-        container.innerHTML = '<div class="text-xs text-zinc-500 text-center py-2">No extensions available</div>';
-        return;
-      }
-
-      container.innerHTML = availableExtensions.map(ext => {
-        const isChecked = currentExtensions.includes(ext.id);
-        return `
-          <label class="flex items-start gap-2 cursor-pointer group">
-            <input type="checkbox" class="edit-extension-checkbox w-4 h-4 cursor-pointer accent-zinc-950 mt-0.5" value="${ext.id}" ${isChecked ? 'checked' : ''}>
-            <div class="flex-1 min-w-0">
-              <div class="text-sm font-medium text-zinc-950 group-hover:text-zinc-700">${ext.name}</div>
-              ${ext.description ? `<div class="text-xs text-zinc-600 mt-0.5 line-clamp-2">${ext.description}</div>` : ''}
-            </div>
-          </label>
-        `;
-      }).join('');
-    }
-
-    // Render browser cards
-    function renderBrowsers() {
-      const grid = document.getElementById('browserGrid');
-      const emptyState = document.getElementById('emptyState');
-
-      if (browsers.length === 0) {
-        grid.innerHTML = '';
-        emptyState.classList.remove('hidden');
-        return;
-      }
-
-      emptyState.classList.add('hidden');
-      grid.innerHTML = browsers.map(browser => {
-        const isSelected = browser.browserId === selectedBrowserId;
-        return `
-        <div class="bg-white border-none ${isSelected ? 'bg-zinc-100' : 'border-zinc-200'} rounded-lg p-3 transition-all cursor-pointer hover:bg-zinc-50" onclick="openVncViewer('${browser.browserId}')">
-          <div class="flex justify-between items-center gap-3">
-            <div class="flex-1">
-              <div class="text-sm font-semibold text-zinc-950 mb-1.5 tracking-tight">${browser.browserId}</div>
-              <div class="flex gap-4 text-xs text-zinc-600 items-center">
-                <span class="inline-block px-2 py-0.5 rounded text-[11px] font-medium uppercase bg-zinc-950 text-white tracking-wide">${browser.status}</span>
-                <div class="flex gap-1 items-center">
-                  <span class="font-medium">Mem:</span>
-                  <span class="text-zinc-950 font-mono text-[11px]">${browser.memory}</span>
-                </div>
-                <div class="flex gap-1 items-center">
-                  <span class="font-medium">Up:</span>
-                  <span class="text-zinc-950 font-mono text-[11px]">${browser.uptime}</span>
-                </div>
-              </div>
-            </div>
-            <div class="flex gap-2 items-center" onclick="event.stopPropagation()">
-              <button class="p-1 w-7 h-7 border border-zinc-200 rounded bg-white hover:bg-zinc-100 hover:border-zinc-950 transition-all inline-flex items-center justify-center text-sm" onclick="openEditModal('${browser.browserId}')" title="Edit browser">
-                ✏️
-              </button>
-              <button class="p-1 w-7 h-7 border border-zinc-200 rounded bg-white hover:bg-zinc-100 hover:border-zinc-950 transition-all inline-flex items-center justify-center text-sm" onclick="deleteBrowser('${browser.browserId}')" title="Delete browser">
-                🗑️
-              </button>
-            </div>
-          </div>
-        </div>
-      `;
-      }).join('');
-    }
-
-    // Update browser count
-    function updateBrowserCount() {
-      const count = browsers.length;
-      document.getElementById('browserCount').textContent =
-        `${count} Browser${count !== 1 ? 's' : ''} Active`;
-    }
-
-    // Create browser
-    async function createBrowser(event) {
-      event.preventDefault();
-
-      // Show loading state
-      const submitBtn = document.getElementById('createSubmitBtn');
-      const submitBtnText = document.getElementById('createSubmitBtnText');
-      const submitBtnLoading = document.getElementById('createSubmitBtnLoading');
-      submitBtn.disabled = true;
-      submitBtnText.classList.add('hidden');
-      submitBtnLoading.classList.remove('hidden');
-
-      const name = document.getElementById('browserName').value;
-      const enableVnc = document.getElementById('enableVnc').checked;
-      let proxyServer = document.getElementById('proxyServer').value.trim();
-
-      // Normalize proxy URL (Chrome doesn't support socks5h://, but socks5:// does remote DNS by default)
-      if (proxyServer) {
-        proxyServer = proxyServer.replace(/^socks5h:\/\//, 'socks5://');
-      }
-
-      // Get selected extensions
-      const selectedExtensions = Array.from(document.querySelectorAll('.extension-checkbox:checked'))
-        .map(checkbox => checkbox.value);
-
-      // Build config object
-      const config = { enableVnc };
-      if (proxyServer) {
-        config.proxy = proxyServer;
-      }
-      if (selectedExtensions.length > 0) {
-        config.extensions = selectedExtensions;
-      }
-
-      try {
-        const response = await fetch(`${API_URL}/browsers`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name,
-            config
-          })
-        });
-
-        const data = await response.json();
-
-        if (data.success) {
-          showNotification(`Browser "${name}" created successfully`, 'success');
-          closeCreateModal();
-          await loadBrowsers();
-
-          // Auto-open VNC if enabled and no browser is currently selected
-          if (enableVnc && data.vnc && !selectedBrowserId) {
-            setTimeout(() => openVncViewer(name), 500);
+        async deleteBrowser(browserId) {
+          if (!confirm(`Are you sure you want to delete "${browserId}"?`)) {
+            return;
           }
-        } else {
-          showNotification(data.error || 'Failed to create browser', 'error');
+
+          try {
+            const response = await fetch(`${this.API_URL}/browsers/${browserId}`, {
+              method: 'DELETE'
+            });
+
+            const data = await response.json();
+
+            if (data.success) {
+              this.showNotification(`Browser "${browserId}" deleted`, 'success');
+              await this.loadBrowsers();
+            } else {
+              this.showNotification(data.error || 'Failed to delete browser', 'error');
+            }
+          } catch (error) {
+            console.error('Delete browser error:', error);
+            this.showNotification('Failed to delete browser', 'error');
+          }
+        },
+
+        openVncViewer(browserId, updateHistory = true) {
+          this.selectedBrowserId = browserId;
+
+          // Update URL if requested
+          if (updateHistory) {
+            const newUrl = `${window.location.pathname}?browser=${browserId}`;
+            history.pushState({ browserId }, '', newUrl);
+          }
+        },
+
+        clearSelection(updateHistory = true) {
+          this.selectedBrowserId = null;
+
+          // Update URL if requested
+          if (updateHistory) {
+            const newUrl = window.location.pathname;
+            history.pushState({}, '', newUrl);
+          }
+        },
+
+        startAutoRefresh() {
+          this.refreshInterval = setInterval(() => this.loadBrowsers(), 5000);
+        },
+
+        stopAutoRefresh() {
+          if (this.refreshInterval) {
+            clearInterval(this.refreshInterval);
+          }
+        },
+
+        openCreateModal() {
+          this.createForm = {
+            name: '',
+            proxy: '',
+            enableVnc: true,
+            extensions: this.availableExtensions.map(ext => ext.id)
+          };
+          this.showCreateModal = true;
+        },
+
+        closeCreateModal() {
+          this.showCreateModal = false;
+        },
+
+        async openEditModal(browserId) {
+          const browser = this.browsers.find(b => b.browserId === browserId);
+          if (!browser) {
+            this.showNotification('Browser not found', 'error');
+            return;
+          }
+
+          try {
+            const response = await fetch(`${this.API_URL}/browsers/${browserId}`);
+            const data = await response.json();
+
+            if (data.success) {
+              this.editForm = {
+                name: browserId,
+                proxy: data.config?.proxy || '',
+                extensions: data.config?.extensions || []
+              };
+              this.showEditModal = true;
+            } else {
+              this.showNotification('Failed to load browser details', 'error');
+            }
+          } catch (error) {
+            console.error('Failed to load browser details:', error);
+            this.showNotification('Failed to load browser details', 'error');
+          }
+        },
+
+        closeEditModal() {
+          this.showEditModal = false;
+        },
+
+        async updateBrowser() {
+          this.editLoading = true;
+
+          let proxyServer = this.editForm.proxy.trim();
+
+          // Normalize proxy URL
+          if (proxyServer) {
+            proxyServer = proxyServer.replace(/^socks5h:\/\//, 'socks5://');
+          }
+
+          // Build config object
+          const config = {};
+          if (proxyServer) {
+            config.proxy = proxyServer;
+          } else {
+            config.proxy = null;
+          }
+
+          config.extensions = this.editForm.extensions;
+
+          try {
+            const response = await fetch(`${this.API_URL}/browsers/${this.editForm.name}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ config })
+            });
+
+            const data = await response.json();
+
+            if (data.success) {
+              this.showNotification(`Browser "${this.editForm.name}" updated successfully`, 'success');
+              this.closeEditModal();
+              await this.loadBrowsers();
+            } else {
+              this.showNotification(data.error || 'Failed to update browser', 'error');
+            }
+          } catch (error) {
+            console.error('Update browser error:', error);
+            this.showNotification('Failed to update browser', 'error');
+          } finally {
+            this.editLoading = false;
+          }
+        },
+
+        showNotification(message, type = 'success') {
+          this.notification.message = message;
+          this.notification.type = type;
+          this.notification.show = true;
+
+          setTimeout(() => {
+            this.notification.show = false;
+          }, 4000);
         }
-      } catch (error) {
-        console.error('Create browser error:', error);
-        showNotification('Failed to create browser', 'error');
-      } finally {
-        // Reset loading state
-        submitBtn.disabled = false;
-        submitBtnText.classList.remove('hidden');
-        submitBtnLoading.classList.add('hidden');
-      }
+      };
     }
-
-    // Delete browser
-    async function deleteBrowser(browserId) {
-      if (!confirm(`Are you sure you want to delete "${browserId}"?`)) {
-        return;
-      }
-
-      try {
-        const response = await fetch(`${API_URL}/browsers/${browserId}`, {
-          method: 'DELETE'
-        });
-
-        const data = await response.json();
-
-        if (data.success) {
-          showNotification(`Browser "${browserId}" deleted`, 'success');
-          await loadBrowsers();
-        } else {
-          showNotification(data.error || 'Failed to delete browser', 'error');
-        }
-      } catch (error) {
-        console.error('Delete browser error:', error);
-        showNotification('Failed to delete browser', 'error');
-      }
-    }
-
-    // Open VNC viewer in right panel
-    function openVncViewer(browserId, updateHistory = true) {
-      selectedBrowserId = browserId;
-
-      // Update URL if requested
-      if (updateHistory) {
-        const newUrl = `${window.location.pathname}?browser=${browserId}`;
-        history.pushState({ browserId }, '', newUrl);
-      }
-
-      // Update UI
-      const vncUrl = `http://localhost:9950/vnc/${browserId}`;
-      document.getElementById('vncBrowserName').textContent = `${browserId}`;
-      document.getElementById('vncFrame').src = vncUrl;
-
-      // Show VNC container, hide placeholder
-      document.getElementById('placeholder').classList.add('hidden');
-      document.getElementById('vncContainer').classList.remove('hidden');
-      document.getElementById('vncContainer').classList.add('flex');
-
-      // Update active state on browser cards
-      renderBrowsers();
-    }
-
-    // Clear selection and show placeholder
-    function clearSelection(updateHistory = true) {
-      selectedBrowserId = null;
-
-      // Update URL if requested
-      if (updateHistory) {
-        const newUrl = window.location.pathname;
-        history.pushState({}, '', newUrl);
-      }
-
-      // Stop VNC iframe
-      document.getElementById('vncFrame').src = '';
-
-      // Show placeholder, hide VNC container
-      document.getElementById('placeholder').classList.remove('hidden');
-      document.getElementById('vncContainer').classList.add('hidden');
-      document.getElementById('vncContainer').classList.remove('flex');
-
-      // Update active state on browser cards
-      renderBrowsers();
-    }
-
-    // Refresh browsers
-    async function refreshBrowsers() {
-      document.getElementById('loading').classList.remove('hidden');
-      await loadBrowsers();
-    }
-
-    // Auto-refresh
-    function startAutoRefresh() {
-      refreshInterval = setInterval(loadBrowsers, 5000); // Refresh every 5 seconds
-    }
-
-    function stopAutoRefresh() {
-      if (refreshInterval) {
-        clearInterval(refreshInterval);
-      }
-    }
-
-    // Modal controls
-    function openCreateModal() {
-      document.getElementById('createModal').classList.remove('hidden');
-      document.getElementById('createModal').classList.add('flex');
-      document.getElementById('browserName').value = '';
-      document.getElementById('proxyServer').value = '';
-      document.getElementById('enableVnc').checked = true;
-
-      // Re-render extensions to reset checkboxes to default (all checked)
-      renderExtensions();
-
-      document.getElementById('browserName').focus();
-    }
-
-    function closeCreateModal() {
-      document.getElementById('createModal').classList.add('hidden');
-      document.getElementById('createModal').classList.remove('flex');
-    }
-
-    // Edit modal controls
-    async function openEditModal(browserId) {
-      // Get browser details
-      const browser = browsers.find(b => b.browserId === browserId);
-      if (!browser) {
-        showNotification('Browser not found', 'error');
-        return;
-      }
-
-      // Try to get detailed info including proxy
-      try {
-        const response = await fetch(`${API_URL}/browsers/${browserId}`);
-        const data = await response.json();
-
-        if (data.success) {
-          document.getElementById('editBrowserName').value = browserId;
-          document.getElementById('editProxyServer').value = data.config?.proxy || '';
-
-          // Render extensions with current selection
-          const currentExtensions = data.config?.extensions || [];
-          renderEditExtensions(currentExtensions);
-
-          document.getElementById('editModal').classList.remove('hidden');
-          document.getElementById('editModal').classList.add('flex');
-          document.getElementById('editProxyServer').focus();
-        } else {
-          showNotification('Failed to load browser details', 'error');
-        }
-      } catch (error) {
-        console.error('Failed to load browser details:', error);
-        showNotification('Failed to load browser details', 'error');
-      }
-    }
-
-    function closeEditModal() {
-      document.getElementById('editModal').classList.add('hidden');
-      document.getElementById('editModal').classList.remove('flex');
-    }
-
-    // Update browser
-    async function updateBrowser(event) {
-      event.preventDefault();
-
-      // Show loading state
-      const submitBtn = document.getElementById('editSubmitBtn');
-      const submitBtnText = document.getElementById('editSubmitBtnText');
-      const submitBtnLoading = document.getElementById('editSubmitBtnLoading');
-      submitBtn.disabled = true;
-      submitBtnText.classList.add('hidden');
-      submitBtnLoading.classList.remove('hidden');
-
-      const browserId = document.getElementById('editBrowserName').value;
-      let proxyServer = document.getElementById('editProxyServer').value.trim();
-
-      // Normalize proxy URL
-      if (proxyServer) {
-        proxyServer = proxyServer.replace(/^socks5h:\/\//, 'socks5://');
-      }
-
-      // Get selected extensions
-      const selectedExtensions = Array.from(document.querySelectorAll('.edit-extension-checkbox:checked'))
-        .map(checkbox => checkbox.value);
-
-      // Build config object
-      const config = {};
-      if (proxyServer) {
-        config.proxy = proxyServer;
-      } else {
-        config.proxy = null; // Remove proxy if empty
-      }
-
-      // Always set extensions (empty array if none selected)
-      config.extensions = selectedExtensions;
-
-      try {
-        const response = await fetch(`${API_URL}/browsers/${browserId}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ config })
-        });
-
-        const data = await response.json();
-
-        if (data.success) {
-          showNotification(`Browser "${browserId}" updated successfully`, 'success');
-          closeEditModal();
-          await loadBrowsers();
-        } else {
-          showNotification(data.error || 'Failed to update browser', 'error');
-        }
-      } catch (error) {
-        console.error('Update browser error:', error);
-        showNotification('Failed to update browser', 'error');
-      } finally {
-        // Reset loading state
-        submitBtn.disabled = false;
-        submitBtnText.classList.remove('hidden');
-        submitBtnLoading.classList.add('hidden');
-      }
-    }
-
-    // Notification
-    function showNotification(message, type = 'success') {
-      const notification = document.getElementById('notification');
-      const messageEl = document.getElementById('notificationMessage');
-
-      notification.classList.remove('hidden');
-      notification.classList.add('flex', 'slide-in');
-
-      // Add border color based on type
-      notification.classList.remove('border-l-4', 'border-zinc-950');
-      notification.classList.add('border-l-4', 'border-zinc-950');
-
-      messageEl.textContent = message;
-
-      setTimeout(() => {
-        notification.classList.add('hidden');
-        notification.classList.remove('flex', 'slide-in');
-      }, 4000);
-    }
-
-    // Close modal on escape
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        closeCreateModal();
-        closeEditModal();
-        clearSelection();
-      }
-    });
-
-    // Close modal on click outside
-    document.getElementById('createModal').addEventListener('click', (e) => {
-      if (e.target.id === 'createModal') {
-        closeCreateModal();
-      }
-    });
-
-    document.getElementById('editModal').addEventListener('click', (e) => {
-      if (e.target.id === 'editModal') {
-        closeEditModal();
-      }
-    });
   </script>
 </body>
 </html>
