@@ -179,7 +179,7 @@ function serveNoVncHtml(res, targetPort, title) {
     }
   </style>
 </head>
-<body class="m-0 p-0 overflow-hidden bg-black">
+<body class="m-0 p-0 overflow-hidden">
   <!-- Status Overlay - Only shown when not connected -->
   <div id="status" class="hidden fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-lg text-sm font-medium shadow-xl border fade-in">
     <span id="statusText">Connecting...</span>
@@ -236,6 +236,9 @@ function serveNoVncHtml(res, targetPort, title) {
       rfb.resizeSession = true;
       rfb.qualityLevel = 6;
       rfb.compressionLevel = 2;
+
+      // Set the background of the VNC viewer]
+      rfb.background = '#f4f4f5';
 
       // Event handlers
       rfb.addEventListener('connect', () => {
