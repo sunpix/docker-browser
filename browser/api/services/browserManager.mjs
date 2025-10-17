@@ -3,7 +3,7 @@
  * Manages multiple browser instances with independent profiles
  */
 
-import { connect } from 'puppeteer-real-browser';
+import { connect } from '../lib/puppeteer-real-browser/index.mjs';
 import path from 'path';
 import fs from 'fs/promises';
 import { exec } from 'child_process';
