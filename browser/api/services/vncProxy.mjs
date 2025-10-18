@@ -286,6 +286,44 @@ function serveNoVncHtml(res, targetPort, title) {
         }
       });
 
+      // Clipboard synchronization - Host to VNC
+      let lastClipboardText = '';
+
+      // Function to read host clipboard and send to VNC
+      async function syncHostClipboardToVNC() {
+        try {
+          if (navigator.clipboard && navigator.clipboard.readText) {
+            const text = await navigator.clipboard.readText();
+
+            // Only send if clipboard content has changed
+            if (text && text !== lastClipboardText) {
+              rfb.clipboardPasteFrom(text);
+              lastClipboardText = text;
+              console.log('Clipboard synced from host to VNC');
+            }
+          }
+        } catch (err) {
+          // Permission denied or clipboard API not available
+          console.debug('Could not read clipboard:', err.message);
+        }
+      }
+
+      // Sync clipboard when the window gains focus
+      window.addEventListener('focus', syncHostClipboardToVNC);
+
+      // Also sync on click (user interaction often precedes paste)
+      document.getElementById('screen').addEventListener('click', syncHostClipboardToVNC);
+
+      // Listen for paste events (Ctrl+V, Cmd+V)
+      document.addEventListener('paste', (e) => {
+        const text = e.clipboardData?.getData('text/plain');
+        if (text) {
+          rfb.clipboardPasteFrom(text);
+          lastClipboardText = text;
+          console.log('Paste event: clipboard synced from host to VNC');
+        }
+      });
+
     } catch (err) {
       console.error('Error initializing VNC:', err);
       showStatus('Error: ' + err.message, 'error');

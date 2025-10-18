@@ -162,6 +162,20 @@ export function getTab(browserId, tabId = null) {
     if (!tab) {
       throw new Error(`Tab '${tabId}' not found in browser '${browserId}'`);
     }
+
+    // Mark this tab as active when it's accessed
+    if (!tab.active) {
+      for (const t of browserInfo.tabs.values()) {
+        t.active = false;
+      }
+      tab.active = true;
+
+      // Bring page to front
+      tab.page.bringToFront().catch(err =>
+        console.error(`Failed to bring tab to front:`, err)
+      );
+    }
+
     return tab;
   }
 

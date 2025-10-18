@@ -187,7 +187,7 @@
       <div class="flex-1 flex flex-col h-screen" x-show="selectedBrowserId">
         <!-- VNC Viewer -->
         <div class="relative overflow-hidden bg-black" :style="`height: ${vncHeight}%`">
-          <iframe :src="vncUrl" class="w-full h-full border-0" allow="clipboard-write"></iframe>
+          <iframe :src="vncUrl" class="w-full h-full border-0" allow="clipboard-read; clipboard-write"></iframe>
         </div>
 
         <!-- Horizontal Resize Handle -->
@@ -270,6 +270,11 @@
                   <div class="grid grid-cols-2 gap-2">
                     <button @click="apiAction('screenshot')" class="px-3 py-2 text-xs bg-pink-500 text-white rounded hover:bg-pink-600">Screenshot</button>
                     <button @click="apiAction('pdf')" class="px-3 py-2 text-xs bg-pink-500 text-white rounded hover:bg-pink-600">Generate PDF</button>
+                    <button @click="apiAction('overlay')"
+                            :class="overlayActive ? 'bg-red-600 hover:bg-red-700' : 'bg-pink-500 hover:bg-pink-600'"
+                            class="px-3 py-2 text-xs text-white rounded">
+                      <span x-text="overlayActive ? '✓ Labels Active' : 'Overlay Labels'"></span>
+                    </button>
                   </div>
                 </div>
 
@@ -374,6 +379,7 @@
             required
             pattern="[a-zA-Z0-9-_]+"
             title="Only letters, numbers, hyphens, and underscores allowed"
+            x-ref="createNameInput"
           >
         </div>
 
@@ -467,6 +473,7 @@
             class="w-full px-3 h-10 bg-white border border-zinc-300 rounded-lg text-zinc-950 text-sm transition-colors focus:outline-none focus:border-zinc-950 focus:ring-1 focus:ring-zinc-950"
             x-model="editForm.proxy"
             placeholder="e.g., socks5://proxy.example.com:1080"
+            x-ref="editProxyInput"
           >
           <div class="text-xs text-zinc-600 mt-1">
             Formats: socks5://host:port, socks5://user:pass@host:port (socks5h:// auto-converted)
@@ -546,6 +553,7 @@
         editLoading: false,
         activeTab: 'api',
         apiHistory: [],
+        overlayActive: false,
         createForm: {
           name: '',
           proxy: '',
@@ -726,6 +734,8 @@
 
         openVncViewer(browserId, updateHistory = true) {
           this.selectedBrowserId = browserId;
+          // Reset overlay state when switching browsers
+          this.overlayActive = false;
 
           // Update URL if requested
           if (updateHistory) {
@@ -762,6 +772,11 @@
             extensions: this.availableExtensions.map(ext => ext.id)
           };
           this.showCreateModal = true;
+
+          // Focus the name input after modal is shown
+          this.$nextTick(() => {
+            this.$refs.createNameInput?.focus();
+          });
         },
 
         closeCreateModal() {
@@ -786,6 +801,11 @@
                 extensions: data.config?.extensions || []
               };
               this.showEditModal = true;
+
+              // Focus the proxy input after modal is shown
+              this.$nextTick(() => {
+                this.$refs.editProxyInput?.focus();
+              });
             } else {
               this.showNotification('Failed to load browser details', 'error');
             }
@@ -934,7 +954,15 @@
               params = { fullPage };
               break;
 
+            case 'overlay':
+              // No params needed, will use current tab
+              break;
+
             case 'tabs/list':
+              method = 'GET';
+              action = 'tabs'; // Correct endpoint path
+              break;
+
             case 'status':
               method = 'GET';
               break;
@@ -953,7 +981,13 @@
             case 'scroll/down':
             case 'pdf':
             case 'tabs/create':
+              action = 'tabs'; // Correct endpoint path
+              break;
+
             case 'tabs/deleteAll':
+              method = 'DELETE';
+              action = 'tabs'; // Correct endpoint path
+              break;
             case 'clear':
             case 'restart':
               // No params needed
@@ -993,13 +1027,34 @@
             );
 
             if (response.ok) {
-              this.showNotification(`${action} successful`, 'success');
+              // Special handling for overlay toggle
+              if (action === 'overlay') {
+                this.overlayActive = data.active;
+                const message = data.active
+                  ? `Overlay labels activated (${data.count} elements)`
+                  : 'Overlay labels deactivated';
+                this.showNotification(message, 'success');
+              } else if (action === 'tabs') {
+                // Special handling for tabs list
+                if (method === 'GET' && data.tabs) {
+                  const activeTab = data.tabs.find(t => t.active);
+                  this.showNotification(`${data.total} tab(s) found. Active: ${activeTab ? activeTab.tabId : 'none'}`, 'success');
+                } else if (method === 'POST' && data.tabId) {
+                  this.showNotification(`Tab created: ${data.tabId}`, 'success');
+                } else if (method === 'DELETE') {
+                  this.showNotification(`${data.count} tab(s) closed`, 'success');
+                } else {
+                  this.showNotification('Tab operation successful', 'success');
+                }
+              } else {
+                this.showNotification(`${action} successful`, 'success');
 
-              // Special handling for screenshot
-              if (action === 'screenshot' && data.screenshot) {
-                // Open screenshot in new window
-                const win = window.open('', '_blank');
-                win.document.write(`<img src="${data.screenshot}" style="max-width: 100%;" />`);
+                // Special handling for screenshot
+                if (action === 'screenshot' && data.screenshot) {
+                  // Open screenshot in new window
+                  const win = window.open('', '_blank');
+                  win.document.write(`<img src="${data.screenshot}" style="max-width: 100%;" />`);
+                }
               }
             } else {
               this.showNotification(data.error || 'API call failed', 'error');
