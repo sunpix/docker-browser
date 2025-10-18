@@ -36,8 +36,16 @@ export const BROWSER_CONFIG = {
   },
   args: [
     '--start-maximized',
-    '--disable-gpu',
+    // GPU configuration - enable hardware acceleration to avoid SwiftShader
+    '--disable-software-rasterizer',
+    '--use-gl=egl',
+    '--enable-webgl',
+    '--ignore-gpu-blocklist',
+    '--enable-accelerated-2d-canvas',
     '--disable-dev-shm-usage',
+    // Media devices - add fake devices to appear more like a real browser
+    '--use-fake-device-for-media-stream',
+    '--use-fake-ui-for-media-stream',
     ...(getExtensionsPath() ? [`--load-extension=${getExtensionsPath()}`] : []),
     `--timezone=${process.env.TZ || 'Europe/Amsterdam'}`,
     '--exclude-switches=enable-automation',

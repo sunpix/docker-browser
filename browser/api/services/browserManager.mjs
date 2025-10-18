@@ -9,6 +9,11 @@ import fs from 'fs/promises';
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import { startVncSession, stopVncSession, getVncSession } from './vncLifecycle.mjs';
+import { fileURLToPath } from 'url';
+import { dirname } from 'path';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
 
 const execAsync = promisify(exec);
 
@@ -28,6 +33,15 @@ export async function applyStealthToPage(page, userAgent = null) {
   // Only apply custom user agent if specified
   if (userAgent) {
     await page.setUserAgent(userAgent);
+  }
+
+  // Inject weak signals mitigation script for this page
+  try {
+    const mitigationScriptPath = path.join(__dirname, '../scripts/weak-signals-mitigation.js');
+    const mitigationScript = await fs.readFile(mitigationScriptPath, 'utf8');
+    await page.evaluateOnNewDocument(mitigationScript);
+  } catch (error) {
+    console.warn('Failed to inject weak signals mitigation script on new page:', error.message);
   }
 }
 
@@ -245,6 +259,16 @@ export async function createBrowser(browserId, config = {}) {
           }
         });
       }, browserConfig.timezone);
+    }
+
+    // Inject weak signals mitigation script
+    try {
+      const mitigationScriptPath = path.join(__dirname, '../scripts/weak-signals-mitigation.js');
+      const mitigationScript = await fs.readFile(mitigationScriptPath, 'utf8');
+      await initialPage.evaluateOnNewDocument(mitigationScript);
+      console.log('✓ Weak signals mitigation script injected');
+    } catch (error) {
+      console.warn('Failed to inject weak signals mitigation script:', error.message);
     }
 
     // Store browser instance
@@ -472,6 +496,10 @@ export async function updateBrowser(browserId, newConfig) {
 
   // Delete browser but keep user data
   await deleteBrowser(browserId, true);
+
+  // Wait for VNC processes to fully terminate and ports to be released
+  // This prevents race conditions with port conflicts
+  await new Promise(resolve => setTimeout(resolve, 2000));
 
   // Recreate with updated config
   return await createBrowser(browserId, { ...newConfig, userDataDir });
