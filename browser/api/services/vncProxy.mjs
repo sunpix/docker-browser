@@ -269,6 +269,23 @@ function serveNoVncHtml(res, targetPort, title) {
         showStatus('Security Failure: ' + e.detail.status, 'error');
       });
 
+      // Clipboard synchronization - VNC to host
+      rfb.addEventListener('clipboard', async (e) => {
+        const text = e.detail.text;
+        console.log('Clipboard received from VNC:', text);
+
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+            console.log('Clipboard synced to host successfully');
+          } else {
+            console.warn('Clipboard API not available');
+          }
+        } catch (err) {
+          console.error('Failed to write to clipboard:', err);
+        }
+      });
+
     } catch (err) {
       console.error('Error initializing VNC:', err);
       showStatus('Error: ' + err.message, 'error');
