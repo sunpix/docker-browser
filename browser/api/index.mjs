@@ -23,6 +23,20 @@ const app = express();
 // Middleware
 app.use(express.json({ limit: '10mb' }));
 
+// Add CORS headers to allow requests from any origin
+app.use((req, res, next) => {
+  res.header('Access-Control-Allow-Origin', '*');
+  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+
+  // Handle preflight requests
+  if (req.method === 'OPTIONS') {
+    return res.sendStatus(200);
+  }
+
+  next();
+});
+
 // Serve static files from public directory (dashboard)
 app.use(express.static(join(__dirname, 'public')));
 

@@ -5,6 +5,9 @@
 
 import { getBrowser, applyStealthToPage } from './browserManager.mjs';
 
+// Track active tab detection intervals for each browser
+const activeTabDetectors = new Map();
+
 /**
  * Create a new tab in a browser
  * @param {string} browserId - Browser identifier
@@ -146,6 +149,98 @@ export async function getTabDetails(browserId, tabId) {
 }
 
 /**
+ * Detect which tab is currently active/visible in the browser
+ * This runs periodically to sync with user interactions in VNC
+ * @param {string} browserId - Browser identifier
+ */
+async function detectActiveTab(browserId) {
+  const browserInfo = getBrowser(browserId);
+  if (!browserInfo || !browserInfo.browser) {
+    return;
+  }
+
+  try {
+    // Get all targets (pages)
+    const targets = await browserInfo.browser.targets();
+
+    // Find the active page (the one that's currently visible)
+    for (const target of targets) {
+      if (target.type() === 'page') {
+        const page = await target.page();
+        if (page) {
+          // Check if this page is in foreground by checking if it's the active target
+          const isActive = target === browserInfo.browser.target();
+
+          // Find which tab this page belongs to
+          for (const [tabId, tabInfo] of browserInfo.tabs.entries()) {
+            if (tabInfo.page === page) {
+              const wasActive = tabInfo.active;
+
+              // Update active state based on what we detected
+              // A page is active if it's the most recently interacted with
+              try {
+                // Use page.target() to check if it's the currently focused target
+                const pages = await browserInfo.browser.pages();
+                const activePageIndex = pages.indexOf(page);
+                const isCurrentlyActive = activePageIndex === pages.length - 1 || await page.evaluate(() => document.hasFocus());
+
+                if (isCurrentlyActive && !wasActive) {
+                  console.log(`[Tab Tracker] Tab '${tabId}' became active in browser '${browserId}'`);
+                  // Set all tabs as inactive
+                  for (const t of browserInfo.tabs.values()) {
+                    t.active = false;
+                  }
+                  // Set this tab as active
+                  tabInfo.active = true;
+                }
+              } catch (err) {
+                // Page might be closed or not ready
+              }
+              break;
+            }
+          }
+        }
+      }
+    }
+  } catch (error) {
+    // Browser might be closed or in bad state
+    if (error.message.includes('closed') || error.message.includes('disconnected')) {
+      stopActiveTabDetection(browserId);
+    }
+  }
+}
+
+/**
+ * Start active tab detection for a browser
+ * @param {string} browserId - Browser identifier
+ */
+export function startActiveTabDetection(browserId) {
+  // Stop existing detector if any
+  stopActiveTabDetection(browserId);
+
+  // Start polling every 2 seconds
+  const interval = setInterval(() => {
+    detectActiveTab(browserId);
+  }, 2000);
+
+  activeTabDetectors.set(browserId, interval);
+  console.log(`[Tab Tracker] Started active tab detection for browser '${browserId}'`);
+}
+
+/**
+ * Stop active tab detection for a browser
+ * @param {string} browserId - Browser identifier
+ */
+export function stopActiveTabDetection(browserId) {
+  const interval = activeTabDetectors.get(browserId);
+  if (interval) {
+    clearInterval(interval);
+    activeTabDetectors.delete(browserId);
+    console.log(`[Tab Tracker] Stopped active tab detection for browser '${browserId}'`);
+  }
+}
+
+/**
  * Get tab or active tab
  * @param {string} browserId - Browser identifier
  * @param {string} tabId - Tab identifier (optional)
@@ -163,12 +258,13 @@ export function getTab(browserId, tabId = null) {
       throw new Error(`Tab '${tabId}' not found in browser '${browserId}'`);
     }
 
-    // Mark this tab as active when it's accessed
+    // When explicitly accessing a tab, make it active and bring to front
     if (!tab.active) {
       for (const t of browserInfo.tabs.values()) {
         t.active = false;
       }
       tab.active = true;
+      console.log(`[Tab Manager] Switching to tab '${tabId}' in browser '${browserId}'`);
 
       // Bring page to front
       tab.page.bringToFront().catch(err =>
@@ -351,5 +447,7 @@ export default {
   closeTab,
   closeAllTabs,
   switchToTab,
-  updateTabInfo
+  updateTabInfo,
+  startActiveTabDetection,
+  stopActiveTabDetection
 };

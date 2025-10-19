@@ -301,39 +301,6 @@ export async function createBrowser(browserId, config = {}) {
       browserInfo.status = 'stopped';
     });
 
-    // Track active tab changes when user clicks on tabs in VNC
-    // Monitor all pages for focus/activation
-    browser.on('targetcreated', async (target) => {
-      if (target.type() === 'page') {
-        try {
-          const page = await target.page();
-          if (page) {
-            // When page comes to front, mark it as active
-            page.on('load', () => {
-              // Find which tab this page belongs to
-              for (const [tabId, tabInfo] of browserInfo.tabs.entries()) {
-                if (tabInfo.page === page) {
-                  // Check if this tab isn't already active
-                  if (!tabInfo.active) {
-                    console.log(`Tab '${tabId}' activated in browser '${browserId}'`);
-                    // Set all tabs as inactive
-                    for (const tab of browserInfo.tabs.values()) {
-                      tab.active = false;
-                    }
-                    // Set this tab as active
-                    tabInfo.active = true;
-                  }
-                  break;
-                }
-              }
-            });
-          }
-        } catch (err) {
-          console.error('Error setting up tab tracking:', err);
-        }
-      }
-    });
-
     // Store VNC info if it was started
     if (vncInfo) {
       browserInfo.vncInfo = vncInfo;
@@ -343,6 +310,10 @@ export async function createBrowser(browserId, config = {}) {
         console.warn(`Failed to force fullscreen for ${browserId}:`, err.message);
       });
     }
+
+    // Start active tab detection to track which tab is visible in VNC
+    const { startActiveTabDetection } = await import('./multiBrowserTabManager.mjs');
+    startActiveTabDetection(browserId);
 
     const result = {
       browserId,
@@ -455,6 +426,10 @@ export async function deleteBrowser(browserId, keepUserData = true) {
   }
 
   try {
+    // Stop active tab detection
+    const { stopActiveTabDetection } = await import('./multiBrowserTabManager.mjs');
+    stopActiveTabDetection(browserId);
+
     // Stop VNC session if it exists
     const vncSession = getVncSession(browserId);
     if (vncSession) {
