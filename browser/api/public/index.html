@@ -215,77 +215,164 @@
 
           <!-- Tab Content -->
           <div class="flex-1 overflow-y-auto">
-            <!-- API Tab -->
-            <div x-show="activeTab === 'api'" class="p-4">
-              <div class="space-y-2">
-                <template x-for="(endpoint, index) in apiEndpoints" :key="index">
-                  <div class="border border-zinc-200 rounded-lg overflow-hidden">
-                    <!-- Endpoint Header -->
-                    <button
-                      @click="endpoint.expanded = !endpoint.expanded"
-                      class="w-full px-4 py-3 flex items-center justify-between hover:bg-zinc-50 transition-colors">
-                      <div class="flex items-center gap-3 flex-1 min-w-0">
-                        <span
-                          class="px-2 py-1 text-xs font-bold rounded font-mono flex-shrink-0"
-                          :class="{
-                            'bg-blue-100 text-blue-700': endpoint.method === 'GET',
-                            'bg-green-100 text-green-700': endpoint.method === 'POST',
-                            'bg-yellow-100 text-yellow-700': endpoint.method === 'PATCH',
-                            'bg-red-100 text-red-700': endpoint.method === 'DELETE'
-                          }"
-                          x-text="endpoint.method">
-                        </span>
-                        <span class="text-sm font-medium text-zinc-950 flex-shrink-0" x-text="endpoint.name"></span>
-                        <code class="text-xs text-zinc-500 font-mono truncate" x-text="endpoint.path"></code>
+            <!-- API Playground Tab -->
+            <div x-show="activeTab === 'api'" class="h-full flex">
+              <!-- Left Panel: Endpoint List -->
+              <div class="w-80 border-r border-zinc-200 overflow-y-auto bg-white">
+                <div class="p-3 border-b border-zinc-200 bg-zinc-50">
+                  <h3 class="text-xs font-semibold text-zinc-500 uppercase">API Endpoints</h3>
+                </div>
+                <div>
+                  <template x-for="(group, groupIndex) in groupedEndpoints" :key="groupIndex">
+                    <div>
+                      <!-- Group Header -->
+                      <div class="px-3 py-2 bg-zinc-100 border-b border-zinc-200">
+                        <h4 class="text-[10px] font-bold text-zinc-600 uppercase tracking-wide" x-text="group.name"></h4>
                       </div>
-                      <svg
-                        class="w-5 h-5 text-zinc-400 transition-transform flex-shrink-0 ml-2"
-                        :class="{ 'rotate-180': endpoint.expanded }"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                      <!-- Group Endpoints -->
+                      <template x-for="(endpoint, index) in group.endpoints" :key="index">
+                        <button
+                          @click="selectedEndpoint = endpoint; clearEndpointResponse()"
+                          class="w-full px-3 py-2.5 flex items-center gap-2 hover:bg-zinc-50 transition-colors border-l-2"
+                          :class="{
+                            'border-zinc-950 bg-zinc-50': selectedEndpoint === endpoint,
+                            'border-transparent': selectedEndpoint !== endpoint
+                          }">
+                          <span
+                            class="px-1.5 py-0.5 text-[10px] font-bold rounded font-mono flex-shrink-0"
+                            :class="{
+                              'bg-blue-100 text-blue-700': endpoint.method === 'GET',
+                              'bg-green-100 text-green-700': endpoint.method === 'POST',
+                              'bg-yellow-100 text-yellow-700': endpoint.method === 'PATCH',
+                              'bg-red-100 text-red-700': endpoint.method === 'DELETE'
+                            }"
+                            x-text="endpoint.method">
+                          </span>
+                          <div class="flex-1 text-left min-w-0">
+                            <div class="text-xs font-medium text-zinc-950 truncate" x-text="endpoint.name"></div>
+                            <div class="text-[10px] text-zinc-500 font-mono truncate" x-text="endpoint.path"></div>
+                          </div>
+                        </button>
+                      </template>
+                    </div>
+                  </template>
+                </div>
+              </div>
+
+              <!-- Right Panel: Endpoint Details -->
+              <div class="flex-1 overflow-y-auto bg-white">
+                <template x-if="!selectedEndpoint">
+                  <div class="h-full flex items-center justify-center text-zinc-400">
+                    <div class="text-center">
+                      <svg class="w-16 h-16 mx-auto mb-4 opacity-20" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path>
                       </svg>
-                    </button>
+                      <p class="text-sm">Select an endpoint to get started</p>
+                    </div>
+                  </div>
+                </template>
 
-                    <!-- Endpoint Details -->
-                    <div x-show="endpoint.expanded" class="border-t border-zinc-200 p-4 bg-zinc-50">
-                      <div class="space-y-3">
-                        <!-- Description -->
-                        <div>
-                          <p class="text-sm text-zinc-700" x-text="endpoint.description"></p>
+                <template x-if="selectedEndpoint">
+                  <div class="h-full flex flex-col">
+                    <!-- Header -->
+                    <div class="p-4 border-b border-zinc-200 bg-zinc-50">
+                      <div class="flex items-center gap-3 mb-2">
+                        <span
+                          class="px-2 py-1 text-xs font-bold rounded font-mono"
+                          :class="{
+                            'bg-blue-100 text-blue-700': selectedEndpoint.method === 'GET',
+                            'bg-green-100 text-green-700': selectedEndpoint.method === 'POST',
+                            'bg-yellow-100 text-yellow-700': selectedEndpoint.method === 'PATCH',
+                            'bg-red-100 text-red-700': selectedEndpoint.method === 'DELETE'
+                          }"
+                          x-text="selectedEndpoint.method">
+                        </span>
+                        <h3 class="text-lg font-semibold text-zinc-950" x-text="selectedEndpoint.name"></h3>
+                      </div>
+                      <p class="text-sm text-zinc-600" x-text="selectedEndpoint.description"></p>
+                    </div>
+
+                    <!-- Content Area -->
+                    <div class="flex-1 overflow-y-auto p-4 space-y-4">
+                      <!-- Request Section -->
+                      <div class="bg-white border border-zinc-200 rounded-lg">
+                        <div class="px-4 py-2 border-b border-zinc-200 bg-zinc-50">
+                          <h4 class="text-xs font-semibold text-zinc-700 uppercase">Request</h4>
                         </div>
-
-                        <!-- Parameters -->
-                        <template x-if="endpoint.params && endpoint.params.length > 0">
+                        <div class="p-4 space-y-3">
+                          <!-- Endpoint URL -->
                           <div>
-                            <div class="text-xs font-semibold text-zinc-500 uppercase mb-2">Parameters</div>
-                            <div class="space-y-2">
-                              <template x-for="param in endpoint.params" :key="param.name">
-                                <div>
-                                  <label class="block text-xs font-medium text-zinc-700 mb-1">
-                                    <span x-text="param.name"></span>
-                                    <span x-show="!param.required" class="text-zinc-400">(optional)</span>
-                                  </label>
-                                  <input
-                                    type="text"
-                                    x-model="param.value"
-                                    :placeholder="param.placeholder || ''"
-                                    class="w-full px-3 py-2 text-sm border border-zinc-300 rounded focus:outline-none focus:border-zinc-950 focus:ring-1 focus:ring-zinc-950"
-                                  />
-                                </div>
-                              </template>
+                            <label class="block text-xs font-medium text-zinc-500 mb-1">ENDPOINT</label>
+                            <code class="block px-3 py-2 bg-zinc-900 text-zinc-100 text-xs font-mono rounded"
+                                  x-text="`${selectedEndpoint.method} ${selectedEndpoint.path.replace(':browserId', selectedBrowserId || '{browserId}')}`"></code>
+                          </div>
+
+                          <!-- Parameters -->
+                          <template x-if="selectedEndpoint.params && selectedEndpoint.params.length > 0">
+                            <div>
+                              <label class="block text-xs font-medium text-zinc-500 mb-2">PARAMETERS</label>
+                              <div class="space-y-2">
+                                <template x-for="param in selectedEndpoint.params" :key="param.name">
+                                  <div class="grid grid-cols-3 gap-2 items-center">
+                                    <div class="text-xs font-mono text-zinc-700">
+                                      <span x-text="param.name"></span>
+                                      <span x-show="param.required" class="text-red-500">*</span>
+                                    </div>
+                                    <div class="col-span-2">
+                                      <input
+                                        type="text"
+                                        x-model="param.value"
+                                        :placeholder="param.placeholder || ''"
+                                        class="w-full px-3 py-2 text-xs border border-zinc-300 rounded focus:outline-none focus:border-zinc-950 focus:ring-1 focus:ring-zinc-950"
+                                      />
+                                    </div>
+                                  </div>
+                                </template>
+                              </div>
+                            </div>
+                          </template>
+
+                          <!-- Request Body Preview -->
+                          <template x-if="selectedEndpoint.method !== 'GET'">
+                            <div>
+                              <label class="block text-xs font-medium text-zinc-500 mb-1">REQUEST BODY</label>
+                              <pre class="px-3 py-2 bg-zinc-50 border border-zinc-200 text-xs font-mono rounded overflow-x-auto" x-text="JSON.stringify(buildRequestBody(selectedEndpoint), null, 2)"></pre>
+                            </div>
+                          </template>
+
+                          <!-- Execute Button -->
+                          <button
+                            @click="executeSelectedEndpoint()"
+                            :disabled="!selectedBrowserId"
+                            class="w-full px-4 py-3 bg-zinc-950 text-white text-sm font-semibold rounded hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed">
+                            <span x-show="!endpointExecuting">Send Request</span>
+                            <span x-show="endpointExecuting">Executing...</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <!-- Response Section -->
+                      <template x-if="endpointResponse">
+                        <div class="bg-white border border-zinc-200 rounded-lg">
+                          <div class="px-4 py-2 border-b border-zinc-200 bg-zinc-50 flex items-center justify-between">
+                            <h4 class="text-xs font-semibold text-zinc-700 uppercase">Response</h4>
+                            <div class="flex items-center gap-2">
+                              <span
+                                class="px-2 py-0.5 text-xs font-bold rounded"
+                                :class="{
+                                  'bg-green-100 text-green-700': endpointResponse.status >= 200 && endpointResponse.status < 300,
+                                  'bg-red-100 text-red-700': endpointResponse.status >= 400
+                                }"
+                                x-text="endpointResponse.status">
+                              </span>
+                              <span class="text-xs text-zinc-500" x-text="`${endpointResponse.duration}ms`"></span>
                             </div>
                           </div>
-                        </template>
-
-                        <!-- Execute Button -->
-                        <button
-                          @click="executeEndpoint(endpoint)"
-                          class="w-full px-4 py-2 bg-zinc-950 text-white text-sm font-medium rounded hover:opacity-90 transition-opacity">
-                          Execute Request
-                        </button>
-                      </div>
+                          <div class="p-4">
+                            <pre class="px-3 py-2 bg-zinc-900 text-zinc-100 text-xs font-mono rounded overflow-x-auto max-h-96 overflow-y-auto" x-text="JSON.stringify(endpointResponse.data, null, 2)"></pre>
+                          </div>
+                        </div>
+                      </template>
                     </div>
                   </div>
                 </template>
@@ -547,6 +634,10 @@
         apiHistory: [],
         overlayActive: false,
         apiEndpoints: [],
+        groupedEndpoints: [],
+        selectedEndpoint: null,
+        endpointResponse: null,
+        endpointExecuting: false,
         createForm: {
           name: '',
           proxy: '',
@@ -652,134 +743,171 @@
         },
 
         initializeApiEndpoints() {
-          this.apiEndpoints = [
+          const endpoints = [
             // Navigation
-            { method: 'POST', name: 'Navigate', path: '/browsers/:browserId/navigate', description: 'Navigate to a URL', expanded: false, params: [
+            { method: 'POST', name: 'Navigate', path: '/browsers/:browserId/navigate', description: 'Navigate to a URL', group: 'Navigation', params: [
               { name: 'url', required: true, value: '', placeholder: 'https://example.com' },
               { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
             ]},
-            { method: 'POST', name: 'Back', path: '/browsers/:browserId/back', description: 'Go back in history', expanded: false, params: [
+            { method: 'POST', name: 'Back', path: '/browsers/:browserId/back', description: 'Go back in history', group: 'Navigation', params: [
               { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
             ]},
-            { method: 'POST', name: 'Forward', path: '/browsers/:browserId/forward', description: 'Go forward in history', expanded: false, params: [
+            { method: 'POST', name: 'Forward', path: '/browsers/:browserId/forward', description: 'Go forward in history', group: 'Navigation', params: [
               { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
             ]},
-            { method: 'POST', name: 'Reload', path: '/browsers/:browserId/reload', description: 'Reload the current page', expanded: false, params: [
+            { method: 'POST', name: 'Reload', path: '/browsers/:browserId/reload', description: 'Reload the current page', group: 'Navigation', params: [
               { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
             ]},
 
             // Interaction
-            { method: 'POST', name: 'Click Element', path: '/browsers/:browserId/click/element', description: 'Click an element by CSS selector', expanded: false, params: [
+            { method: 'POST', name: 'Click Element', path: '/browsers/:browserId/click/element', description: 'Click an element by CSS selector', group: 'Interaction', params: [
               { name: 'selector', required: true, value: '', placeholder: '#button, .link-class' },
               { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
             ]},
-            { method: 'POST', name: 'Click Link', path: '/browsers/:browserId/click/link', description: 'Click a link by text content', expanded: false, params: [
+            { method: 'POST', name: 'Click Link', path: '/browsers/:browserId/click/link', description: 'Click a link by text content', group: 'Interaction', params: [
               { name: 'text', required: true, value: '', placeholder: 'Link text to click' },
               { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
             ]},
-            { method: 'POST', name: 'Click Viewport', path: '/browsers/:browserId/click/viewport', description: 'Click at specific coordinates', expanded: false, params: [
+            { method: 'POST', name: 'Click Viewport', path: '/browsers/:browserId/click/viewport', description: 'Click at specific coordinates', group: 'Interaction', params: [
               { name: 'x', required: true, value: '', placeholder: 'X coordinate' },
               { name: 'y', required: true, value: '', placeholder: 'Y coordinate' },
               { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
             ]},
-            { method: 'POST', name: 'Type Text', path: '/browsers/:browserId/type', description: 'Type text into focused element', expanded: false, params: [
+            { method: 'POST', name: 'Click Overlay', path: '/browsers/:browserId/click/overlay', description: 'Click an element by overlay label number', group: 'Interaction', params: [
+              { name: 'label', required: true, value: '', placeholder: 'Overlay label (e.g., 1, 2, 3)' },
+              { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
+            ]},
+            { method: 'POST', name: 'Type Text', path: '/browsers/:browserId/type', description: 'Type text into focused element', group: 'Interaction', params: [
               { name: 'text', required: true, value: '', placeholder: 'Text to type' },
               { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
             ]},
-            { method: 'POST', name: 'Press Key', path: '/browsers/:browserId/key', description: 'Press a keyboard key', expanded: false, params: [
+            { method: 'POST', name: 'Press Key', path: '/browsers/:browserId/key', description: 'Press a keyboard key', group: 'Interaction', params: [
               { name: 'key', required: true, value: '', placeholder: 'Enter, Tab, Escape, etc.' },
               { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
             ]},
 
             // Content Extraction
-            { method: 'POST', name: 'Get HTML', path: '/browsers/:browserId/get/html', description: 'Extract page HTML', expanded: false, params: [
+            { method: 'POST', name: 'Get HTML', path: '/browsers/:browserId/get/html', description: 'Extract page HTML', group: 'Content Extraction', params: [
               { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
             ]},
-            { method: 'POST', name: 'Get Markdown', path: '/browsers/:browserId/get/markdown', description: 'Extract page content as Markdown', expanded: false, params: [
+            { method: 'POST', name: 'Get Markdown', path: '/browsers/:browserId/get/markdown', description: 'Extract page content as Markdown', group: 'Content Extraction', params: [
               { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
             ]},
-            { method: 'POST', name: 'Get Text', path: '/browsers/:browserId/get/text', description: 'Extract visible text content', expanded: false, params: [
+            { method: 'POST', name: 'Get Text', path: '/browsers/:browserId/get/text', description: 'Extract visible text content', group: 'Content Extraction', params: [
               { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
             ]},
-            { method: 'POST', name: 'Get Links', path: '/browsers/:browserId/get/links', description: 'Extract all links from page', expanded: false, params: [
+            { method: 'POST', name: 'Get Links', path: '/browsers/:browserId/get/links', description: 'Extract all links from page', group: 'Content Extraction', params: [
               { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
             ]},
-            { method: 'POST', name: 'Get Metadata', path: '/browsers/:browserId/get/metadata', description: 'Extract page metadata (title, description, etc.)', expanded: false, params: [
+            { method: 'POST', name: 'Get Metadata', path: '/browsers/:browserId/get/metadata', description: 'Extract page metadata (title, description, etc.)', group: 'Content Extraction', params: [
               { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
             ]},
 
             // Scrolling
-            { method: 'POST', name: 'Scroll Down', path: '/browsers/:browserId/scroll/down', description: 'Scroll down the page', expanded: false, params: [
+            { method: 'POST', name: 'Scroll Down', path: '/browsers/:browserId/scroll/down', description: 'Scroll down the page', group: 'Scrolling', params: [
               { name: 'pixels', required: false, value: '500', placeholder: 'Pixels to scroll (default: 500)' },
               { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
             ]},
-            { method: 'POST', name: 'Scroll Up', path: '/browsers/:browserId/scroll/up', description: 'Scroll up the page', expanded: false, params: [
+            { method: 'POST', name: 'Scroll Up', path: '/browsers/:browserId/scroll/up', description: 'Scroll up the page', group: 'Scrolling', params: [
               { name: 'pixels', required: false, value: '500', placeholder: 'Pixels to scroll (default: 500)' },
               { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
             ]},
-            { method: 'POST', name: 'Scroll To', path: '/browsers/:browserId/scroll/to', description: 'Scroll to specific Y position', expanded: false, params: [
+            { method: 'POST', name: 'Scroll To', path: '/browsers/:browserId/scroll/to', description: 'Scroll to specific Y position', group: 'Scrolling', params: [
               { name: 'y', required: true, value: '', placeholder: 'Y coordinate' },
               { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
             ]},
 
             // Capture
-            { method: 'POST', name: 'Screenshot', path: '/browsers/:browserId/screenshot', description: 'Take a screenshot', expanded: false, params: [
+            { method: 'POST', name: 'Screenshot', path: '/browsers/:browserId/screenshot', description: 'Take a screenshot', group: 'Capture', params: [
               { name: 'fullPage', required: false, value: 'false', placeholder: 'true or false' },
               { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
             ]},
-            { method: 'POST', name: 'Generate PDF', path: '/browsers/:browserId/pdf', description: 'Generate PDF of current page', expanded: false, params: [
+            { method: 'POST', name: 'Generate PDF', path: '/browsers/:browserId/pdf', description: 'Generate PDF of current page', group: 'Capture', params: [
               { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
             ]},
-            { method: 'POST', name: 'Toggle Overlay Labels', path: '/browsers/:browserId/overlay', description: 'Toggle clickable element labels', expanded: false, params: [
+            { method: 'POST', name: 'Toggle Overlay Labels', path: '/browsers/:browserId/overlay', description: 'Toggle clickable element labels on/off', group: 'Capture', params: [
               { name: 'tabId', required: false, value: '', placeholder: 'Optional tab ID' }
             ]},
 
             // Tab Management
-            { method: 'GET', name: 'List Tabs', path: '/browsers/:browserId/tabs', description: 'List all tabs in browser', expanded: false, params: [] },
-            { method: 'POST', name: 'Create Tab', path: '/browsers/:browserId/tabs', description: 'Create a new tab', expanded: false, params: [
+            { method: 'GET', name: 'List Tabs', path: '/browsers/:browserId/tabs', description: 'List all tabs in browser', group: 'Tab Management', params: [] },
+            { method: 'POST', name: 'Create Tab', path: '/browsers/:browserId/tabs', description: 'Create a new tab', group: 'Tab Management', params: [
               { name: 'tabId', required: false, value: '', placeholder: 'Custom tab ID (optional)' },
               { name: 'url', required: false, value: '', placeholder: 'Initial URL (optional)' }
             ]},
-            { method: 'DELETE', name: 'Delete All Tabs', path: '/browsers/:browserId/tabs', description: 'Close all tabs except one', expanded: false, params: [] },
+            { method: 'DELETE', name: 'Delete All Tabs', path: '/browsers/:browserId/tabs', description: 'Close all tabs except one', group: 'Tab Management', params: [] },
 
             // Browser Status
-            { method: 'GET', name: 'Browser Status', path: '/browsers/:browserId/status', description: 'Get browser status and info', expanded: false, params: [] }
+            { method: 'GET', name: 'Browser Status', path: '/browsers/:browserId/status', description: 'Get browser status and info', group: 'Browser', params: [] }
           ];
+
+          this.apiEndpoints = endpoints;
+
+          // Group endpoints by category
+          const groups = {};
+          endpoints.forEach(endpoint => {
+            if (!groups[endpoint.group]) {
+              groups[endpoint.group] = [];
+            }
+            groups[endpoint.group].push(endpoint);
+          });
+
+          // Convert to array format for template
+          this.groupedEndpoints = Object.keys(groups).map(groupName => ({
+            name: groupName,
+            endpoints: groups[groupName]
+          }));
         },
 
-        async executeEndpoint(endpoint) {
+        buildRequestBody(endpoint) {
+          const body = {};
+          if (endpoint && endpoint.params) {
+            endpoint.params.forEach(param => {
+              if (param.value !== '') {
+                // Convert to appropriate type
+                if (param.name === 'x' || param.name === 'y' || param.name === 'pixels') {
+                  body[param.name] = parseInt(param.value);
+                } else if (param.name === 'fullPage') {
+                  body[param.name] = param.value === 'true';
+                } else {
+                  body[param.name] = param.value;
+                }
+              }
+            });
+          }
+          return body;
+        },
+
+        clearEndpointResponse() {
+          this.endpointResponse = null;
+        },
+
+        async executeSelectedEndpoint() {
           if (!this.selectedBrowserId) {
             this.showNotification('Please select a browser first', 'error');
             return;
           }
 
+          if (!this.selectedEndpoint) {
+            return;
+          }
+
+          this.endpointExecuting = true;
+          this.endpointResponse = null;
+
           try {
             // Build URL with browserId
-            const url = `${this.API_URL}${endpoint.path.replace(':browserId', this.selectedBrowserId)}`;
+            const url = `${this.API_URL}${this.selectedEndpoint.path.replace(':browserId', this.selectedBrowserId)}`;
 
             // Build request body from params
-            const body = {};
-            if (endpoint.params) {
-              endpoint.params.forEach(param => {
-                if (param.value !== '') {
-                  // Convert to appropriate type
-                  if (param.name === 'x' || param.name === 'y' || param.name === 'pixels') {
-                    body[param.name] = parseInt(param.value);
-                  } else if (param.name === 'fullPage') {
-                    body[param.name] = param.value === 'true';
-                  } else {
-                    body[param.name] = param.value;
-                  }
-                }
-              });
-            }
+            const body = this.buildRequestBody(this.selectedEndpoint);
 
             const options = {
-              method: endpoint.method,
+              method: this.selectedEndpoint.method,
               headers: { 'Content-Type': 'application/json' }
             };
 
-            if (endpoint.method !== 'GET' && Object.keys(body).length > 0) {
+            if (this.selectedEndpoint.method !== 'GET' && Object.keys(body).length > 0) {
               options.body = JSON.stringify(body);
             }
 
@@ -788,10 +916,17 @@
             const data = await response.json();
             const duration = Date.now() - startTime;
 
+            // Store response for display
+            this.endpointResponse = {
+              status: response.status,
+              duration,
+              data
+            };
+
             // Add to history
             this.addToHistory(
-              endpoint.method,
-              endpoint.path.replace(':browserId', this.selectedBrowserId),
+              this.selectedEndpoint.method,
+              this.selectedEndpoint.path.replace(':browserId', this.selectedBrowserId),
               body,
               response.status,
               data,
@@ -799,19 +934,26 @@
             );
 
             if (response.ok) {
-              this.showNotification(`${endpoint.name} successful`, 'success');
+              this.showNotification(`Request successful (${response.status})`, 'success');
 
               // Special handling for screenshot
-              if (endpoint.name === 'Screenshot' && data.screenshot) {
+              if (this.selectedEndpoint.name === 'Screenshot' && data.screenshot) {
                 const win = window.open('', '_blank');
                 win.document.write(`<img src="${data.screenshot}" style="max-width: 100%;" />`);
               }
             } else {
-              this.showNotification(data.error || 'Request failed', 'error');
+              this.showNotification(data.error || `Request failed (${response.status})`, 'error');
             }
           } catch (error) {
             console.error('Execute endpoint error:', error);
+            this.endpointResponse = {
+              status: 0,
+              duration: 0,
+              data: { error: error.message }
+            };
             this.showNotification('Failed to execute request', 'error');
+          } finally {
+            this.endpointExecuting = false;
           }
         },
 
