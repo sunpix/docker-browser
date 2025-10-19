@@ -581,19 +581,28 @@ async function removeOverlay(page) {
 export function setupOverlayPersistence(tabInfo) {
   const { page, tabId, browserId } = tabInfo;
 
-  // Listen for page load/navigation events
-  page.on('load', async () => {
+  // Use domcontentloaded event which fires earlier and more reliably
+  const reInjectOverlay = async () => {
+    console.log(`[Overlay] Navigation detected for tab '${tabId}', overlayEnabled: ${tabInfo.overlayEnabled}`);
+
     if (tabInfo.overlayEnabled) {
-      console.log(`[Overlay] Re-injecting overlay for tab '${tabId}' in browser '${browserId}' after navigation`);
+      console.log(`[Overlay] Re-injecting overlay for tab '${tabId}' in browser '${browserId}'`);
       try {
-        await injectOverlay(page);
+        // Add a small delay to ensure DOM is ready
+        await new Promise(resolve => setTimeout(resolve, 100));
+        const result = await injectOverlay(page);
+        console.log(`[Overlay] Re-injection result:`, result);
       } catch (error) {
-        console.error(`[Overlay] Failed to re-inject overlay:`, error);
+        console.error(`[Overlay] Failed to re-inject overlay:`, error.message);
       }
     }
-  });
+  };
 
-  console.log(`[Overlay] Setup persistence listener for tab '${tabId}' in browser '${browserId}'`);
+  // Listen for multiple navigation events to ensure we catch them all
+  page.on('domcontentloaded', reInjectOverlay);
+  page.on('load', reInjectOverlay);
+
+  console.log(`[Overlay] Setup persistence listeners for tab '${tabId}' in browser '${browserId}'`);
 }
 
 /**

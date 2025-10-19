@@ -143,6 +143,8 @@ const defaultBrowserConfig = {
  * Create a new browser instance
  * @param {string} browserId - User-defined browser name
  * @param {Object} config - Browser configuration
+ * @param {string} config.sessionName - Use existing session profile
+ * @param {string} config.forkFrom - Fork from existing session (creates copy)
  * @returns {Promise<Object>} Browser information
  */
 export async function createBrowser(browserId, config = {}) {
@@ -152,9 +154,73 @@ export async function createBrowser(browserId, config = {}) {
 
   // Merge config with defaults
   const browserConfig = { ...defaultBrowserConfig, ...config };
-  
-  // Set up user data directory
-  const userDataDir = config.userDataDir || path.join('/home/user/.config/chromium', browserId);
+
+  // Set up user data directory based on session configuration
+  let userDataDir;
+  let sessionInfo = null;
+
+  if (config.sessionName && config.forkFrom) {
+    throw new Error('Cannot specify both sessionName and forkFrom. Use sessionName to share a session, or forkFrom to copy it.');
+  }
+
+  if (config.sessionName) {
+    // Use existing session profile directly (shared across browsers)
+    const { getSessionPath, getSession } = await import('./sessionManager.mjs');
+
+    try {
+      sessionInfo = await getSession(config.sessionName);
+      userDataDir = getSessionPath(config.sessionName);
+      console.log(`Using session profile '${config.sessionName}' for browser '${browserId}'`);
+    } catch (error) {
+      throw new Error(`Session '${config.sessionName}' not found. Create it first or use forkFrom to copy from an existing session.`);
+    }
+  } else if (config.forkFrom) {
+    // Fork from existing session (creates independent copy)
+    const { getSessionPath, getSession } = await import('./sessionManager.mjs');
+    const { execAsync } = await import('util');
+
+    try {
+      const sourceSession = await getSession(config.forkFrom);
+      const sourceDir = getSessionPath(config.forkFrom);
+
+      // Create unique user data dir for this browser by copying the session
+      userDataDir = config.userDataDir || path.join('/home/user/.config/chromium', browserId);
+
+      console.log(`Forking session '${config.forkFrom}' for browser '${browserId}'...`);
+
+      // Copy session data to browser's user data directory
+      const execPromise = promisify(exec);
+      await execPromise(`cp -r "${sourceDir}" "${userDataDir}"`);
+
+      sessionInfo = {
+        forkedFrom: config.forkFrom,
+        sourceSize: sourceSession.size
+      };
+
+      console.log(`✓ Browser '${browserId}' forked from session '${config.forkFrom}'`);
+    } catch (error) {
+      throw new Error(`Failed to fork from session '${config.forkFrom}': ${error.message}`);
+    }
+  } else if (config.sessionName === undefined && config.forkFrom === undefined) {
+    // Check if there's a default session
+    const { getDefaultSession, getSessionPath } = await import('./sessionManager.mjs');
+    const defaultSession = await getDefaultSession();
+
+    if (defaultSession) {
+      // Use default session
+      userDataDir = getSessionPath(defaultSession);
+      sessionInfo = {
+        usingDefault: defaultSession
+      };
+      console.log(`Using default session '${defaultSession}' for browser '${browserId}'`);
+    } else {
+      // No session specified and no default - create unique user data dir
+      userDataDir = config.userDataDir || path.join('/home/user/.config/chromium', browserId);
+    }
+  } else {
+    // Explicit userDataDir provided
+    userDataDir = config.userDataDir || path.join('/home/user/.config/chromium', browserId);
+  }
 
   // Ensure directory exists
   await fs.mkdir(userDataDir, { recursive: true });
@@ -322,6 +388,11 @@ export async function createBrowser(browserId, config = {}) {
       config: browserConfig,
       created: browserInfo.created
     };
+
+    // Add session info if available
+    if (sessionInfo) {
+      result.session = sessionInfo;
+    }
 
     // Add VNC info if available
     if (vncInfo) {
