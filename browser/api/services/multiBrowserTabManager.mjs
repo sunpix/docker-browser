@@ -463,10 +463,8 @@ async function injectOverlay(page) {
 
     clickable.forEach((el) => {
       const rect = el.getBoundingClientRect();
-      // Check if element is visible in viewport
-      if (rect.width > 0 && rect.height > 0 &&
-          rect.top >= 0 && rect.left >= 0 &&
-          rect.top < window.innerHeight && rect.left < window.innerWidth) {
+      // Check if element has dimensions (is actually rendered), but include ALL elements on page
+      if (rect.width > 0 && rect.height > 0) {
         const label = labelCounter.toString();
         labelCounter++;
 
@@ -479,10 +477,14 @@ async function injectOverlay(page) {
         // Store reference to track element for re-positioning on scroll
         overlay._trackedElement = el;
 
+        // Use absolute positioning to support full page, not just viewport
+        const isVisible = rect.top >= 0 && rect.left >= 0 &&
+                         rect.top < window.innerHeight && rect.left < window.innerWidth;
+
         overlay.style.cssText = `
-          position: fixed;
-          left: ${rect.left}px;
-          top: ${rect.top}px;
+          position: absolute;
+          left: ${rect.left + window.scrollX}px;
+          top: ${rect.top + window.scrollY}px;
           width: ${rect.width}px;
           height: ${rect.height}px;
           border: 2px solid rgba(255, 0, 0, 0.8);
@@ -490,6 +492,7 @@ async function injectOverlay(page) {
           z-index: 2147483647;
           pointer-events: none;
           transition: all 0.1s ease-out;
+          display: ${isVisible ? 'block' : 'none'};
         `;
 
         // Create label badge
@@ -523,7 +526,7 @@ async function injectOverlay(page) {
       }
     });
 
-    // Add scroll listener to update overlay positions
+    // Add scroll listener to update overlay visibility (show/hide based on viewport)
     if (!window._overlayScrollListener) {
       window._overlayScrollListener = () => {
         const overlays = document.querySelectorAll('.browser-api-overlay');
@@ -531,16 +534,19 @@ async function injectOverlay(page) {
           const el = overlay._trackedElement;
           if (el) {
             const rect = el.getBoundingClientRect();
-            // Update position or hide if out of viewport
-            if (rect.width > 0 && rect.height > 0 &&
-                rect.top >= -rect.height && rect.left >= -rect.width &&
-                rect.top < window.innerHeight + rect.height &&
-                rect.left < window.innerWidth + rect.width) {
-              overlay.style.display = 'block';
-              overlay.style.left = rect.left + 'px';
-              overlay.style.top = rect.top + 'px';
+            // Update position and visibility
+            if (rect.width > 0 && rect.height > 0) {
+              // Update absolute position
+              overlay.style.left = (rect.left + window.scrollX) + 'px';
+              overlay.style.top = (rect.top + window.scrollY) + 'px';
               overlay.style.width = rect.width + 'px';
               overlay.style.height = rect.height + 'px';
+
+              // Show if in viewport, hide if not
+              const isVisible = rect.top >= -rect.height && rect.left >= -rect.width &&
+                               rect.top < window.innerHeight + rect.height &&
+                               rect.left < window.innerWidth + rect.width;
+              overlay.style.display = isVisible ? 'block' : 'none';
             } else {
               overlay.style.display = 'none';
             }
@@ -581,44 +587,67 @@ async function removeOverlay(page) {
 export function setupOverlayPersistence(tabInfo) {
   const { page, tabId, browserId } = tabInfo;
 
-  // Use domcontentloaded event which fires earlier and more reliably
-  const reInjectOverlay = async () => {
-    console.log(`[Overlay] Navigation detected for tab '${tabId}', overlayEnabled: ${tabInfo.overlayEnabled}`);
+  // Check if listener already exists
+  if (tabInfo._overlayListenerAttached) {
+    console.log(`[Overlay] Listener already attached for tab '${tabId}', skipping`);
+    return;
+  }
+
+  // Listen for frame navigation (most reliable for detecting page changes)
+  page.on('framenavigated', async (frame) => {
+    // Only handle main frame navigation (not iframes)
+    if (frame !== page.mainFrame()) {
+      return;
+    }
+
+    console.log(`[Overlay] Page navigation detected for tab '${tabId}' to URL: ${frame.url()}, overlayEnabled: ${tabInfo.overlayEnabled}`);
 
     if (tabInfo.overlayEnabled) {
       console.log(`[Overlay] Re-injecting overlay for tab '${tabId}' in browser '${browserId}'`);
       try {
-        // Add a small delay to ensure DOM is ready
-        await new Promise(resolve => setTimeout(resolve, 100));
+        // Wait for DOM to be ready
+        await page.waitForSelector('body', { timeout: 5000 }).catch(() => {
+          console.log(`[Overlay] Body not ready yet for tab '${tabId}', will try anyway`);
+        });
+
+        // Add a small delay to ensure DOM is stable
+        await new Promise(resolve => setTimeout(resolve, 200));
+
         const result = await injectOverlay(page);
-        console.log(`[Overlay] Re-injection result:`, result);
+        console.log(`[Overlay] Re-injection result for tab '${tabId}':`, result);
       } catch (error) {
-        console.error(`[Overlay] Failed to re-inject overlay:`, error.message);
+        console.error(`[Overlay] Failed to re-inject overlay for tab '${tabId}':`, error.message);
       }
+    } else {
+      console.log(`[Overlay] Overlay is disabled for tab '${tabId}', not re-injecting`);
     }
-  };
+  });
 
-  // Listen for multiple navigation events to ensure we catch them all
-  page.on('domcontentloaded', reInjectOverlay);
-  page.on('load', reInjectOverlay);
-
-  console.log(`[Overlay] Setup persistence listeners for tab '${tabId}' in browser '${browserId}'`);
+  tabInfo._overlayListenerAttached = true;
+  console.log(`[Overlay] Setup framenavigated listener for tab '${tabId}' in browser '${browserId}'`);
 }
 
 /**
  * Enable overlay for a tab
  * @param {string} browserId - Browser identifier
- * @param {string} tabId - Tab identifier
+ * @param {string} tabId - Tab identifier (optional, uses active tab if not provided)
  * @returns {Promise<Object>} Overlay result
  */
 export async function enableOverlay(browserId, tabId) {
   const tab = getTab(browserId, tabId);
 
+  console.log(`[Overlay] Enabling overlay for tab '${tab.tabId}' in browser '${browserId}'`);
+
+  // Ensure persistence listener is attached (important for existing tabs)
+  setupOverlayPersistence(tab);
+
   const result = await injectOverlay(tab.page);
 
   if (result.injected) {
     tab.overlayEnabled = true;
-    console.log(`[Overlay] Enabled overlay for tab '${tabId}' in browser '${browserId}'`);
+    console.log(`[Overlay] Successfully enabled overlay for tab '${tab.tabId}' in browser '${browserId}', overlayEnabled is now: ${tab.overlayEnabled}`);
+  } else {
+    console.log(`[Overlay] Overlay not injected for tab '${tab.tabId}': ${result.reason || 'unknown reason'}`);
   }
 
   return result;
@@ -627,7 +656,7 @@ export async function enableOverlay(browserId, tabId) {
 /**
  * Disable overlay for a tab
  * @param {string} browserId - Browser identifier
- * @param {string} tabId - Tab identifier
+ * @param {string} tabId - Tab identifier (optional, uses active tab if not provided)
  */
 export async function disableOverlay(browserId, tabId) {
   const tab = getTab(browserId, tabId);
@@ -635,7 +664,29 @@ export async function disableOverlay(browserId, tabId) {
   await removeOverlay(tab.page);
   tab.overlayEnabled = false;
 
-  console.log(`[Overlay] Disabled overlay for tab '${tabId}' in browser '${browserId}'`);
+  console.log(`[Overlay] Disabled overlay for tab '${tab.tabId}' in browser '${browserId}', overlayEnabled is now: ${tab.overlayEnabled}`);
+}
+
+/**
+ * Attach overlay persistence to all existing tabs across all browsers
+ * Useful for reconnecting after server restart
+ */
+export async function attachOverlayPersistenceToExistingTabs() {
+  const { listBrowsers } = await import('./browserManager.mjs');
+  const browsers = await listBrowsers();
+
+  let totalTabs = 0;
+  for (const browserInfo of browsers) {
+    const browserData = getBrowser(browserInfo.browserId);
+    if (browserData && browserData.tabs) {
+      for (const tab of browserData.tabs.values()) {
+        setupOverlayPersistence(tab);
+        totalTabs++;
+      }
+    }
+  }
+
+  console.log(`[Overlay] Attached persistence listeners to ${totalTabs} existing tabs`);
 }
 
 export default {
@@ -650,6 +701,7 @@ export default {
   startActiveTabDetection,
   stopActiveTabDetection,
   setupOverlayPersistence,
+  attachOverlayPersistenceToExistingTabs,
   enableOverlay,
   disableOverlay
 };

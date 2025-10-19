@@ -155,6 +155,10 @@ const startApplication = async () => {
     console.log('\nStarting VNC Proxy...');
     startVncProxy(VNC_PROXY_PORT);
     console.log('');
+
+    // Attach overlay persistence to existing tabs (in case of server restart)
+    const { attachOverlayPersistenceToExistingTabs } = await import('./services/multiBrowserTabManager.mjs');
+    await attachOverlayPersistenceToExistingTabs();
   } catch (error) {
     console.error("Failed to start application:", error);
     process.exit(1);

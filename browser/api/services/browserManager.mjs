@@ -43,6 +43,72 @@ export async function applyStealthToPage(page, userAgent = null) {
   } catch (error) {
     console.warn('Failed to inject weak signals mitigation script on new page:', error.message);
   }
+
+  // Force all links to open in current tab (override target="_blank")
+  await page.evaluateOnNewDocument(() => {
+    // Remove target="_blank" from all links
+    const removeTargetBlank = () => {
+      const links = document.querySelectorAll('a[target="_blank"], a[target="blank"]');
+      links.forEach(link => {
+        link.removeAttribute('target');
+      });
+    };
+
+    // Run on DOM ready
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', removeTargetBlank);
+    } else {
+      removeTargetBlank();
+    }
+
+    // Also observe for dynamically added links
+    const observer = new MutationObserver(() => {
+      removeTargetBlank();
+    });
+
+    // Start observing when DOM is ready
+    if (document.body) {
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true
+      });
+    } else {
+      document.addEventListener('DOMContentLoaded', () => {
+        observer.observe(document.body, {
+          childList: true,
+          subtree: true
+        });
+      });
+    }
+
+    // Override window.open to navigate in current tab instead
+    const originalWindowOpen = window.open;
+    window.open = function(url, target, features) {
+      // If trying to open in new window/tab, navigate current page instead
+      if (url) {
+        window.location.href = url;
+        return window;
+      }
+      // If no URL, use original behavior
+      return originalWindowOpen.call(this, url, target, features);
+    };
+  });
+
+  // Also block popup windows at the Puppeteer level
+  page.on('popup', async (popup) => {
+    const popupUrl = popup.url();
+    console.log(`[Browser] Blocked popup to ${popupUrl}, navigating current tab instead`);
+
+    // Navigate the current page to the popup URL
+    if (popupUrl && popupUrl !== 'about:blank') {
+      await page.goto(popupUrl).catch(err => {
+        console.error('[Browser] Failed to navigate to popup URL:', err.message);
+      });
+    }
+
+    // Close the popup
+    await popup.close().catch(() => {});
+  });
 }
 
 /**
