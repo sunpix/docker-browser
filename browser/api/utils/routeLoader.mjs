@@ -3,16 +3,20 @@
  * Automatically discovers and mounts routes based on folder structure
  *
  * File naming conventions:
- * - Files in a directory are routes for that path
+ * - index.mjs handles the base path (can export multiple methods)
+ * - Other .mjs files add to the path
  * - :param folders represent route parameters
- * - HTTP method is determined by export or filename
+ * - HTTP method is determined by export
  *
  * Examples:
- *   routes/browsers/create.mjs → POST /browsers
- *   routes/browsers/list.mjs → GET /browsers
- *   routes/browsers/:browserId/get.mjs → GET /browsers/:browserId
+ *   routes/browsers/index.mjs → GET/POST /browsers (multiple methods)
+ *   routes/browsers/:browserId/index.mjs → GET/DELETE/PATCH /browsers/:browserId
  *   routes/browsers/:browserId/navigate.mjs → POST /browsers/:browserId/navigate
  *   routes/browsers/:browserId/scroll/down.mjs → POST /browsers/:browserId/scroll/down
+ *
+ * index.mjs can export:
+ *   - Array: export default [{ method: 'get', handler }, { method: 'post', handler }]
+ *   - Single: export default { method: 'get', handler }
  */
 
 import { Router } from 'express';
@@ -153,7 +157,14 @@ async function mountDirectoryRoutes(rootDir, currentDir, parentRouter) {
   const files = entries.filter(e => e.isFile() && e.name.endsWith('.mjs'));
   const dirs = entries.filter(e => e.isDirectory());
 
-  // Load route files in current directory
+  // Check for index.mjs first - it handles the current path
+  const indexFile = files.find(f => basename(f.name, '.mjs') === 'index');
+  if (indexFile) {
+    const filePath = join(currentDir, indexFile.name);
+    await loadIndexFile(filePath, parentRouter, rootDir);
+  }
+
+  // Load other route files in current directory
   for (const file of files) {
     const filePath = join(currentDir, file.name);
     const fileName = basename(file.name, '.mjs');
@@ -177,6 +188,82 @@ async function mountDirectoryRoutes(rootDir, currentDir, parentRouter) {
 
     console.log(`📁 Mounted router at ${mountPath}`);
   }
+}
+
+/**
+ * Load an index.mjs file which can export multiple methods for the same path
+ * @param {string} filePath - Path to index.mjs file
+ * @param {Router} router - Express router
+ * @param {string} rootDir - Root directory for relative path display
+ */
+async function loadIndexFile(filePath, router, rootDir) {
+  try {
+    const routeModule = await import('file://' + filePath);
+
+    // index.mjs can export:
+    // 1. Default export with array of route configs: [{ method, handler }, ...]
+    // 2. Default export with single route config: { method, handler }
+    // 3. Named exports for each method: { get: handler, post: handler, ... }
+
+    const routeConfig = routeModule.default || routeModule;
+
+    // Handle array of route configs
+    if (Array.isArray(routeConfig)) {
+      for (const config of routeConfig) {
+        await mountSingleRoute(config, router, '/', filePath, rootDir);
+      }
+    }
+    // Handle single route config with method/handler
+    else if (routeConfig.method && routeConfig.handler) {
+      await mountSingleRoute(routeConfig, router, '/', filePath, rootDir);
+    }
+    // Handle named method exports (get, post, delete, etc.)
+    else {
+      const validMethods = ['get', 'post', 'put', 'patch', 'delete'];
+      for (const method of validMethods) {
+        if (typeof routeConfig[method] === 'function') {
+          await mountSingleRoute(
+            { method, handler: routeConfig[method] },
+            router,
+            '/',
+            filePath,
+            rootDir
+          );
+        }
+      }
+    }
+
+  } catch (error) {
+    console.error(`✗ Failed to load index file ${filePath}:`, error.message);
+  }
+}
+
+/**
+ * Mount a single route config
+ * @param {Object} config - Route config { method, handler }
+ * @param {Router} router - Express router
+ * @param {string} path - Route path
+ * @param {string} filePath - Source file path
+ * @param {string} rootDir - Root directory for relative path display
+ */
+async function mountSingleRoute(config, router, path, filePath, rootDir) {
+  const method = config.method.toLowerCase();
+  const validMethods = ['get', 'post', 'put', 'patch', 'delete'];
+
+  if (!validMethods.includes(method)) {
+    console.warn(`⚠️  Invalid HTTP method "${method}" in ${filePath}`);
+    return;
+  }
+
+  if (typeof config.handler !== 'function') {
+    console.warn(`⚠️  Handler is not a function in ${filePath}`);
+    return;
+  }
+
+  // Mount the route
+  router[method](path, config.handler);
+
+  console.log(`✓ ${method.toUpperCase().padEnd(6)} ${path.padEnd(50)} ← ${relative(process.cwd(), filePath)}`);
 }
 
 export default {

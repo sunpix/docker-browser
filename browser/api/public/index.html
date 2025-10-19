@@ -224,9 +224,9 @@
                     <button
                       @click="endpoint.expanded = !endpoint.expanded"
                       class="w-full px-4 py-3 flex items-center justify-between hover:bg-zinc-50 transition-colors">
-                      <div class="flex items-center gap-3">
+                      <div class="flex items-center gap-3 flex-1 min-w-0">
                         <span
-                          class="px-2 py-1 text-xs font-bold rounded font-mono"
+                          class="px-2 py-1 text-xs font-bold rounded font-mono flex-shrink-0"
                           :class="{
                             'bg-blue-100 text-blue-700': endpoint.method === 'GET',
                             'bg-green-100 text-green-700': endpoint.method === 'POST',
@@ -235,10 +235,11 @@
                           }"
                           x-text="endpoint.method">
                         </span>
-                        <span class="text-sm font-medium text-zinc-950" x-text="endpoint.name"></span>
+                        <span class="text-sm font-medium text-zinc-950 flex-shrink-0" x-text="endpoint.name"></span>
+                        <code class="text-xs text-zinc-500 font-mono truncate" x-text="endpoint.path"></code>
                       </div>
                       <svg
-                        class="w-5 h-5 text-zinc-400 transition-transform"
+                        class="w-5 h-5 text-zinc-400 transition-transform flex-shrink-0 ml-2"
                         :class="{ 'rotate-180': endpoint.expanded }"
                         fill="none"
                         stroke="currentColor"
@@ -252,14 +253,7 @@
                       <div class="space-y-3">
                         <!-- Description -->
                         <div>
-                          <div class="text-xs font-semibold text-zinc-500 uppercase mb-1">Description</div>
                           <p class="text-sm text-zinc-700" x-text="endpoint.description"></p>
-                        </div>
-
-                        <!-- Endpoint Path -->
-                        <div>
-                          <div class="text-xs font-semibold text-zinc-500 uppercase mb-1">Endpoint</div>
-                          <code class="text-xs bg-zinc-900 text-zinc-100 px-2 py-1 rounded font-mono" x-text="endpoint.path"></code>
                         </div>
 
                         <!-- Parameters -->
