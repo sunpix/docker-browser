@@ -361,6 +361,9 @@ export async function createBrowser(browserId, config = {}) {
 
     browsers.set(browserId, browserInfo);
 
+    // Sync all pages from the browser (in case session restored tabs)
+    await syncBrowserTabs(browserId, browserInfo, initialPage);
+
     // Handle browser disconnection
     browser.on('disconnected', () => {
       console.log(`Browser '${browserId}' disconnected`);
@@ -699,6 +702,78 @@ export async function clearAllBrowsers() {
 }
 
 /**
+ * Sync all browser pages with internal tab tracking
+ * This is needed when a browser restores tabs from a session
+ * @param {string} browserId - Browser identifier
+ * @param {Object} browserInfo - Browser information object
+ * @param {Page} initialPage - The initial page returned by puppeteer
+ */
+async function syncBrowserTabs(browserId, browserInfo, initialPage) {
+  try {
+    console.log(`🔄 Syncing tabs for browser '${browserId}'...`);
+
+    // Get all pages from the browser
+    const allPages = await browserInfo.browser.pages();
+    console.log(`Found ${allPages.length} pages in browser`);
+
+    let tabIndex = 0;
+
+    // Process each page
+    for (const page of allPages) {
+      // Check if this page is already tracked
+      let isTracked = false;
+      for (const tab of browserInfo.tabs.values()) {
+        if (tab.page === page) {
+          isTracked = true;
+          break;
+        }
+      }
+
+      // Skip if already tracked
+      if (isTracked) {
+        continue;
+      }
+
+      // Generate a unique tab ID for restored tabs
+      const tabId = `restored_${Date.now()}_${tabIndex}`;
+
+      // Apply stealth to restored page
+      await applyStealthToPage(page, browserInfo.config.userAgent);
+
+      // Get page info
+      let url = 'about:blank';
+      let title = 'New Tab';
+      try {
+        url = page.url();
+        title = await page.title() || 'New Tab';
+      } catch (error) {
+        console.warn(`Could not get info for restored tab: ${error.message}`);
+      }
+
+      // Add to tabs map
+      browserInfo.tabs.set(tabId, {
+        tabId,
+        page,
+        url,
+        title,
+        index: tabIndex,
+        active: page === initialPage,
+        created: new Date(),
+        restored: true // Mark as restored for tracking
+      });
+
+      console.log(`✓ Synced restored tab: ${tabId} (${title})`);
+      tabIndex++;
+    }
+
+    console.log(`✓ Tab sync complete. Tracking ${browserInfo.tabs.size} tabs`);
+  } catch (error) {
+    console.error(`Failed to sync tabs for browser '${browserId}':`, error);
+    // Don't throw - browser should still work with initial tab
+  }
+}
+
+/**
  * Helper: Calculate uptime
  * @param {Date} startTime - Start time
  * @returns {string} Formatted uptime
@@ -707,7 +782,7 @@ function getUptime(startTime) {
   const uptimeMs = Date.now() - startTime.getTime();
   const hours = Math.floor(uptimeMs / 3600000);
   const minutes = Math.floor((uptimeMs % 3600000) / 60000);
-  
+
   if (hours > 0) {
     return `${hours}h ${minutes}m`;
   }
