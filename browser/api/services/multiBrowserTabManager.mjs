@@ -57,11 +57,15 @@ export async function createTab(browserId, tabId = null, url = null) {
       title: await page.title() || 'New Tab',
       index: browserInfo.tabs.size,
       active: true,
-      created: new Date()
+      created: new Date(),
+      overlayEnabled: false
     };
 
     // Store tab
     browserInfo.tabs.set(tabId, tabInfo);
+
+    // Setup overlay persistence listener
+    setupOverlayPersistence(tabInfo);
 
     return {
       tabId,
@@ -439,6 +443,192 @@ export function updateTabInfo(browserId, tabId, url, title) {
   }
 }
 
+/**
+ * Inject overlay script into a page
+ * @param {Object} page - Puppeteer page
+ * @returns {Promise<Object>} Overlay result
+ */
+async function injectOverlay(page) {
+  return await page.evaluate(() => {
+    // Check if overlays already exist
+    const existingOverlays = document.querySelectorAll('.browser-api-overlay');
+    if (existingOverlays.length > 0) {
+      return { injected: false, reason: 'already exists' };
+    }
+
+    // Create new overlays
+    const clickable = document.querySelectorAll('a, button, input, select, textarea, [onclick], [role="button"]');
+    const overlayElements = [];
+    let labelCounter = 1;
+
+    clickable.forEach((el) => {
+      const rect = el.getBoundingClientRect();
+      // Check if element is visible in viewport
+      if (rect.width > 0 && rect.height > 0 &&
+          rect.top >= 0 && rect.left >= 0 &&
+          rect.top < window.innerHeight && rect.left < window.innerWidth) {
+        const label = labelCounter.toString();
+        labelCounter++;
+
+        // Create overlay element
+        const overlay = document.createElement('div');
+        overlay.className = 'browser-api-overlay';
+        overlay.setAttribute('data-overlay-label', label);
+        overlay.setAttribute('data-element-type', el.tagName.toLowerCase());
+
+        // Store reference to track element for re-positioning on scroll
+        overlay._trackedElement = el;
+
+        overlay.style.cssText = `
+          position: fixed;
+          left: ${rect.left}px;
+          top: ${rect.top}px;
+          width: ${rect.width}px;
+          height: ${rect.height}px;
+          border: 2px solid rgba(255, 0, 0, 0.8);
+          box-sizing: border-box;
+          z-index: 2147483647;
+          pointer-events: none;
+          transition: all 0.1s ease-out;
+        `;
+
+        // Create label badge
+        const badge = document.createElement('div');
+        badge.style.cssText = `
+          position: absolute;
+          top: -2px;
+          left: -2px;
+          background: rgba(255, 0, 0, 0.9);
+          color: white;
+          font-weight: bold;
+          font-size: 11px;
+          font-family: monospace;
+          padding: 2px 6px;
+          border-radius: 3px;
+          line-height: 1;
+          white-space: nowrap;
+        `;
+        badge.textContent = label;
+        overlay.appendChild(badge);
+
+        document.body.appendChild(overlay);
+
+        overlayElements.push({
+          label,
+          text: el.textContent?.trim().substring(0, 100) || '',
+          selector: el.tagName.toLowerCase() + (el.id ? `#${el.id}` : el.className ? `.${el.className.split(' ')[0]}` : ''),
+          type: el.tagName.toLowerCase(),
+          href: el.href || null
+        });
+      }
+    });
+
+    // Add scroll listener to update overlay positions
+    if (!window._overlayScrollListener) {
+      window._overlayScrollListener = () => {
+        const overlays = document.querySelectorAll('.browser-api-overlay');
+        overlays.forEach(overlay => {
+          const el = overlay._trackedElement;
+          if (el) {
+            const rect = el.getBoundingClientRect();
+            // Update position or hide if out of viewport
+            if (rect.width > 0 && rect.height > 0 &&
+                rect.top >= -rect.height && rect.left >= -rect.width &&
+                rect.top < window.innerHeight + rect.height &&
+                rect.left < window.innerWidth + rect.width) {
+              overlay.style.display = 'block';
+              overlay.style.left = rect.left + 'px';
+              overlay.style.top = rect.top + 'px';
+              overlay.style.width = rect.width + 'px';
+              overlay.style.height = rect.height + 'px';
+            } else {
+              overlay.style.display = 'none';
+            }
+          }
+        });
+      };
+
+      window.addEventListener('scroll', window._overlayScrollListener, { passive: true });
+      window.addEventListener('resize', window._overlayScrollListener, { passive: true });
+    }
+
+    return { injected: true, count: overlayElements.length, elements: overlayElements };
+  });
+}
+
+/**
+ * Remove overlay from a page
+ * @param {Object} page - Puppeteer page
+ */
+async function removeOverlay(page) {
+  await page.evaluate(() => {
+    const existingOverlays = document.querySelectorAll('.browser-api-overlay');
+    existingOverlays.forEach(el => el.remove());
+
+    // Clean up listeners
+    if (window._overlayScrollListener) {
+      window.removeEventListener('scroll', window._overlayScrollListener);
+      window.removeEventListener('resize', window._overlayScrollListener);
+      delete window._overlayScrollListener;
+    }
+  });
+}
+
+/**
+ * Setup overlay persistence for a tab
+ * @param {Object} tabInfo - Tab information
+ */
+export function setupOverlayPersistence(tabInfo) {
+  const { page, tabId, browserId } = tabInfo;
+
+  // Listen for page load/navigation events
+  page.on('load', async () => {
+    if (tabInfo.overlayEnabled) {
+      console.log(`[Overlay] Re-injecting overlay for tab '${tabId}' in browser '${browserId}' after navigation`);
+      try {
+        await injectOverlay(page);
+      } catch (error) {
+        console.error(`[Overlay] Failed to re-inject overlay:`, error);
+      }
+    }
+  });
+
+  console.log(`[Overlay] Setup persistence listener for tab '${tabId}' in browser '${browserId}'`);
+}
+
+/**
+ * Enable overlay for a tab
+ * @param {string} browserId - Browser identifier
+ * @param {string} tabId - Tab identifier
+ * @returns {Promise<Object>} Overlay result
+ */
+export async function enableOverlay(browserId, tabId) {
+  const tab = getTab(browserId, tabId);
+
+  const result = await injectOverlay(tab.page);
+
+  if (result.injected) {
+    tab.overlayEnabled = true;
+    console.log(`[Overlay] Enabled overlay for tab '${tabId}' in browser '${browserId}'`);
+  }
+
+  return result;
+}
+
+/**
+ * Disable overlay for a tab
+ * @param {string} browserId - Browser identifier
+ * @param {string} tabId - Tab identifier
+ */
+export async function disableOverlay(browserId, tabId) {
+  const tab = getTab(browserId, tabId);
+
+  await removeOverlay(tab.page);
+  tab.overlayEnabled = false;
+
+  console.log(`[Overlay] Disabled overlay for tab '${tabId}' in browser '${browserId}'`);
+}
+
 export default {
   createTab,
   listTabs,
@@ -449,5 +639,8 @@ export default {
   switchToTab,
   updateTabInfo,
   startActiveTabDetection,
-  stopActiveTabDetection
+  stopActiveTabDetection,
+  setupOverlayPersistence,
+  enableOverlay,
+  disableOverlay
 };

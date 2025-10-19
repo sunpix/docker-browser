@@ -26,27 +26,35 @@ export default {
         const overlays = document.querySelectorAll('[data-overlay-label]');
         for (const overlay of overlays) {
           if (overlay.getAttribute('data-overlay-label') === overlayLabel) {
+            // Get the bounding rect BEFORE hiding the overlay
+            const rect = overlay.getBoundingClientRect();
+            const centerX = rect.left + rect.width / 2;
+            const centerY = rect.top + rect.height / 2;
+
             // Temporarily hide the overlay to get the element behind it
             const originalDisplay = overlay.style.display;
             const originalPointerEvents = overlay.style.pointerEvents;
             overlay.style.display = 'none';
 
             try {
-              // Get the actual element behind the overlay
-              const rect = overlay.getBoundingClientRect();
-              const element = document.elementFromPoint(
-                rect.left + rect.width / 2,
-                rect.top + rect.height / 2
-              );
+              // Get the actual element behind the overlay using the saved coordinates
+              const element = document.elementFromPoint(centerX, centerY);
 
               // Restore overlay visibility
               overlay.style.display = originalDisplay;
               overlay.style.pointerEvents = originalPointerEvents;
 
-              if (element && typeof element.click === 'function') {
+              if (!element) {
+                console.error('No element found at overlay position', { centerX, centerY, overlayLabel });
+                return false;
+              }
+
+              console.log('Found element behind overlay:', element.tagName, element.className, element.id);
+
+              if (typeof element.click === 'function') {
                 element.click();
                 return true;
-              } else if (element) {
+              } else {
                 // If element doesn't have click method, try creating a click event
                 const clickEvent = new MouseEvent('click', {
                   view: window,
@@ -60,6 +68,7 @@ export default {
               // Restore overlay visibility on error
               overlay.style.display = originalDisplay;
               overlay.style.pointerEvents = originalPointerEvents;
+              console.error('Error clicking overlay element:', err);
               throw err;
             }
           }
