@@ -17,15 +17,19 @@ export default {
 
       const tab = tabManager.getTab(browserId, tabId);
 
-      // Get cleaned HTML content
+      // Get cleaned HTML content (without modifying the actual page)
       const html = await tab.page.evaluate(() => {
-        // Remove script and style elements
-        const scripts = document.querySelectorAll('script, style');
-        scripts.forEach(el => el.remove());
-
         // Get main content or body
         const main = document.querySelector('main, article, [role="main"]') || document.body;
-        return main.innerHTML;
+
+        // Clone the content so we don't modify the actual page
+        const clone = main.cloneNode(true);
+
+        // Remove script and style elements from the CLONE only
+        const scripts = clone.querySelectorAll('script, style');
+        scripts.forEach(el => el.remove());
+
+        return clone.innerHTML;
       });
 
       // Convert to markdown
