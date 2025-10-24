@@ -7,138 +7,143 @@ export const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 // Browser API Client
 class BrowserClient {
   constructor() {
-    // Read config values dynamically instead of storing them
+    // Use a fixed browser ID for all MCP operations
+    this.browserId = 'mcp';
   }
-  
+
   get apiUrl() {
     return config.browserApiUrl;
   }
-  
+
   get timeout() {
     return config.apiTimeout;
   }
 
-  async navigate(url, sessionId = null) {
+  async navigate(url, tabId = null) {
     const response = await axios.post(
-      `${this.apiUrl}/navigate`,
-      { url, sessionId },
+      `${this.apiUrl}/browsers/${this.browserId}/navigate`,
+      { url, tabId },
+      { timeout: this.timeout }
+    );
+    // Return with consistent sessionId naming
+    return {
+      ...response.data,
+      sessionId: response.data.tabId
+    };
+  }
+
+  async getHtml(tabId) {
+    const response = await axios.post(
+      `${this.apiUrl}/browsers/${this.browserId}/get/html`,
+      { tabId },
       { timeout: this.timeout }
     );
     return response.data;
   }
 
-  async getHtml(sessionId) {
+  async getText(tabId) {
     const response = await axios.post(
-      `${this.apiUrl}/get/html`,
-      { sessionId },
+      `${this.apiUrl}/browsers/${this.browserId}/get/text`,
+      { tabId },
       { timeout: this.timeout }
     );
     return response.data;
   }
 
-  async getText(sessionId) {
+  async getMarkdown(tabId) {
     const response = await axios.post(
-      `${this.apiUrl}/get/text`,
-      { sessionId },
+      `${this.apiUrl}/browsers/${this.browserId}/get/markdown`,
+      { tabId },
       { timeout: this.timeout }
     );
     return response.data;
   }
 
-  async getMarkdown(sessionId) {
+  async getLinks(tabId) {
     const response = await axios.post(
-      `${this.apiUrl}/get/markdown`,
-      { sessionId },
+      `${this.apiUrl}/browsers/${this.browserId}/get/links`,
+      { tabId },
       { timeout: this.timeout }
     );
     return response.data;
   }
 
-  async getLinks(sessionId) {
+  async screenshot(tabId, fullPage = false) {
     const response = await axios.post(
-      `${this.apiUrl}/get/links`,
-      { sessionId },
+      `${this.apiUrl}/browsers/${this.browserId}/screenshot`,
+      { tabId, fullPage },
       { timeout: this.timeout }
     );
     return response.data;
   }
 
-  async screenshot(sessionId, fullPage = false) {
+  async back(tabId) {
     const response = await axios.post(
-      `${this.apiUrl}/screenshot`,
-      { sessionId, fullPage },
+      `${this.apiUrl}/browsers/${this.browserId}/back`,
+      { tabId },
       { timeout: this.timeout }
     );
     return response.data;
   }
 
-  async back(sessionId) {
+  async scrollDown(tabId, pixels = 300) {
     const response = await axios.post(
-      `${this.apiUrl}/browser/back`,
-      { sessionId },
+      `${this.apiUrl}/browsers/${this.browserId}/scroll/down`,
+      { tabId, amount: pixels },
       { timeout: this.timeout }
     );
     return response.data;
   }
 
-  async scrollDown(sessionId, pixels = 300) {
+  async scrollUp(tabId, pixels = 300) {
     const response = await axios.post(
-      `${this.apiUrl}/scroll/down`,
-      { sessionId, amount: pixels },
+      `${this.apiUrl}/browsers/${this.browserId}/scroll/up`,
+      { tabId, amount: pixels },
       { timeout: this.timeout }
     );
     return response.data;
   }
 
-  async scrollUp(sessionId, pixels = 300) {
+  async enableOverlay(tabId, show = true) {
     const response = await axios.post(
-      `${this.apiUrl}/scroll/up`,
-      { sessionId, amount: pixels },
+      `${this.apiUrl}/browsers/${this.browserId}/overlay`,
+      { tabId, show },
       { timeout: this.timeout }
     );
     return response.data;
   }
 
-  async enableOverlay(sessionId, show = true) {
+  async clickOverlay(tabId, number) {
     const response = await axios.post(
-      `${this.apiUrl}/overlay`,
-      { sessionId, show },
+      `${this.apiUrl}/browsers/${this.browserId}/click/overlay`,
+      { tabId, number },
       { timeout: this.timeout }
     );
     return response.data;
   }
 
-  async clickOverlay(sessionId, number) {
+  async clickViewport(tabId, x, y) {
     const response = await axios.post(
-      `${this.apiUrl}/click/click-overlay`,
-      { sessionId, number },
+      `${this.apiUrl}/browsers/${this.browserId}/click/viewport`,
+      { tabId, x, y },
       { timeout: this.timeout }
     );
     return response.data;
   }
 
-  async clickViewport(sessionId, x, y) {
+  async type(tabId, text) {
     const response = await axios.post(
-      `${this.apiUrl}/click/viewport`,
-      { sessionId, x, y },
+      `${this.apiUrl}/browsers/${this.browserId}/type`,
+      { tabId, text },
       { timeout: this.timeout }
     );
     return response.data;
   }
 
-  async type(sessionId, text) {
+  async key(tabId, keys) {
     const response = await axios.post(
-      `${this.apiUrl}/type`,
-      { sessionId, text },
-      { timeout: this.timeout }
-    );
-    return response.data;
-  }
-
-  async key(sessionId, keys) {
-    const response = await axios.post(
-      `${this.apiUrl}/key`,
-      { sessionId, keys },
+      `${this.apiUrl}/browsers/${this.browserId}/key`,
+      { tabId, keys },
       { timeout: this.timeout }
     );
     return response.data;
@@ -147,11 +152,11 @@ class BrowserClient {
   // Extract metadata from HTML
   extractMetadata(html) {
     const metaTags = {};
-    
+
     // Extract title
     const titleMatch = html.match(/<title>(.*?)<\/title>/i);
     if (titleMatch) metaTags.title = titleMatch[1];
-    
+
     // Extract meta tags
     const metaMatches = html.matchAll(/<meta\s+([^>]+)>/gi);
     for (const match of metaMatches) {
@@ -159,7 +164,7 @@ class BrowserClient {
       const nameMatch = attrs.match(/name=["']([^"']+)["']/i);
       const propertyMatch = attrs.match(/property=["']([^"']+)["']/i);
       const contentMatch = attrs.match(/content=["']([^"']+)["']/i);
-      
+
       if (contentMatch) {
         const key = nameMatch ? nameMatch[1] : propertyMatch ? propertyMatch[1] : null;
         if (key) {
@@ -167,7 +172,7 @@ class BrowserClient {
         }
       }
     }
-    
+
     return metaTags;
   }
 }

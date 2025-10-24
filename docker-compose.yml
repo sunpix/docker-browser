@@ -23,7 +23,7 @@ services:
   wireguard:
     ports:
       - "9941:${API_PORT:-3000}"
-      - "9942:${MCP_PORT:-3001}"
+      - "9942:${MCP_PORT:-4000}"
       - "9950:${VNC_PROXY_PORT:-9950}"
     build:
       context: ./wireguard
@@ -43,6 +43,35 @@ services:
       - ./wireguard/mullvad:/vpn
     env_file:
       - .env
+    networks:
+      - proxy
+      - default
+    labels:
+      - traefik.enable=true
+
+      # MCP endpoint - highest priority
+      - traefik.http.routers.frontbrowser-mcp.rule=Host(`frontbrowser.a.spring.nl`) && PathPrefix(`/mcp`)
+      - traefik.http.routers.frontbrowser-mcp.priority=200
+      - traefik.http.routers.frontbrowser-mcp.service=frontbrowser-mcp
+      - traefik.http.services.frontbrowser-mcp.loadbalancer.server.port=4000
+
+      # VNC WebSocket endpoint - high priority
+      - traefik.http.routers.frontbrowser-vnc.rule=Host(`frontbrowser.a.spring.nl`) && PathPrefix(`/vnc`)
+      - traefik.http.routers.frontbrowser-vnc.priority=150
+      - traefik.http.routers.frontbrowser-vnc.service=frontbrowser-vnc
+      - traefik.http.services.frontbrowser-vnc.loadbalancer.server.port=9950
+
+      # Main Browser API - default route
+      - traefik.http.routers.frontbrowser-api.rule=Host(`frontbrowser.a.spring.nl`)
+      - traefik.http.routers.frontbrowser-api.priority=100
+      - traefik.http.routers.frontbrowser-api.service=frontbrowser-api
+      - traefik.http.services.frontbrowser-api.loadbalancer.server.port=3000
 
 volumes:
   chrome-data:
+
+networks:
+  proxy:
+    external: true
+  default:
+    driver: bridge

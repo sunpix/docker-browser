@@ -748,7 +748,7 @@
   <script>
     function frontbrowser() {
       return {
-        API_URL: 'http://localhost:9941',
+        API_URL: window.location.origin,
         browsers: [],
         availableExtensions: [],
         selectedBrowserId: null,
@@ -800,7 +800,7 @@
         resizeStartHeight: 0,
 
         get vncUrl() {
-          return this.selectedBrowserId ? `http://localhost:9950/vnc/${this.selectedBrowserId}` : '';
+          return this.selectedBrowserId ? `/vnc/${this.selectedBrowserId}` : '';
         },
 
         init() {
