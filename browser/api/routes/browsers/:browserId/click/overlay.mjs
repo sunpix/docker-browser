@@ -53,7 +53,6 @@ export default {
 
               if (typeof element.click === 'function') {
                 element.click();
-                return true;
               } else {
                 // If element doesn't have click method, try creating a click event
                 const clickEvent = new MouseEvent('click', {
@@ -62,8 +61,16 @@ export default {
                   cancelable: true
                 });
                 element.dispatchEvent(clickEvent);
-                return true;
               }
+
+              // For input elements, explicitly focus them
+              const focusableElements = ['INPUT', 'TEXTAREA', 'SELECT'];
+              if (focusableElements.includes(element.tagName) && typeof element.focus === 'function') {
+                element.focus();
+                console.log('Focused input element:', element.tagName);
+              }
+
+              return true;
             } catch (err) {
               // Restore overlay visibility on error
               overlay.style.display = originalDisplay;
