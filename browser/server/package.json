@@ -1,0 +1,14 @@
+{
+  "name": "frontbrowser-v3",
+  "version": "3.0.0",
+  "description": "Brave browser with CDP WebSocket for remote Playwright/Puppeteer connections",
+  "type": "module",
+  "scripts": {
+    "start": "node index.mjs",
+    "dev": "node --watch index.mjs"
+  },
+  "dependencies": {
+    "http-proxy": "^1.18.1",
+    "playwright-core": "^1.50.0"
+  }
+}

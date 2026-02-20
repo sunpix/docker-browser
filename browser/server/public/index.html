@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FrontBrowser v3</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    #script-editor {
+      font-family: 'SF Mono', 'Fira Code', 'Fira Mono', Menlo, Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.5;
+      tab-size: 2;
+      resize: none;
+    }
+    #script-editor:focus { outline: none; border-color: #3f3f46; }
+    #output pre { white-space: pre-wrap; word-break: break-word; }
+    .spinner { animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body class="bg-zinc-950 text-zinc-100 font-sans antialiased min-h-screen">
+  <div class="max-w-7xl mx-auto px-6 py-8">
+
+    <!-- Header -->
+    <div class="flex items-center justify-between mb-8">
+      <div>
+        <h1 class="text-2xl font-bold tracking-tight">FrontBrowser <span class="text-zinc-500 font-normal">v3</span></h1>
+        <p class="text-zinc-500 text-sm mt-1">Remote browser via Chrome DevTools Protocol</p>
+      </div>
+      <div class="flex items-center gap-4">
+        <div id="status-badge" class="flex items-center gap-2 text-sm">
+          <span class="w-2 h-2 rounded-full bg-zinc-600"></span>
+          <span class="text-zinc-400">Loading...</span>
+        </div>
+        <a href="/vnc" target="_blank" class="text-sm text-zinc-400 hover:text-white transition-colors">VNC Fullscreen</a>
+      </div>
+    </div>
+
+    <!-- Main layout: VNC left, Script runner right -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+
+      <!-- VNC Viewer -->
+      <div>
+        <div class="bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden">
+          <div class="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between">
+            <span class="text-sm font-medium text-zinc-400">Live View</span>
+            <span id="connections-badge" class="text-xs text-zinc-600">0 connections</span>
+          </div>
+          <div style="aspect-ratio: 16/10;">
+            <iframe id="vnc-frame" class="w-full h-full border-0" loading="lazy"></iframe>
+          </div>
+        </div>
+      </div>
+
+      <!-- Script Runner -->
+      <div class="flex flex-col">
+        <div class="bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden flex flex-col" style="height: 100%;">
+          <!-- Script header with demo dropdown -->
+          <div class="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-3">
+            <span class="text-sm font-medium text-zinc-400 shrink-0">Script Runner</span>
+            <select id="demo-select" class="bg-zinc-800 border border-zinc-700 text-zinc-300 text-sm rounded px-2 py-1 flex-1 max-w-xs">
+              <option value="">-- Load demo script --</option>
+            </select>
+          </div>
+
+          <!-- Editor -->
+          <div class="flex-1 min-h-0 flex flex-col">
+            <textarea id="script-editor" class="flex-1 w-full bg-zinc-950 text-zinc-200 p-4 border-0 border-b border-zinc-800"
+              placeholder="// Write your Playwright script here...
+// Available: browser, context, page, console.log()
+//
+// Example:
+// await page.goto('https://example.com');
+// console.log(await page.title());"
+              spellcheck="false"></textarea>
+          </div>
+
+          <!-- Run button + status -->
+          <div class="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+              <button id="run-btn" onclick="runScript()" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">
+                Run
+              </button>
+              <span id="run-status" class="text-xs text-zinc-500"></span>
+            </div>
+            <button onclick="clearOutput()" class="text-xs text-zinc-600 hover:text-zinc-400 transition-colors">Clear output</button>
+          </div>
+
+          <!-- Output -->
+          <div id="output" class="bg-zinc-950 p-4 overflow-y-auto text-sm font-mono" style="min-height: 120px; max-height: 200px;">
+            <pre class="text-zinc-500">Output will appear here...</pre>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Connection Info -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+      <div class="bg-zinc-900 border border-zinc-800 rounded-lg p-5">
+        <div class="text-xs font-medium text-zinc-500 uppercase tracking-wider mb-3">Connect with Playwright</div>
+        <pre class="text-sm overflow-x-auto"><code class="text-zinc-300">import { chromium } from 'playwright';
+
+const browser = await chromium.connectOverCDP(
+  '<span class="cdp-url text-emerald-400">...</span>'
+);
+const context = browser.contexts()[0];
+const page = await context.newPage();
+await page.goto('https://example.com');</code></pre>
+      </div>
+      <div class="bg-zinc-900 border border-zinc-800 rounded-lg p-5">
+        <div class="text-xs font-medium text-zinc-500 uppercase tracking-wider mb-3">Connect with Puppeteer</div>
+        <pre class="text-sm overflow-x-auto"><code class="text-zinc-300">import puppeteer from 'puppeteer-core';
+
+const browser = await puppeteer.connect({
+  browserWSEndpoint:
+    '<span class="cdp-ws-url text-emerald-400">...</span>'
+});
+const page = await browser.newPage();
+await page.goto('https://example.com');</code></pre>
+      </div>
+    </div>
+
+    <!-- Status bar -->
+    <div class="flex items-center justify-between text-xs text-zinc-600">
+      <span>Uptime: <span id="uptime">-</span></span>
+      <span>CDP Proxy: <span id="endpoint-display" class="text-zinc-500">-</span></span>
+    </div>
+
+  </div>
+
+  <script>
+    const API_KEY = new URLSearchParams(location.search).get('apiKey') || '';
+    const authParam = API_KEY ? '?apiKey=' + API_KEY : '';
+    const authHeader = API_KEY ? { 'X-API-Key': API_KEY } : {};
+
+    // --- Health polling ---
+    async function fetchHealth() {
+      try {
+        const res = await fetch('/health');
+        const data = await res.json();
+
+        const badge = document.getElementById('status-badge');
+        if (data.browserRunning) {
+          badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-500"></span><span class="text-emerald-400">Running</span>';
+        } else {
+          badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-red-500"></span><span class="text-red-400">Down</span>';
+        }
+
+        document.getElementById('connections-badge').textContent = data.activeConnections + ' connection' + (data.activeConnections !== 1 ? 's' : '');
+        document.getElementById('uptime').textContent = formatUptime(data.uptime);
+
+        const host = location.host;
+        const proto = location.protocol;
+        const wsProto = proto === 'https:' ? 'wss:' : 'ws:';
+        const httpUrl = proto + '//' + host + authParam;
+        const wsUrl = data.wsEndpoint
+          ? wsProto + '//' + host + new URL(data.wsEndpoint).pathname + authParam
+          : '-';
+
+        document.getElementById('endpoint-display').textContent = httpUrl;
+        document.querySelectorAll('.cdp-url').forEach(el => el.textContent = httpUrl);
+        document.querySelectorAll('.cdp-ws-url').forEach(el => el.textContent = wsUrl);
+      } catch {
+        document.getElementById('status-badge').innerHTML = '<span class="w-2 h-2 rounded-full bg-red-500"></span><span class="text-red-400">Unreachable</span>';
+      }
+    }
+
+    function formatUptime(s) {
+      if (!s && s !== 0) return '-';
+      if (s < 60) return s + 's';
+      if (s < 3600) return Math.floor(s / 60) + 'm ' + (s % 60) + 's';
+      return Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm';
+    }
+
+    // --- Demo scripts ---
+    async function loadDemos() {
+      try {
+        const res = await fetch('/demos', { headers: authHeader });
+        const demos = await res.json();
+        const select = document.getElementById('demo-select');
+        demos.forEach((demo, i) => {
+          const opt = document.createElement('option');
+          opt.value = i;
+          opt.textContent = demo.name + ' — ' + demo.description;
+          select.appendChild(opt);
+        });
+        select.addEventListener('change', () => {
+          if (select.value !== '') {
+            document.getElementById('script-editor').value = demos[select.value].code;
+            select.value = '';
+          }
+        });
+      } catch { /* demos not available yet */ }
+    }
+
+    // --- Script execution ---
+    let running = false;
+
+    async function runScript() {
+      if (running) return;
+      const code = document.getElementById('script-editor').value.trim();
+      if (!code) return;
+
+      running = true;
+      const btn = document.getElementById('run-btn');
+      const status = document.getElementById('run-status');
+      btn.disabled = true;
+      btn.innerHTML = '<svg class="spinner inline w-4 h-4 mr-1" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>Running...';
+      btn.className = 'bg-zinc-700 text-zinc-400 text-sm font-medium px-4 py-1.5 rounded cursor-wait';
+      status.textContent = 'Executing...';
+
+      try {
+        const res = await fetch('/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeader },
+          body: JSON.stringify({ code, timeout: 30000 }),
+        });
+        const result = await res.json();
+
+        const output = document.getElementById('output');
+        let html = '';
+
+        if (result.output && result.output.length > 0) {
+          html += result.output.map(line => '<pre class="text-zinc-200">' + escapeHtml(line) + '</pre>').join('');
+        }
+
+        if (result.error) {
+          html += '<pre class="text-red-400 mt-2">Error: ' + escapeHtml(result.error) + '</pre>';
+        }
+
+        html += '<pre class="text-zinc-600 mt-2">Completed in ' + result.duration + 'ms</pre>';
+        output.innerHTML = html;
+
+        status.textContent = result.error ? 'Failed (' + result.duration + 'ms)' : 'Done (' + result.duration + 'ms)';
+      } catch (err) {
+        document.getElementById('output').innerHTML = '<pre class="text-red-400">Request failed: ' + escapeHtml(err.message) + '</pre>';
+        status.textContent = 'Request failed';
+      } finally {
+        running = false;
+        btn.disabled = false;
+        btn.textContent = 'Run';
+        btn.className = 'bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors';
+      }
+    }
+
+    function clearOutput() {
+      document.getElementById('output').innerHTML = '<pre class="text-zinc-500">Output will appear here...</pre>';
+      document.getElementById('run-status').textContent = '';
+    }
+
+    function escapeHtml(s) {
+      return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    // Ctrl+Enter to run
+    document.getElementById('script-editor').addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        runScript();
+      }
+      // Tab inserts 2 spaces
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        const ta = e.target;
+        const start = ta.selectionStart;
+        ta.value = ta.value.substring(0, start) + '  ' + ta.value.substring(ta.selectionEnd);
+        ta.selectionStart = ta.selectionEnd = start + 2;
+      }
+    });
+
+    // --- Init ---
+    const vncUrl = '/vnc' + authParam;
+    document.getElementById('vnc-frame').src = vncUrl;
+
+    fetchHealth();
+    setInterval(fetchHealth, 5000);
+    loadDemos();
+  </script>
+</body>
+</html>

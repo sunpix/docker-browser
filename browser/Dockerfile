@@ -9,7 +9,6 @@ ENV API_PORT=3000
 ENV NOVNC_PORT=8080
 ENV VNC_PORT=5900
 
-ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
 ENV TZ=Europe/Amsterdam
 
 # Install dependencies
@@ -30,12 +29,8 @@ ARG UNAME=user
 RUN groupadd -g $PGID -o user
 RUN useradd -m -u $PUID -g $PGID -o -s /bin/bash user
 
-# Install Puppeteer
-# RUN npm init -y
-# RUN npm install puppeteer puppeteer-real-browser puppeteer-extra puppeteer-extra-plugin-stealth express
-
-COPY api /home/user/browser/api
-RUN chown -R user:user /home/user/browser/api
+COPY server /home/user/browser/server
+RUN chown -R user:user /home/user/browser/server
 
 USER user
 
@@ -43,7 +38,7 @@ USER user
 WORKDIR /home/user/browser
 
 # Run npm install
-RUN cd /home/user/browser/api && npm install
+RUN cd /home/user/browser/server && npm install
 
 USER root
 
