@@ -42,7 +42,6 @@ mkdir -p /home/user/.config/chromium/
 if [ "${START_SERVER:-true}" = "true" ]; then
     echo "Starting FrontBrowser v3 server..."
     cd /home/user/browser/server
-    npm install
 
     if [ "${NODE_ENV}" = "production" ]; then
         echo "Running in production mode"
