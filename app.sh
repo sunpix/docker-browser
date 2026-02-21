@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Browser Automation Project Management Script
+# FrontBrowser v3 — CDP Remote Access Management Script
 # Usage: ./app.sh [command]
 
 set -e  # Exit on any error
@@ -13,7 +13,7 @@ BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
 # Project configuration
-PROJECT_NAME="browser-automation"
+PROJECT_NAME="frontbrowser"
 
 # Load environment variables if .env exists
 if [ -f .env ]; then
@@ -22,8 +22,6 @@ fi
 
 # Use API_URL from env or default to localhost
 API_URL="${API_URL:-http://localhost:9941}"
-# Extract just the port from the URL for backward compatibility
-PUPPETEER_PORT=$(echo "$API_URL" | grep -oE '[0-9]+$' || echo "9941")
 
 # Helper functions
 log_info() {
@@ -43,7 +41,7 @@ log_error() {
 }
 
 show_help() {
-    echo -e "${GREEN}Browser Automation Project Manager${NC}"
+    echo -e "${GREEN}FrontBrowser v3 — CDP Remote Access${NC}"
     echo ""
     echo -e "${BLUE}Usage:${NC} ./app.sh [command]"
     echo ""
@@ -55,17 +53,15 @@ show_help() {
     echo -e "  ${GREEN}build${NC}          Build/rebuild containers"
     echo -e "  ${GREEN}rebuild${NC}        Force rebuild containers (no cache)"
     echo ""
-    echo -e "  ${GREEN}test${NC}           Run all API tests (bash/curl based)"
-    echo -e "  ${GREEN}test [name]${NC}    Run specific test (e.g. 'test basic-api', 'test active-tabs')"
     echo -e "  ${GREEN}install${NC}        Install/update dependencies"
     echo ""
     echo -e "  ${GREEN}logs${NC}           Show logs from all services"
-    echo -e "  ${GREEN}logs-puppeteer${NC} Show logs from puppeteer service only"
+    echo -e "  ${GREEN}logs-browser${NC}   Show logs from browser service only"
     echo ""
     echo -e "  ${GREEN}status${NC}         Show status of all services"
-    echo -e "  ${GREEN}health${NC}         Check API health"
+    echo -e "  ${GREEN}health${NC}         Check CDP proxy health"
     echo ""
-    echo -e "  ${GREEN}shell${NC}          Get shell access to puppeteer container"
+    echo -e "  ${GREEN}shell${NC}          Get shell access to browser container"
     echo ""
     echo -e "  ${GREEN}clean${NC}          Stop and remove containers, networks"
     echo -e "  ${GREEN}clean-all${NC}      Stop and remove containers, networks, volumes, images"
@@ -75,9 +71,8 @@ show_help() {
     echo ""
     echo -e "${YELLOW}Examples:${NC}"
     echo "  ./app.sh start        # Start the application"
-    echo "  ./app.sh test         # Run tests"
     echo "  ./app.sh logs         # View logs"
-    echo "  ./app.sh health       # Check if APIs are responding"
+    echo "  ./app.sh health       # Check if CDP proxy is responding"
 }
 
 check_docker() {
@@ -85,7 +80,7 @@ check_docker() {
         log_error "Docker is not installed or not in PATH"
         exit 1
     fi
-    
+
     if ! docker info &> /dev/null; then
         log_error "Docker daemon is not running"
         exit 1
@@ -104,7 +99,7 @@ start_services() {
     docker compose up -d
     log_success "Services started"
     echo ""
-    echo -e "  ${GREEN}Puppeteer API:${NC} ${API_URL}"
+    echo -e "  ${GREEN}CDP Proxy:${NC} ${API_URL}"
     echo ""
     log_info "Use './app.sh logs' to view logs or './app.sh health' to check status"
 }
@@ -134,51 +129,9 @@ rebuild_services() {
     log_success "Rebuild completed"
 }
 
-run_tests() {
-    log_info "Running all API tests..."
-    if [ ! -f "tests/run.sh" ]; then
-        log_error "Test runner not found at tests/run.sh"
-        exit 1
-    fi
-    
-    ./tests/run.sh
-    if [ $? -eq 0 ]; then
-        log_success "All tests completed successfully"
-    else
-        log_error "Some tests failed"
-        exit 1
-    fi
-}
-
-run_specific_test() {
-    local test_name="$1"
-    local test_file="tests/test-${test_name}.sh"
-    
-    log_info "Running ${test_name} tests..."
-    
-    if [ ! -f "$test_file" ]; then
-        log_error "Test file not found: $test_file"
-        log_info "Available tests:"
-        for test in tests/test-*.sh; do
-            if [ -f "$test" ]; then
-                basename "$test" .sh | sed 's/test-/  - /'
-            fi
-        done
-        exit 1
-    fi
-    
-    "./$test_file"
-    if [ $? -eq 0 ]; then
-        log_success "${test_name} tests completed successfully"
-    else
-        log_error "${test_name} tests failed"
-        exit 1
-    fi
-}
-
 install_deps() {
     log_info "Installing dependencies..."
-    docker run --rm -v "$(pwd)/puppeteer/src:/app" -w /app node:18 npm install
+    docker compose exec browser bash -c "cd /home/user/browser/server && npm install"
     log_success "Dependencies installed"
 }
 
@@ -187,45 +140,43 @@ show_logs() {
     docker compose logs -f
 }
 
-show_logs_puppeteer() {
-    log_info "Showing logs from puppeteer service (Ctrl+C to exit)..."
-    docker compose logs -f puppeteer
+show_logs_browser() {
+    log_info "Showing logs from browser service (Ctrl+C to exit)..."
+    docker compose logs -f browser
 }
-
 
 show_status() {
     log_info "Service status:"
     echo ""
     docker compose ps
     echo ""
-    
-    # Check if ports are accessible
-    if curl -s "${API_URL}/tab/list" > /dev/null 2>&1; then
-        echo -e "  ${GREEN}✓${NC} Puppeteer API (${API_URL}) - ${GREEN}HEALTHY${NC}"
+
+    # Check if CDP proxy is accessible (health endpoint requires no auth)
+    if curl -s "${API_URL}/health" > /dev/null 2>&1; then
+        echo -e "  ${GREEN}✓${NC} CDP Proxy (${API_URL}) - ${GREEN}HEALTHY${NC}"
     else
-        echo -e "  ${RED}✗${NC} Puppeteer API (${API_URL}) - ${RED}NOT RESPONDING${NC}"
+        echo -e "  ${RED}✗${NC} CDP Proxy (${API_URL}) - ${RED}NOT RESPONDING${NC}"
     fi
 }
 
 health_check() {
     log_info "Performing health check..."
     echo ""
-    
-    # Check Puppeteer API
-    if response=$(curl -s "${API_URL}/tab/list" 2>/dev/null); then
-        log_success "Puppeteer API is responding"
+
+    # Check CDP proxy health endpoint
+    if response=$(curl -s "${API_URL}/health" 2>/dev/null); then
+        log_success "CDP Proxy is responding"
         echo "Response: $(echo "$response" | jq -c . 2>/dev/null || echo "$response")"
     else
-        log_error "Puppeteer API is not responding at ${API_URL}"
+        log_error "CDP Proxy is not responding at ${API_URL}"
     fi
-    
-    echo ""
 
+    echo ""
 }
 
 get_shell() {
-    log_info "Opening shell in puppeteer container..."
-    docker compose exec puppeteer /bin/sh
+    log_info "Opening shell in browser container..."
+    docker compose exec browser /bin/bash
 }
 
 clean_project() {
@@ -262,7 +213,7 @@ main() {
     # Check prerequisites
     check_docker
     check_compose
-    
+
     # Handle commands
     case "${1:-help}" in
         "start")
@@ -280,21 +231,14 @@ main() {
         "rebuild")
             rebuild_services
             ;;
-        "test")
-            if [ -n "$2" ]; then
-                run_specific_test "$2"
-            else
-                run_tests
-            fi
-            ;;
         "install")
             install_deps
             ;;
         "logs")
             show_logs
             ;;
-        "logs-puppeteer")
-            show_logs_puppeteer
+        "logs-browser")
+            show_logs_browser
             ;;
         "status")
             show_status

@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "http-proxy": "^1.18.1",
+    "openai": "^4.77.0",
     "playwright-core": "^1.50.0"
   }
 }

@@ -18,9 +18,8 @@ selected_config="${configs[$RANDOM % ${#configs[@]}]}"
 echo "Found ${#configs[@]} WireGuard configuration(s)"
 echo "Selected: $(basename "$selected_config")"
 
-# Copy and modify config to remove DNS (handled by Docker)
-# This prevents conflicts with container DNS settings
-grep -v "^DNS" "$selected_config" > /etc/wireguard/wg0.conf
+# Copy config — keep DNS line so wg-quick routes DNS through the tunnel
+cp "$selected_config" /etc/wireguard/wg0.conf
 chmod 600 /etc/wireguard/wg0.conf
 
 # Create a wrapper for sysctl that always succeeds

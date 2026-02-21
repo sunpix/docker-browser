@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FrontBrowser v3</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
   <style>
     #script-editor {
       font-family: 'SF Mono', 'Fira Code', 'Fira Mono', Menlo, Consolas, monospace;
@@ -17,6 +18,11 @@
     #output pre { white-space: pre-wrap; word-break: break-word; }
     .spinner { animation: spin 1s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+    .pulse-dot { animation: pulse-dot 1.5s ease-in-out infinite; }
+    .agent-log { font-family: 'SF Mono', 'Fira Code', 'Fira Mono', Menlo, Consolas, monospace; font-size: 13px; line-height: 1.6; }
+    .chevron { transition: transform 0.15s ease; }
+    .chevron-open { transform: rotate(90deg); }
   </style>
 </head>
 <body class="bg-zinc-950 text-zinc-100 font-sans antialiased min-h-screen">
@@ -50,37 +56,105 @@
           <div style="aspect-ratio: 16/10;">
             <iframe id="vnc-frame" class="w-full h-full border-0" loading="lazy"></iframe>
           </div>
+          <!-- Page getters -->
+          <div class="px-3 py-2 border-t border-zinc-800 flex items-center gap-2">
+            <span class="text-xs text-zinc-600 mr-1">Get:</span>
+            <button onclick="fetchPageContent('html')" class="text-xs text-zinc-400 hover:text-white bg-zinc-800 hover:bg-zinc-700 px-2.5 py-1 rounded transition-colors">HTML</button>
+            <button onclick="fetchPageContent('markdown')" class="text-xs text-zinc-400 hover:text-white bg-zinc-800 hover:bg-zinc-700 px-2.5 py-1 rounded transition-colors">Markdown</button>
+            <button onclick="fetchPageContent('atree')" class="text-xs text-zinc-400 hover:text-white bg-zinc-800 hover:bg-zinc-700 px-2.5 py-1 rounded transition-colors">A11y Tree</button>
+          </div>
         </div>
       </div>
 
-      <!-- Script Runner -->
+      <!-- Script Runner / AI Mode -->
       <div class="flex flex-col">
         <div class="bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden flex flex-col" style="height: 100%;">
-          <!-- Script header with demo dropdown -->
+          <!-- Mode tabs + controls -->
           <div class="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-3">
-            <span class="text-sm font-medium text-zinc-400 shrink-0">Script Runner</span>
-            <select id="demo-select" class="bg-zinc-800 border border-zinc-700 text-zinc-300 text-sm rounded px-2 py-1 flex-1 max-w-xs">
-              <option value="">-- Load demo script --</option>
-            </select>
+            <div class="flex items-center gap-1">
+              <button id="tab-code" onclick="switchMode('code')" class="text-sm font-medium px-3 py-1 rounded transition-colors bg-zinc-800 text-zinc-200">Code</button>
+              <button id="tab-ai" onclick="switchMode('ai')" class="text-sm font-medium px-3 py-1 rounded transition-colors text-zinc-500 hover:text-zinc-300">AI</button>
+              <button id="tab-agent" onclick="switchMode('agent')" class="text-sm font-medium px-3 py-1 rounded transition-colors text-zinc-500 hover:text-zinc-300">Agent</button>
+            </div>
+            <div id="code-controls" class="flex-1 flex justify-end">
+              <select id="demo-select" class="bg-zinc-800 border border-zinc-700 text-zinc-300 text-sm rounded px-2 py-1 flex-1 max-w-xs">
+                <option value="">-- Load demo script --</option>
+              </select>
+            </div>
+            <div id="ai-controls" class="flex-1 flex justify-end hidden">
+              <span class="text-xs text-zinc-600">Natural language browser control</span>
+            </div>
+            <div id="agent-controls" class="flex-1 flex justify-end hidden">
+              <select id="agent-example-select" class="bg-zinc-800 border border-zinc-700 text-zinc-300 text-sm rounded px-2 py-1 flex-1 max-w-xs">
+                <option value="">-- Load example --</option>
+              </select>
+            </div>
           </div>
 
-          <!-- Editor -->
-          <div class="flex-1 min-h-0 flex flex-col">
+          <!-- Code mode: Editor -->
+          <div id="code-panel" class="flex-1 min-h-0 flex flex-col">
             <textarea id="script-editor" class="flex-1 w-full bg-zinc-950 text-zinc-200 p-4 border-0 border-b border-zinc-800"
               placeholder="// Write your Playwright script here...
-// Available: browser, context, page, console.log()
+// Available: page, console.log(), ai()
 //
 // Example:
 // await page.goto('https://example.com');
-// console.log(await page.title());"
+// console.log(await page.title());
+//
+// AI helper:
+// const links = await ai('extract all links');"
               spellcheck="false"></textarea>
+          </div>
+
+          <!-- AI mode: Input -->
+          <div id="ai-panel" class="flex-1 min-h-0 flex flex-col hidden">
+            <div class="flex-1 flex flex-col p-4 gap-3">
+              <input id="ai-url" type="text" class="w-full bg-zinc-950 border border-zinc-800 text-zinc-200 text-sm rounded px-3 py-2 focus:outline-none focus:border-zinc-600"
+                placeholder="URL (optional — e.g. https://news.ycombinator.com)">
+              <textarea id="ai-instruction" class="flex-1 w-full bg-zinc-950 border border-zinc-800 text-zinc-200 p-3 rounded text-sm focus:outline-none focus:border-zinc-600"
+                placeholder="Describe what you want the browser to do...
+
+Examples:
+  extract all article titles and URLs
+  search for 'playwright automation' on DuckDuckGo
+  fill in the contact form with test data"
+                spellcheck="false"></textarea>
+            </div>
+          </div>
+
+          <!-- Agent mode: Input -->
+          <div id="agent-panel" class="flex-1 min-h-0 flex flex-col hidden">
+            <div class="flex-1 flex flex-col p-4 gap-3">
+              <input id="agent-url" type="text" class="w-full bg-zinc-950 border border-zinc-800 text-zinc-200 text-sm rounded px-3 py-2 focus:outline-none focus:border-zinc-600"
+                placeholder="URL (optional — e.g. https://news.ycombinator.com)">
+              <textarea id="agent-prompt" class="w-full bg-zinc-950 border border-zinc-800 text-zinc-200 p-3 rounded text-sm focus:outline-none focus:border-zinc-600" style="min-height: 60px;"
+                placeholder="What to extract (e.g. Extract the top 10 stories with titles, URLs, and scores)"
+                spellcheck="false"></textarea>
+              <textarea id="agent-schema" class="flex-1 w-full bg-zinc-950 border border-zinc-800 text-zinc-200 p-3 rounded text-sm font-mono focus:outline-none focus:border-zinc-600"
+                placeholder='JSON Schema — e.g.:
+{
+  "type": "array",
+  "items": {
+    "type": "object",
+    "properties": {
+      "title": { "type": "string" },
+      "url": { "type": "string" },
+      "score": { "type": "number" }
+    }
+  }
+}'
+                spellcheck="false"></textarea>
+            </div>
           </div>
 
           <!-- Run button + status -->
           <div class="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between">
             <div class="flex items-center gap-3">
-              <button id="run-btn" onclick="runScript()" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">
+              <button id="run-btn" onclick="runCurrent()" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">
                 Run
+              </button>
+              <button id="cancel-btn" onclick="cancelAiTask()" class="hidden bg-red-600/20 hover:bg-red-600/40 text-red-400 text-sm font-medium px-3 py-1.5 rounded transition-colors border border-red-600/30">
+                Cancel
               </button>
               <span id="run-status" class="text-xs text-zinc-500"></span>
             </div>
@@ -92,6 +166,176 @@
             <pre class="text-zinc-500">Output will appear here...</pre>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- Agent Event Log (Alpine.js) -->
+    <div id="agent-log-panel" x-data="agentPanel()" x-show="events.length > 0 || status === 'running'" x-cloak
+         class="mb-8" style="display: none;">
+      <div class="bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden">
+        <!-- Header -->
+        <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <span class="text-sm font-medium text-zinc-200">Agent Log</span>
+            <template x-if="status === 'running'">
+              <span class="inline-block w-2 h-2 rounded-full bg-amber-400 pulse-dot"></span>
+            </template>
+          </div>
+          <div class="flex items-center gap-3">
+            <span x-show="totalTokens > 0" class="text-xs text-zinc-500" x-text="totalTokens.toLocaleString() + ' tokens'"></span>
+            <span x-show="status && status !== 'running'" class="text-xs px-2 py-0.5 rounded"
+              :class="status === 'completed' ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'"
+              x-text="status"></span>
+          </div>
+        </div>
+        <!-- Event log -->
+        <div x-ref="logContainer" class="agent-log p-4 overflow-y-auto" style="max-height: 500px;">
+          <template x-for="(evt, idx) in events" :key="idx">
+            <div>
+              <!-- thinking -->
+              <template x-if="evt.type === 'thinking' && evt.agent === 'main'">
+                <div class="flex items-center gap-2 py-1" :class="isLastThinking(idx) ? '' : 'hidden'">
+                  <span class="w-1.5 h-1.5 rounded-full bg-amber-400 pulse-dot"></span>
+                  <span class="text-zinc-500 text-xs">main is thinking...</span>
+                  <span class="ml-auto text-xs text-zinc-700" x-text="elapsed(evt)"></span>
+                </div>
+              </template>
+
+              <!-- tool_call (main agent) -->
+              <template x-if="evt.type === 'tool_call' && evt.agent === 'main'">
+                <div class="py-0.5">
+                  <div class="flex items-center gap-1.5 cursor-pointer select-none group" @click="evt._open = !evt._open">
+                    <svg class="w-3 h-3 text-zinc-600 chevron" :class="evt._open && 'chevron-open'" viewBox="0 0 16 16" fill="currentColor"><path d="M6 3l5 5-5 5V3z"/></svg>
+                    <span class="text-zinc-500 text-xs">main</span>
+                    <span class="text-xs font-medium" :class="actionColor(evt.action)" x-text="evt.action"></span>
+                    <template x-if="evt.action === 'spawn' && evt.args?.urls">
+                      <span class="text-xs text-zinc-600" x-text="'(' + evt.args.urls.length + ' URLs)'"></span>
+                    </template>
+                    <span class="ml-auto text-xs text-zinc-700" x-text="fmtDuration(evt.llmDuration)"></span>
+                  </div>
+                  <div x-show="evt._open" x-transition.opacity class="ml-5 border-l border-zinc-800 pl-3 pb-1">
+                    <template x-if="evt.thinking">
+                      <div class="text-xs text-zinc-500 italic leading-relaxed" x-text="evt.thinking"></div>
+                    </template>
+                    <template x-if="pairedResult(idx)">
+                      <div class="text-xs text-zinc-400 mt-0.5">
+                        <span class="text-zinc-600">--> </span><span x-text="pairedResult(idx)"></span>
+                      </div>
+                    </template>
+                    <template x-if="evt.tokens">
+                      <div class="text-xs text-zinc-600 mt-0.5" x-text="evt.tokens.prompt + ' prompt + ' + evt.tokens.completion + ' completion'"></div>
+                    </template>
+                  </div>
+                </div>
+              </template>
+
+              <!-- error (main) -->
+              <template x-if="evt.type === 'error' && evt.agent === 'main'">
+                <div class="flex items-center gap-2 py-0.5 ml-5">
+                  <span class="text-red-400 text-xs" x-text="'Error: ' + evt.error"></span>
+                </div>
+              </template>
+
+              <!-- spawn_start -->
+              <template x-if="evt.type === 'spawn_start'">
+                <div class="py-0.5 mt-1">
+                  <div class="flex items-center gap-1.5 cursor-pointer select-none" @click="evt._open = !evt._open">
+                    <svg class="w-3 h-3 text-zinc-600 chevron" :class="evt._open && 'chevron-open'" viewBox="0 0 16 16" fill="currentColor"><path d="M6 3l5 5-5 5V3z"/></svg>
+                    <span class="text-zinc-500 text-xs">main</span>
+                    <span class="text-xs font-medium text-cyan-400">spawn</span>
+                    <span class="text-xs text-zinc-600" x-text="'(' + (evt.urls?.length || '?') + ' URLs)'"></span>
+                  </div>
+                  <div x-show="evt._open" x-transition.opacity class="ml-5 border-l border-zinc-800 pl-3">
+                    <!-- Sub-agent events rendered inline -->
+                    <template x-for="sub in getSubEvents(idx)" :key="sub._idx">
+                      <div>
+                        <!-- sub_start -->
+                        <template x-if="sub.type === 'sub_start'">
+                          <div class="flex items-center gap-1.5 py-0.5 text-xs text-zinc-500">
+                            <span class="w-1.5 h-1.5 rounded-full bg-cyan-400 pulse-dot"></span>
+                            <span x-text="sub.agent"></span>
+                            <span class="text-zinc-600 truncate max-w-[200px]" x-text="shortUrl(sub.url)"></span>
+                          </div>
+                        </template>
+                        <!-- sub tool_call -->
+                        <template x-if="sub.type === 'tool_call' && sub.agent?.startsWith('sub:')">
+                          <div class="py-0.5">
+                            <div class="flex items-center gap-1.5 cursor-pointer select-none" @click="sub._open = !sub._open">
+                              <svg class="w-3 h-3 text-zinc-700 chevron" :class="sub._open && 'chevron-open'" viewBox="0 0 16 16" fill="currentColor"><path d="M6 3l5 5-5 5V3z"/></svg>
+                              <span class="text-zinc-600 text-xs" x-text="sub.agent"></span>
+                              <span class="text-xs" :class="actionColor(sub.action)" x-text="sub.action"></span>
+                              <span class="ml-auto text-xs text-zinc-700" x-text="fmtDuration(sub.llmDuration)"></span>
+                            </div>
+                            <div x-show="sub._open" x-transition.opacity class="ml-5 border-l border-zinc-800/50 pl-3 pb-0.5">
+                              <template x-if="sub.thinking">
+                                <div class="text-xs text-zinc-600 italic" x-text="sub.thinking"></div>
+                              </template>
+                              <template x-if="sub.tokens">
+                                <div class="text-xs text-zinc-700" x-text="sub.tokens.prompt + ' + ' + sub.tokens.completion + ' tokens'"></div>
+                              </template>
+                            </div>
+                          </div>
+                        </template>
+                        <!-- sub_done -->
+                        <template x-if="sub.type === 'sub_done'">
+                          <div class="flex items-center gap-1.5 py-0.5 text-xs">
+                            <span :class="sub.error ? 'text-red-400' : 'text-emerald-400'" x-text="sub.error ? 'x' : 'ok'"></span>
+                            <span class="text-zinc-500" x-text="sub.agent"></span>
+                            <span class="text-zinc-600 truncate max-w-[200px]" x-text="shortUrl(sub.url)"></span>
+                            <template x-if="sub.cached"><span class="text-xs text-zinc-700">(cached)</span></template>
+                            <span class="ml-auto text-xs text-zinc-700" x-text="fmtDuration(sub.duration)"></span>
+                          </div>
+                        </template>
+                        <!-- sub error -->
+                        <template x-if="sub.type === 'error' && sub.agent?.startsWith('sub:')">
+                          <div class="text-xs text-red-400 py-0.5 ml-3" x-text="sub.error"></div>
+                        </template>
+                      </div>
+                    </template>
+                  </div>
+                </div>
+              </template>
+
+              <!-- spawn_done -->
+              <template x-if="evt.type === 'spawn_done'">
+                <div class="flex items-center gap-2 py-0.5 ml-5 text-xs">
+                  <span class="text-zinc-500" x-text="evt.succeeded + '/' + evt.total + ' succeeded'"></span>
+                  <template x-if="evt.failed > 0">
+                    <span class="text-red-400" x-text="evt.failed + ' failed'"></span>
+                  </template>
+                </div>
+              </template>
+
+              <!-- validation_error -->
+              <template x-if="evt.type === 'validation_error' && evt.agent === 'main'">
+                <div class="flex items-center gap-2 py-0.5 ml-5 text-xs text-amber-400">
+                  <span>Schema: </span><span x-text="evt.error"></span>
+                </div>
+              </template>
+
+              <!-- done -->
+              <template x-if="evt.type === 'done'">
+                <div class="mt-2 px-3 py-2 rounded-md text-xs flex items-center justify-between"
+                  :class="taskError ? 'bg-red-500/5 border border-red-500/10' : 'bg-emerald-500/5 border border-emerald-500/10'">
+                  <span :class="taskError ? 'text-red-400' : 'text-emerald-400'" x-text="taskError ? 'Failed' : 'Completed'"></span>
+                  <span class="text-zinc-500" x-text="fmtDuration(evt.duration) + (evt.totalTokens ? ' / ' + evt.totalTokens.toLocaleString() + ' tokens' : '')"></span>
+                </div>
+              </template>
+            </div>
+          </template>
+        </div>
+        <!-- Result panel -->
+        <template x-if="taskResult !== null && taskResult !== undefined && status !== 'running'">
+          <div class="border-t border-zinc-800">
+            <div class="px-4 py-2 flex items-center justify-between cursor-pointer select-none" @click="resultOpen = !resultOpen">
+              <span class="text-xs font-medium text-zinc-400">Result</span>
+              <svg class="w-3 h-3 text-zinc-600 chevron" :class="resultOpen && 'chevron-open'" viewBox="0 0 16 16" fill="currentColor"><path d="M6 3l5 5-5 5V3z"/></svg>
+            </div>
+            <div x-show="resultOpen" x-transition class="px-4 pb-3">
+              <pre class="text-xs text-emerald-300 whitespace-pre-wrap break-words max-h-64 overflow-y-auto" x-text="typeof taskResult === 'string' ? taskResult : JSON.stringify(taskResult, null, 2)"></pre>
+            </div>
+          </div>
+        </template>
       </div>
     </div>
 
@@ -133,6 +377,147 @@ await page.goto('https://example.com');</code></pre>
     const API_KEY = new URLSearchParams(location.search).get('apiKey') || '';
     const authParam = API_KEY ? '?apiKey=' + API_KEY : '';
     const authHeader = API_KEY ? { 'X-API-Key': API_KEY } : {};
+
+    // --- Alpine.js Agent Panel ---
+    function agentPanel() {
+      return {
+        events: [],
+        status: null,
+        taskId: null,
+        totalTokens: 0,
+        taskResult: null,
+        taskError: null,
+        resultOpen: true,
+        _cursor: 0,
+        _poll: null,
+        _startTime: 0,
+
+        start(taskId) {
+          this.events = [];
+          this.status = 'running';
+          this.taskId = taskId;
+          this.totalTokens = 0;
+          this.taskResult = null;
+          this.taskError = null;
+          this.resultOpen = true;
+          this._cursor = 0;
+          this._startTime = Date.now();
+          this._poll = setInterval(() => this.poll(), 600);
+        },
+
+        stop() {
+          if (this._poll) { clearInterval(this._poll); this._poll = null; }
+        },
+
+        async poll() {
+          if (!this.taskId) return;
+          try {
+            const url = '/agent/' + this.taskId + '?after=' + this._cursor;
+            const res = await fetch(url, { headers: authHeader });
+            if (!res.ok) return;
+            const data = await res.json();
+            // Append new events (default tool_call + spawn_start to open)
+            for (const evt of data.events) {
+              if (evt.type === 'tool_call' || evt.type === 'spawn_start') {
+                evt._open = true;
+              }
+              this.events.push(evt);
+            }
+            this._cursor = data.eventCount;
+            this.totalTokens = data.totalTokens || 0;
+            this.status = data.status;
+            this.taskResult = data.result;
+            this.taskError = data.error;
+            // Auto-scroll
+            this.$nextTick(() => {
+              const c = this.$refs.logContainer;
+              if (c) c.scrollTop = c.scrollHeight;
+            });
+            if (data.status !== 'running') {
+              this.stop();
+            }
+          } catch {}
+        },
+
+        // Is this the last 'thinking' event before the next non-thinking event?
+        isLastThinking(idx) {
+          if (this.events[idx]?.type !== 'thinking') return false;
+          // Show only if the next event is not yet arrived, or is not thinking
+          for (let i = idx + 1; i < this.events.length; i++) {
+            const next = this.events[i];
+            if (next.agent === this.events[idx].agent) {
+              return next.type !== 'thinking';
+            }
+          }
+          return true; // last event, still thinking
+        },
+
+        // Find the tool_result paired with a tool_call at idx
+        pairedResult(idx) {
+          const evt = this.events[idx];
+          if (evt?.type !== 'tool_call') return null;
+          for (let i = idx + 1; i < this.events.length; i++) {
+            const next = this.events[i];
+            if (next.agent === evt.agent && next.type === 'tool_result' && next.action === evt.action) {
+              return typeof next.result === 'string' ? next.result : JSON.stringify(next.result);
+            }
+            if (next.agent === evt.agent && (next.type === 'tool_call' || next.type === 'thinking')) break;
+          }
+          return null;
+        },
+
+        // Get all sub-agent events between spawn_start and spawn_done
+        getSubEvents(spawnStartIdx) {
+          const subs = [];
+          for (let i = spawnStartIdx + 1; i < this.events.length; i++) {
+            const evt = this.events[i];
+            if (evt.type === 'spawn_done' && evt.agent === 'main') break;
+            if (evt.agent?.startsWith('sub:') || (evt.type === 'sub_start') || (evt.type === 'sub_done')) {
+              subs.push({ ...evt, _idx: i, _open: evt.type === 'tool_call' });
+            }
+          }
+          return subs;
+        },
+
+        actionColor(action) {
+          const map = {
+            navigate: 'text-blue-400',
+            click: 'text-amber-400',
+            type: 'text-amber-400',
+            scroll: 'text-zinc-400',
+            submit: 'text-emerald-400',
+            spawn: 'text-cyan-400',
+            message: 'text-zinc-400',
+          };
+          return map[action] || 'text-zinc-400';
+        },
+
+        fmtDuration(ms) {
+          if (!ms && ms !== 0) return '';
+          if (ms < 1000) return ms + 'ms';
+          return (ms / 1000).toFixed(1) + 's';
+        },
+
+        elapsed(evt) {
+          if (!this._startTime || !evt.timestamp) return '';
+          return this.fmtDuration(evt.timestamp - this._startTime);
+        },
+
+        shortUrl(url) {
+          if (!url) return '';
+          try {
+            const u = new URL(url);
+            return u.hostname + (u.pathname.length > 30 ? u.pathname.slice(0, 30) + '...' : u.pathname);
+          } catch { return url.slice(0, 40); }
+        },
+      };
+    }
+
+    // Global ref to the Alpine agent panel
+    function getAgentPanel() {
+      const el = document.getElementById('agent-log-panel');
+      return el?._x_dataStack?.[0];
+    }
 
     // --- Health polling ---
     async function fetchHealth() {
@@ -194,22 +579,46 @@ await page.goto('https://example.com');</code></pre>
       } catch { /* demos not available yet */ }
     }
 
+    // --- Mode switching ---
+    let currentMode = 'code';
+
+    function switchMode(mode) {
+      currentMode = mode;
+      document.getElementById('tab-code').className = 'text-sm font-medium px-3 py-1 rounded transition-colors ' +
+        (mode === 'code' ? 'bg-zinc-800 text-zinc-200' : 'text-zinc-500 hover:text-zinc-300');
+      document.getElementById('tab-ai').className = 'text-sm font-medium px-3 py-1 rounded transition-colors ' +
+        (mode === 'ai' ? 'bg-violet-600/20 text-violet-300 border border-violet-600/30' : 'text-zinc-500 hover:text-zinc-300');
+      document.getElementById('tab-agent').className = 'text-sm font-medium px-3 py-1 rounded transition-colors ' +
+        (mode === 'agent' ? 'bg-amber-600/20 text-amber-300 border border-amber-600/30' : 'text-zinc-500 hover:text-zinc-300');
+      document.getElementById('code-panel').classList.toggle('hidden', mode !== 'code');
+      document.getElementById('ai-panel').classList.toggle('hidden', mode !== 'ai');
+      document.getElementById('agent-panel').classList.toggle('hidden', mode !== 'agent');
+      document.getElementById('code-controls').classList.toggle('hidden', mode !== 'code');
+      document.getElementById('ai-controls').classList.toggle('hidden', mode !== 'ai');
+      document.getElementById('agent-controls').classList.toggle('hidden', mode !== 'agent');
+      const btnColors = {
+        code: 'bg-emerald-600 hover:bg-emerald-500',
+        ai: 'bg-violet-600 hover:bg-violet-500',
+        agent: 'bg-amber-600 hover:bg-amber-500',
+      };
+      document.getElementById('run-btn').className = (btnColors[mode] || btnColors.code) + ' text-white text-sm font-medium px-4 py-1.5 rounded transition-colors';
+    }
+
     // --- Script execution ---
     let running = false;
+
+    function runCurrent() {
+      if (currentMode === 'ai') return runAi();
+      if (currentMode === 'agent') return runAgent();
+      return runScript();
+    }
 
     async function runScript() {
       if (running) return;
       const code = document.getElementById('script-editor').value.trim();
       if (!code) return;
 
-      running = true;
-      const btn = document.getElementById('run-btn');
-      const status = document.getElementById('run-status');
-      btn.disabled = true;
-      btn.innerHTML = '<svg class="spinner inline w-4 h-4 mr-1" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>Running...';
-      btn.className = 'bg-zinc-700 text-zinc-400 text-sm font-medium px-4 py-1.5 rounded cursor-wait';
-      status.textContent = 'Executing...';
-
+      setRunning(true, 'Executing...');
       try {
         const res = await fetch('/run', {
           method: 'POST',
@@ -232,15 +641,224 @@ await page.goto('https://example.com');</code></pre>
         html += '<pre class="text-zinc-600 mt-2">Completed in ' + result.duration + 'ms</pre>';
         output.innerHTML = html;
 
-        status.textContent = result.error ? 'Failed (' + result.duration + 'ms)' : 'Done (' + result.duration + 'ms)';
+        document.getElementById('run-status').textContent = result.error ? 'Failed (' + result.duration + 'ms)' : 'Done (' + result.duration + 'ms)';
       } catch (err) {
         document.getElementById('output').innerHTML = '<pre class="text-red-400">Request failed: ' + escapeHtml(err.message) + '</pre>';
-        status.textContent = 'Request failed';
+        document.getElementById('run-status').textContent = 'Request failed';
       } finally {
-        running = false;
+        setRunning(false);
+      }
+    }
+
+    let activeTaskId = null;
+    let pollInterval = null;
+
+    async function runAi() {
+      if (running) return;
+      const instruction = document.getElementById('ai-instruction').value.trim();
+      if (!instruction) return;
+
+      const url = document.getElementById('ai-url').value.trim() || undefined;
+      setRunning(true, 'Starting...');
+
+      const output = document.getElementById('output');
+      output.innerHTML = '<pre class="text-zinc-500 mb-2">--- Steps ---</pre>';
+      let renderedStepCount = 0;
+
+      try {
+        const startRes = await fetch('/ai', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeader },
+          body: JSON.stringify({ instruction, url, timeout: 60000 }),
+        });
+        if (!startRes.ok) {
+          const err = await startRes.json();
+          throw new Error(err.error || 'Failed to start task');
+        }
+        const { id } = await startRes.json();
+        activeTaskId = id;
+
+        pollInterval = setInterval(async () => {
+          try {
+            const pollRes = await fetch('/ai/' + id, { headers: authHeader });
+            if (!pollRes.ok) { clearInterval(pollInterval); return; }
+            const task = await pollRes.json();
+
+            for (let i = renderedStepCount; i < task.steps.length; i++) {
+              const step = task.steps[i];
+              const icon = step.action === 'cached-replay' ? '&#9889;' : '&#9654;';
+              const resultText = typeof step.result === 'string' ? step.result : JSON.stringify(step.result, null, 2);
+              let stepHtml = '<pre class="text-zinc-400">' + icon + ' ' + escapeHtml(step.action);
+              if (step.args && Object.keys(step.args).length > 0) {
+                stepHtml += ' <span class="text-zinc-600">' + escapeHtml(JSON.stringify(step.args)) + '</span>';
+              }
+              stepHtml += '</pre>';
+              if (resultText && step.action !== 'done') {
+                stepHtml += '<pre class="text-zinc-300 ml-4">' + escapeHtml(resultText) + '</pre>';
+              }
+              output.insertAdjacentHTML('beforeend', stepHtml);
+            }
+            renderedStepCount = task.steps.length;
+
+            const statusLabels = { navigate: 'Navigating...', click: 'Clicking...', type: 'Typing...', scroll: 'Scrolling...', extract: 'Extracting...', done: 'Finishing...' };
+            const lastStep = task.steps[task.steps.length - 1];
+            const statusText = task.status === 'running'
+              ? (lastStep ? (statusLabels[lastStep.action] || 'Thinking...') : 'AI thinking...')
+              : task.status;
+            document.getElementById('run-status').textContent = statusText;
+
+            if (task.status !== 'running') {
+              clearInterval(pollInterval);
+              pollInterval = null;
+              activeTaskId = null;
+
+              output.insertAdjacentHTML('beforeend', '<pre class="text-zinc-500 mt-2">--- Result ---</pre>');
+
+              if (task.result !== null && task.result !== undefined) {
+                const resultStr = typeof task.result === 'string' ? task.result : JSON.stringify(task.result, null, 2);
+                output.insertAdjacentHTML('beforeend', '<pre class="text-emerald-300">' + escapeHtml(resultStr) + '</pre>');
+              }
+              if (task.error) {
+                output.insertAdjacentHTML('beforeend', '<pre class="text-red-400 mt-2">Error: ' + escapeHtml(task.error) + '</pre>');
+              }
+
+              const cacheLabel = task.cached ? ' (cached)' : '';
+              output.insertAdjacentHTML('beforeend', '<pre class="text-zinc-600 mt-2">' + task.status + ' in ' + task.duration + 'ms' + cacheLabel + '</pre>');
+              document.getElementById('run-status').textContent =
+                (task.error ? 'Failed' : 'Done') + ' (' + task.duration + 'ms)' + cacheLabel;
+              setRunning(false);
+            }
+          } catch { /* poll error, will retry */ }
+        }, 500);
+      } catch (err) {
+        output.innerHTML = '<pre class="text-red-400">Request failed: ' + escapeHtml(err.message) + '</pre>';
+        document.getElementById('run-status').textContent = 'Request failed';
+        setRunning(false);
+      }
+    }
+
+    function cancelAiTask() {
+      if (!activeTaskId) return;
+      const endpoint = activeTaskId.startsWith('agent_') ? '/agent/' : '/ai/';
+      fetch(endpoint + activeTaskId, { method: 'DELETE', headers: authHeader }).catch(() => {});
+    }
+
+    async function runAgent() {
+      if (running) return;
+      const prompt = document.getElementById('agent-prompt').value.trim();
+      if (!prompt) return;
+
+      let schema;
+      const schemaText = document.getElementById('agent-schema').value.trim();
+      if (!schemaText) {
+        document.getElementById('output').innerHTML = '<pre class="text-red-400">JSON Schema is required</pre>';
+        return;
+      }
+      try {
+        schema = JSON.parse(schemaText);
+      } catch (e) {
+        document.getElementById('output').innerHTML = '<pre class="text-red-400">Invalid JSON Schema: ' + escapeHtml(e.message) + '</pre>';
+        return;
+      }
+
+      const url = document.getElementById('agent-url').value.trim() || undefined;
+      setRunning(true, 'Starting agent...');
+
+      const output = document.getElementById('output');
+      output.innerHTML = '<pre class="text-zinc-500">Agent running — see event log below...</pre>';
+
+      try {
+        const startRes = await fetch('/agent', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeader },
+          body: JSON.stringify({ prompt, schema, url, timeout: 120000 }),
+        });
+        if (!startRes.ok) {
+          const err = await startRes.json();
+          throw new Error(err.error || 'Failed to start agent');
+        }
+        const { id } = await startRes.json();
+        activeTaskId = id;
+
+        // Start Alpine panel polling
+        const panel = getAgentPanel();
+        if (panel) {
+          panel.start(id);
+        }
+
+        // Simple status poller for run button state
+        pollInterval = setInterval(async () => {
+          try {
+            const pollRes = await fetch('/agent/' + id + '?after=999999', { headers: authHeader });
+            if (!pollRes.ok) { clearInterval(pollInterval); return; }
+            const task = await pollRes.json();
+
+            const statusLabels = { thinking: 'Thinking...', tool_call: 'Executing...', spawn_start: 'Spawning...', done: 'Finishing...' };
+            const panel = getAgentPanel();
+            const lastEvt = panel?.events?.[panel.events.length - 1];
+            document.getElementById('run-status').textContent =
+              task.status === 'running' ? (statusLabels[lastEvt?.type] || 'Working...') : task.status;
+
+            if (task.status !== 'running') {
+              clearInterval(pollInterval);
+              pollInterval = null;
+              activeTaskId = null;
+
+              if (task.result !== null && task.result !== undefined) {
+                const resultStr = typeof task.result === 'string' ? task.result : JSON.stringify(task.result, null, 2);
+                output.innerHTML = '<pre class="text-emerald-300 whitespace-pre-wrap break-words">' + escapeHtml(resultStr) + '</pre>';
+              }
+              if (task.error) {
+                output.innerHTML += '<pre class="text-red-400 mt-2">Error: ' + escapeHtml(task.error) + '</pre>';
+              }
+              document.getElementById('run-status').textContent = (task.error ? 'Failed' : 'Done') + ' (' + task.duration + 'ms)';
+              setRunning(false);
+            }
+          } catch {}
+        }, 800);
+      } catch (err) {
+        output.innerHTML = '<pre class="text-red-400">Request failed: ' + escapeHtml(err.message) + '</pre>';
+        document.getElementById('run-status').textContent = 'Request failed';
+        setRunning(false);
+      }
+    }
+
+    function setRunning(isRunning, statusText) {
+      running = isRunning;
+      const btn = document.getElementById('run-btn');
+      const cancelBtn = document.getElementById('cancel-btn');
+      const status = document.getElementById('run-status');
+      if (isRunning) {
+        btn.disabled = true;
+        btn.innerHTML = '<svg class="spinner inline w-4 h-4 mr-1" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>' + (statusText || 'Running...');
+        btn.className = 'bg-zinc-700 text-zinc-400 text-sm font-medium px-4 py-1.5 rounded cursor-wait';
+        cancelBtn.classList.toggle('hidden', currentMode !== 'ai' && currentMode !== 'agent');
+        status.textContent = statusText || 'Executing...';
+      } else {
         btn.disabled = false;
         btn.textContent = 'Run';
-        btn.className = 'bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors';
+        const btnColors = { code: 'bg-emerald-600 hover:bg-emerald-500', ai: 'bg-violet-600 hover:bg-violet-500', agent: 'bg-amber-600 hover:bg-amber-500' };
+        btn.className = (btnColors[currentMode] || btnColors.code) + ' text-white text-sm font-medium px-4 py-1.5 rounded transition-colors';
+        cancelBtn.classList.add('hidden');
+        if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
+        activeTaskId = null;
+      }
+    }
+
+    async function fetchPageContent(type) {
+      const output = document.getElementById('output');
+      output.innerHTML = '<pre class="text-zinc-500">Fetching ' + type + '...</pre>';
+      try {
+        const res = await fetch('/get/' + type, { headers: authHeader });
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.error || 'Request failed');
+        }
+        const text = await res.text();
+        output.innerHTML = '<pre class="text-zinc-200 whitespace-pre-wrap break-words">' + escapeHtml(text) + '</pre>';
+        document.getElementById('run-status').textContent = type + ' (' + text.length + ' chars)';
+      } catch (err) {
+        output.innerHTML = '<pre class="text-red-400">' + escapeHtml(err.message) + '</pre>';
       }
     }
 
@@ -253,13 +871,12 @@ await page.goto('https://example.com');</code></pre>
       return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     }
 
-    // Ctrl+Enter to run
+    // Ctrl+Enter to run (code editor)
     document.getElementById('script-editor').addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
-        runScript();
+        runCurrent();
       }
-      // Tab inserts 2 spaces
       if (e.key === 'Tab') {
         e.preventDefault();
         const ta = e.target;
@@ -268,6 +885,118 @@ await page.goto('https://example.com');</code></pre>
         ta.selectionStart = ta.selectionEnd = start + 2;
       }
     });
+
+    // Ctrl+Enter to run (AI instruction)
+    document.getElementById('ai-instruction').addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        runCurrent();
+      }
+    });
+
+    // Ctrl+Enter to run (Agent prompt)
+    document.getElementById('agent-prompt').addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runCurrent(); }
+    });
+
+    // Agent example presets
+    const AGENT_EXAMPLES = [
+      {
+        name: 'Hacker News — Top Stories',
+        url: 'https://news.ycombinator.com',
+        prompt: 'Extract the top 10 Hacker News stories with their rank, title, URL, score, and comment count',
+        schema: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              rank: { type: 'number' },
+              title: { type: 'string' },
+              url: { type: 'string' },
+              score: { type: 'number' },
+              comments: { type: 'number' }
+            }
+          }
+        }
+      },
+      {
+        name: 'GitHub Trending — Repositories',
+        url: 'https://github.com/trending',
+        prompt: 'Extract the top 10 trending repositories with name, description, language, and star count',
+        schema: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              description: { type: 'string' },
+              language: { type: 'string' },
+              stars: { type: 'string' }
+            }
+          }
+        }
+      },
+      {
+        name: 'Indeed — Job Listings',
+        url: 'https://www.indeed.com/jobs?q=software+engineer&l=Amsterdam',
+        prompt: 'Extract the first 10 job listings with title, company, location, and salary if available',
+        schema: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              company: { type: 'string' },
+              location: { type: 'string' },
+              salary: { type: 'string' }
+            }
+          }
+        }
+      },
+      {
+        name: 'Eventbrite — Events',
+        url: 'https://www.eventbrite.com/d/netherlands--amsterdam/events/',
+        prompt: 'Extract the first 10 events with name, date, location, and price',
+        schema: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              date: { type: 'string' },
+              location: { type: 'string' },
+              price: { type: 'string' }
+            }
+          }
+        }
+      },
+    ];
+
+    function loadAgentExample(idx) {
+      const ex = AGENT_EXAMPLES[idx];
+      if (!ex) return;
+      document.getElementById('agent-url').value = ex.url;
+      document.getElementById('agent-prompt').value = ex.prompt;
+      document.getElementById('agent-schema').value = JSON.stringify(ex.schema, null, 2);
+    }
+
+    // Populate agent example dropdown
+    (function initAgentExamples() {
+      const select = document.getElementById('agent-example-select');
+      if (!select) return;
+      AGENT_EXAMPLES.forEach((ex, i) => {
+        const opt = document.createElement('option');
+        opt.value = i;
+        opt.textContent = ex.name;
+        select.appendChild(opt);
+      });
+      select.addEventListener('change', () => {
+        if (select.value !== '') {
+          loadAgentExample(parseInt(select.value));
+          select.value = '';
+        }
+      });
+    })();
 
     // --- Init ---
     const vncUrl = '/vnc' + authParam;

@@ -48,14 +48,18 @@ services:
     labels:
       - traefik.enable=true
 
-      # VNC WebSocket endpoint - high priority
-      - traefik.http.routers.frontbrowser-vnc.rule=Host(`frontbrowser.a.spring.nl`) && PathPrefix(`/vnc`)
+      # VNC WebSocket proxy — websockify on port 8080
+      - traefik.http.routers.frontbrowser-vnc.rule=Host(`frontbrowser.a.spring.nl`) && PathPrefix(`/websockify`)
+      - traefik.http.routers.frontbrowser-vnc.entrypoints=websecure
+      - traefik.http.routers.frontbrowser-vnc.tls=true
       - traefik.http.routers.frontbrowser-vnc.priority=150
       - traefik.http.routers.frontbrowser-vnc.service=frontbrowser-vnc
-      - traefik.http.services.frontbrowser-vnc.loadbalancer.server.port=9950
+      - traefik.http.services.frontbrowser-vnc.loadbalancer.server.port=8080
 
       # CDP Proxy + Dashboard - default route
       - traefik.http.routers.frontbrowser-cdp.rule=Host(`frontbrowser.a.spring.nl`)
+      - traefik.http.routers.frontbrowser-cdp.entrypoints=websecure
+      - traefik.http.routers.frontbrowser-cdp.tls=true
       - traefik.http.routers.frontbrowser-cdp.priority=100
       - traefik.http.routers.frontbrowser-cdp.service=frontbrowser-cdp
       - traefik.http.services.frontbrowser-cdp.loadbalancer.server.port=3000

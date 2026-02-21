@@ -6,6 +6,7 @@
 
 import { chromium } from 'playwright-core';
 import { getCdpPort } from './browserLauncher.mjs';
+import { runAiTask } from './aiAgent.mjs';
 
 let persistentBrowser = null;
 let connecting = false;
@@ -14,7 +15,7 @@ let connecting = false;
  * Get or establish the persistent Playwright CDP connection.
  * Reuses a single connection for all script executions.
  */
-async function ensureConnection() {
+export async function ensureConnection() {
   if (persistentBrowser?.isConnected()) return persistentBrowser;
 
   // Avoid multiple simultaneous connection attempts
@@ -85,8 +86,20 @@ export async function runScript(code, timeoutMs = 30000) {
     // Create a new page for this script execution
     page = await context.newPage();
 
+    // AI helper: natural language browser control
+    const ai = async (instruction, opts = {}) => {
+      log(`[AI] Running: "${instruction}"`);
+      const result = await runAiTask(page, instruction, opts);
+      if (result.error) log(`[AI] Error: ${result.error}`);
+      if (result.steps) {
+        result.steps.forEach(s => log(`[AI] ${s.action}: ${typeof s.result === 'string' ? s.result : JSON.stringify(s.result)}`));
+      }
+      log(`[AI] Completed in ${result.duration}ms (cached: ${result.cached})`);
+      return result.result;
+    };
+
     // Build the async function with script context
-    const fn = new Function('page', 'console', `
+    const fn = new Function('page', 'console', 'ai', `
       return (async () => {
         ${code}
       })();
@@ -94,7 +107,7 @@ export async function runScript(code, timeoutMs = 30000) {
 
     // Run with timeout
     await Promise.race([
-      fn(page, { log, info: log, warn: log, error: log }),
+      fn(page, { log, info: log, warn: log, error: log }, ai),
       new Promise((_, reject) => setTimeout(() => reject(new Error(`Script timed out after ${timeoutMs}ms`)), timeoutMs)),
     ]);
 
@@ -226,5 +239,20 @@ await page.keyboard.press('Enter');
 await page.waitForTimeout(2000);
 console.log('Search results page:', await page.title());
 console.log('Check the VNC viewer to see the results!');`,
+  },
+  {
+    name: 'AI: Extract Links',
+    description: 'Use AI to extract links from Hacker News (requires OPENAI_API_KEY)',
+    code: `await page.goto('https://news.ycombinator.com');
+const links = await ai('extract the top 10 article titles and their URLs');
+console.log(JSON.stringify(links, null, 2));`,
+  },
+  {
+    name: 'AI: Search & Extract',
+    description: 'Use AI to search DuckDuckGo and get results (requires OPENAI_API_KEY)',
+    code: `await page.goto('https://duckduckgo.com');
+await ai('search for "Playwright browser automation"');
+const results = await ai('extract the top 5 search result titles and URLs');
+console.log(JSON.stringify(results, null, 2));`,
   },
 ];
