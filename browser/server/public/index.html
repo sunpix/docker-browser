@@ -601,27 +601,49 @@ const page = await browser.newPage();</code></pre>
       const container = document.getElementById('session-list');
       if (!container) return;
 
-      let html = '';
+      container.innerHTML = '';
+
+      if (sessionList.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'px-3 py-4 text-xs text-zinc-600 text-center';
+        empty.textContent = 'No sessions';
+        container.appendChild(empty);
+        return;
+      }
+
       for (const s of sessionList) {
         const isActive = currentSession === s.id;
         const pageUrl = s.pages?.[s.pages.length - 1]?.url || '';
         const shortUrl = pageUrl ? truncateUrl(pageUrl) : '';
-        html += `<div class="session-item ${isActive ? 'active' : ''} px-3 py-2 cursor-pointer flex items-center justify-between group" onclick="selectSession('${escapeAttr(s.id)}')">
-          <div class="min-w-0 flex-1">
-            <div class="text-xs font-medium ${isActive ? 'text-zinc-200' : 'text-zinc-400'} truncate">${escapeHtml(s.id)}</div>
-            <div class="text-xs text-zinc-600 truncate">${shortUrl ? escapeHtml(shortUrl) : s.pageCount + ' page' + (s.pageCount !== 1 ? 's' : '')}</div>
-          </div>
-          <button onclick="event.stopPropagation(); deleteSession('${escapeAttr(s.id)}')" class="text-zinc-700 hover:text-red-400 transition-colors opacity-0 group-hover:opacity-100 ml-1 flex-shrink-0" title="Delete session">
-            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-          </button>
-        </div>`;
-      }
 
-      if (sessionList.length === 0) {
-        html = '<div class="px-3 py-4 text-xs text-zinc-600 text-center">No sessions</div>';
-      }
+        const item = document.createElement('div');
+        item.className = `session-item ${isActive ? 'active' : ''} px-3 py-2 cursor-pointer flex items-center justify-between group`;
+        item.addEventListener('click', () => selectSession(s.id));
 
-      container.innerHTML = html;
+        const info = document.createElement('div');
+        info.className = 'min-w-0 flex-1';
+
+        const nameEl = document.createElement('div');
+        nameEl.className = `text-xs font-medium ${isActive ? 'text-zinc-200' : 'text-zinc-400'} truncate`;
+        nameEl.textContent = s.id;
+
+        const urlEl = document.createElement('div');
+        urlEl.className = 'text-xs text-zinc-600 truncate';
+        urlEl.textContent = shortUrl || (s.pageCount + ' page' + (s.pageCount !== 1 ? 's' : ''));
+
+        info.appendChild(nameEl);
+        info.appendChild(urlEl);
+
+        const delBtn = document.createElement('button');
+        delBtn.className = 'text-zinc-700 hover:text-red-400 transition-colors opacity-0 group-hover:opacity-100 ml-1 flex-shrink-0';
+        delBtn.title = 'Delete session';
+        delBtn.innerHTML = '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>';
+        delBtn.addEventListener('click', (e) => { e.stopPropagation(); deleteSession(s.id); });
+
+        item.appendChild(info);
+        item.appendChild(delBtn);
+        container.appendChild(item);
+      }
     }
 
     function truncateUrl(url) {
@@ -641,7 +663,7 @@ const page = await browser.newPage();</code></pre>
     }
 
     function escapeAttr(s) {
-      return s.replace(/'/g, "\\'").replace(/"/g, '&quot;');
+      return s.replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     }
 
     // --- Splitter ---

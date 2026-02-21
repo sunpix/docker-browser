@@ -33,18 +33,18 @@ function saveCache() {
   }
 }
 
-function makeKey(domain, instruction) {
+function makeKey(tenantId, domain, instruction) {
   const normalized = instruction.toLowerCase().trim().replace(/\s+/g, ' ');
-  return createHash('sha256').update(`${domain}:${normalized}`).digest('hex').slice(0, 16);
+  return createHash('sha256').update(`${tenantId}:${domain}:${normalized}`).digest('hex').slice(0, 16);
 }
 
 /**
- * Look up cached code for a domain + instruction pair.
+ * Look up cached code for a tenant + domain + instruction triple.
  * Returns { code, createdAt, successCount, lastUsed } or null.
  */
-export function getCached(domain, instruction) {
+export function getCached(tenantId, domain, instruction) {
   const store = loadCache();
-  const key = makeKey(domain, instruction);
+  const key = makeKey(tenantId, domain, instruction);
   const entry = store[key];
   if (!entry) return null;
 
@@ -64,12 +64,13 @@ export function getCached(domain, instruction) {
 }
 
 /**
- * Store generated code for a domain + instruction pair.
+ * Store generated code for a tenant + domain + instruction triple.
  */
-export function setCached(domain, instruction, code) {
+export function setCached(tenantId, domain, instruction, code) {
   const store = loadCache();
-  const key = makeKey(domain, instruction);
+  const key = makeKey(tenantId, domain, instruction);
   store[key] = {
+    tenantId,
     domain,
     instruction: instruction.trim(),
     code,
@@ -83,9 +84,9 @@ export function setCached(domain, instruction, code) {
 /**
  * Remove cached entry on execution failure.
  */
-export function invalidate(domain, instruction) {
+export function invalidate(tenantId, domain, instruction) {
   const store = loadCache();
-  const key = makeKey(domain, instruction);
+  const key = makeKey(tenantId, domain, instruction);
   if (store[key]) {
     delete store[key];
     saveCache();

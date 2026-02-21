@@ -5,6 +5,7 @@
  */
 
 import { NodeHtmlMarkdown } from 'node-html-markdown';
+import { Defuddle } from 'defuddle/node';
 
 /**
  * Custom translators that flatten tables into plain text (rows as lines, cells as spaces).
@@ -78,8 +79,15 @@ function htmlTablesToText(text) {
  */
 export async function getContent(page, { scope = 'article', format = 'markdown' } = {}) {
   if (scope === 'article') {
-    const { Defuddle } = await import('defuddle/node');
-    const html = await page.content();
+    // Strip scripts, styles, SVGs, and other non-content elements in-browser
+    // before serializing — dramatically reduces HTML size for Defuddle parsing.
+    const html = await page.evaluate(() => {
+      const clone = document.cloneNode(true);
+      for (const el of clone.querySelectorAll('script, style, svg, link[rel="stylesheet"], noscript, img[src^="data:"]')) {
+        el.remove();
+      }
+      return clone.documentElement.outerHTML;
+    });
     const pageUrl = page.url();
 
     switch (format) {

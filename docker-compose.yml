@@ -8,10 +8,8 @@ services:
       args:
         PUID: 1000
         PGID: 1001
-    security_opt:
-      - seccomp:unconfined
-    # cap_add:
-    #   - SYS_ADMIN
+    cap_add:
+      - SYS_ADMIN
     restart: unless-stopped
     volumes:
       - ./browser:/home/user/browser

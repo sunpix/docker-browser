@@ -6,6 +6,7 @@
 
 import { spawn } from 'child_process';
 import { mkdirSync, existsSync, rmSync } from 'fs';
+import { randomBytes } from 'crypto';
 import { launchBrowser, isPortRunning } from './browserLauncher.mjs';
 
 const TENANT_TTL_MINUTES = parseInt(process.env.TENANT_TTL_MINUTES) || 60;
@@ -109,18 +110,19 @@ function spawnOpenbox(display) {
 }
 
 /**
- * Spawn x11vnc for a display.
+ * Spawn x11vnc for a display with password authentication.
  * @param {number} display
  * @param {number} vncPort
+ * @param {string} password - VNC password for this tenant
  * @returns {import('child_process').ChildProcess}
  */
-function spawnVnc(display, vncPort) {
+function spawnVnc(display, vncPort, password) {
   const proc = spawn('x11vnc', [
     '-display', `:${display}`,
     '-rfbport', String(vncPort),
     '-forever',
     '-shared',
-    '-nopw',
+    '-passwd', password,
   ], {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -174,6 +176,7 @@ export async function getOrCreateTenant(tenantId) {
 async function createTenant(tenantId) {
   const ports = allocatePorts();
   const userDataDir = `${TENANT_DATA_BASE}/${tenantId}/chromium`;
+  const vncPassword = randomBytes(12).toString('base64url');
   mkdirSync(userDataDir, { recursive: true });
 
   console.log(`[Tenant] Creating tenant "${tenantId}" — display:${ports.display} VNC:${ports.vncPort} CDP:${ports.cdpPort}`);
@@ -183,6 +186,7 @@ async function createTenant(tenantId) {
     tenantId,
     ...ports,
     userDataDir,
+    vncPassword,
     xvfbProcess: null,
     openboxProcess: null,
     vncProcess: null,
@@ -206,8 +210,8 @@ async function createTenant(tenantId) {
     // 2. Start openbox
     slot.openboxProcess = spawnOpenbox(ports.display);
 
-    // 3. Start x11vnc
-    slot.vncProcess = spawnVnc(ports.display, ports.vncPort);
+    // 3. Start x11vnc (with per-tenant password)
+    slot.vncProcess = spawnVnc(ports.display, ports.vncPort, vncPassword);
 
     // 4. Launch browser
     slot.browserHandle = await launchBrowser({

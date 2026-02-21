@@ -2,10 +2,31 @@
  * Script Runner
  * Executes user-provided Playwright scripts against the local browser via CDP.
  * Uses sessionManager for isolated BrowserContexts per session.
+ * Scripts run in a sandboxed vm context with no access to Node.js internals.
  */
 
+import vm from 'vm';
 import { getContent as extractContent } from './contentExtractor.mjs';
 import { getOrCreateContext } from './sessionManager.mjs';
+
+/**
+ * Static analysis: reject code containing escape patterns that vm can't block at runtime.
+ * @param {string} code
+ */
+function validateCode(code) {
+  const blocked = [
+    { pattern: /\bimport\s*\(/g, name: 'dynamic import' },
+    { pattern: /\bprocess\b/g, name: 'process' },
+    { pattern: /\brequire\s*\(/g, name: 'require()' },
+    { pattern: /\bglobalThis\b/g, name: 'globalThis' },
+    { pattern: /\bglobal\b/g, name: 'global' },
+  ];
+  for (const { pattern, name } of blocked) {
+    if (pattern.test(code)) {
+      throw new Error(`Blocked: "${name}" is not allowed in scripts`);
+    }
+  }
+}
 
 /**
  * Run a Playwright script against the browser.
@@ -35,16 +56,28 @@ export async function runScript(code, timeoutMs = 30000, sessionId = 'default', 
     // Content extraction helper bound to current page
     const getContent = (opts) => extractContent(page, opts);
 
-    // Build the async function with script context
-    const fn = new Function('page', 'console', 'getContent', `
-      return (async () => {
-        ${code}
-      })();
-    `);
+    // Static analysis — block dangerous patterns
+    validateCode(code);
+
+    // Build sandboxed context — only safe globals exposed
+    const sandbox = {
+      page,
+      console: Object.freeze({ log, info: log, warn: log, error: log }),
+      getContent,
+      setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, timeoutMs)),
+      clearTimeout,
+    };
+    const vmContext = vm.createContext(sandbox, {
+      codeGeneration: { strings: false, wasm: false },
+    });
+    const script = new vm.Script(`(async () => { ${code} })()`, {
+      filename: 'user-script.js',
+      timeout: timeoutMs,
+    });
 
     // Run with timeout
     await Promise.race([
-      fn(page, { log, info: log, warn: log, error: log }, getContent),
+      script.runInContext(vmContext),
       new Promise((_, reject) => setTimeout(() => reject(new Error(`Script timed out after ${timeoutMs}ms`)), timeoutMs)),
     ]);
 

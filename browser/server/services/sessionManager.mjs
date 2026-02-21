@@ -6,8 +6,80 @@
  */
 
 import { chromium } from 'playwright-core';
+import WebSocket from 'ws';
 import { getOrCreateTenant, touchTenant } from './tenantBrowser.mjs';
 import { applyToContext as applyCookieConsent } from './cookieConsent.mjs';
+
+/**
+ * Per-tenant raw CDP WebSocket connections for NTP interception.
+ * Playwright's CDPSession doesn't expose session multiplexing, so we
+ * use a direct WebSocket to intercept new targets before they load.
+ * @type {Map<string, WebSocket>}
+ */
+const ntpInterceptors = new Map();
+
+/**
+ * Set up a raw CDP WebSocket that intercepts chrome://newtab/ targets
+ * and redirects them to about:blank before the NTP renderer can crash Brave.
+ * Uses Target.setAutoAttach with waitForDebuggerOnStart to pause targets.
+ * @param {string} tenantId
+ * @param {number} cdpPort
+ */
+async function setupNtpInterceptor(tenantId, cdpPort) {
+  // Get the browser's debugger WebSocket URL
+  let wsUrl;
+  try {
+    const res = await fetch(`http://127.0.0.1:${cdpPort}/json/version`);
+    const data = await res.json();
+    wsUrl = data.webSocketDebuggerUrl;
+  } catch (err) {
+    console.warn(`[NTP:${tenantId}] Could not get CDP WebSocket URL:`, err.message);
+    return;
+  }
+
+  const ws = new WebSocket(wsUrl);
+  let msgId = 1;
+
+  ws.on('open', () => {
+    // Enable auto-attach: pause all new targets before they load
+    ws.send(JSON.stringify({
+      id: msgId++,
+      method: 'Target.setAutoAttach',
+      params: { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
+    }));
+    console.log(`[NTP:${tenantId}] Interceptor connected`);
+  });
+
+  ws.on('message', (raw) => {
+    let msg;
+    try { msg = JSON.parse(raw); } catch { return; }
+    if (msg.method !== 'Target.attachedToTarget') return;
+
+    const { sessionId, targetInfo } = msg.params;
+    const isNtp = targetInfo.type === 'page' &&
+      (targetInfo.url === 'chrome://newtab/' || targetInfo.url === 'chrome://new-tab-page/');
+
+    if (isNtp) {
+      console.log(`[NTP:${tenantId}] Redirecting NTP → about:blank (target ${targetInfo.targetId})`);
+      // Navigate to about:blank using the flattened sessionId
+      ws.send(JSON.stringify({ id: msgId++, sessionId, method: 'Page.navigate', params: { url: 'about:blank' } }));
+    }
+
+    // Resume the paused target
+    ws.send(JSON.stringify({ id: msgId++, sessionId, method: 'Runtime.runIfWaitingForDebugger', params: {} }));
+  });
+
+  ws.on('error', (err) => {
+    console.warn(`[NTP:${tenantId}] WebSocket error:`, err.message);
+  });
+
+  ws.on('close', () => {
+    console.log(`[NTP:${tenantId}] Interceptor disconnected`);
+    ntpInterceptors.delete(tenantId);
+  });
+
+  ntpInterceptors.set(tenantId, ws);
+}
 
 /**
  * Sessions map key: `${tenantId}:${sessionId}`
@@ -119,6 +191,9 @@ export async function ensureConnection(tenantId) {
     browser.on('disconnected', () => {
       console.log(`[Session] CDP connection lost for tenant "${tenantId}", will reconnect on next request`);
       tenantBrowsers.delete(tenantId);
+      // Close NTP interceptor WebSocket
+      const ws = ntpInterceptors.get(tenantId);
+      if (ws) { try { ws.close(); } catch {} ntpInterceptors.delete(tenantId); }
       // Clear only this tenant's sessions
       for (const [key, session] of sessions) {
         if (session.tenantId === tenantId) {
@@ -127,6 +202,10 @@ export async function ensureConnection(tenantId) {
       }
       tenantContexts.delete(tenantId);
     });
+
+    // Set up raw CDP interceptor to catch chrome://newtab/ before it crashes Brave.
+    // Must use raw WebSocket because Playwright's CDPSession doesn't support session routing.
+    await setupNtpInterceptor(tenantId, slot.cdpPort);
 
     tenantBrowsers.set(tenantId, browser);
     console.log(`[Session] CDP connection established for tenant "${tenantId}"`);

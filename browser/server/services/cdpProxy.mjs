@@ -18,6 +18,7 @@ import { getContent } from './contentExtractor.mjs';
 import { getPage, getOrCreateContext, listSessions, destroySession, focusSession, ensureConnection } from './sessionManager.mjs';
 import { initKeyStore, resolveKey, createKey, listKeys, revokeKey, deleteKey } from './keyStore.mjs';
 import { getOrCreateTenant, getTenant, isTenantRunning, getTenantsHealth } from './tenantBrowser.mjs';
+import { checkRate } from './rateLimiter.mjs';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -82,18 +83,43 @@ function serveAdminPage(req, res) {
   }
 }
 
+const MAX_BODY_SIZE = 1024 * 1024; // 1MB
+
 /**
  * Read full request body as JSON.
  */
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let data = '';
-    req.on('data', chunk => data += chunk);
+    let size = 0;
+    req.on('data', chunk => {
+      size += chunk.length;
+      if (size > MAX_BODY_SIZE) {
+        req.destroy();
+        reject(new Error('Request body too large'));
+        return;
+      }
+      data += chunk;
+    });
     req.on('end', () => {
       try { resolve(JSON.parse(data)); } catch { reject(new Error('Invalid JSON')); }
     });
     req.on('error', reject);
   });
+}
+
+/**
+ * Apply rate limiting. Returns true if the request was rejected (429 sent).
+ */
+function applyRateLimit(res, key, opts) {
+  const { allowed, remaining, retryAfterMs } = checkRate(key, opts);
+  if (!allowed) {
+    res.setHeader('Retry-After', Math.ceil(retryAfterMs / 1000));
+    res.writeHead(429, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Too many requests', retryAfterMs }));
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -151,10 +177,20 @@ export function startProxy(getHealthInfo) {
     const url = new URL(req.url, `http://${req.headers.host}`);
     const path = url.pathname;
 
-    // CORS headers
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Headers', 'X-API-Key, Content-Type');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    // CORS — only reflect origin if it matches API_URL
+    const origin = req.headers['origin'];
+    const allowedOrigin = process.env.API_URL || `http://localhost:${PROXY_PORT}`;
+    if (origin && origin === allowedOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Headers', 'X-API-Key, Content-Type');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    }
+
+    // Security headers
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
@@ -179,6 +215,7 @@ export function startProxy(getHealthInfo) {
         res.writeHead(401, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: 'Unauthorized. Provide admin key via X-API-Key header.' }));
       }
+      if (applyRateLimit(res, 'admin', { windowMs: 60000, max: 30 })) return;
       return handleAdminRequest(req, res, url, path);
     }
 
@@ -230,6 +267,7 @@ export function startProxy(getHealthInfo) {
 
     // Script execution endpoint
     if (path === '/run' && req.method === 'POST') {
+      if (applyRateLimit(res, `${tenantId}:/run`, { windowMs: 60000, max: 20 })) return;
       try {
         const body = await readBody(req);
         const timeout = body.timeout || 30000;
@@ -240,7 +278,8 @@ export function startProxy(getHealthInfo) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify(result));
       } catch (err) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
+        const status = err.message === 'Request body too large' ? 413 : 400;
+        res.writeHead(status, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: err.message }));
       }
     }
@@ -293,6 +332,7 @@ export function startProxy(getHealthInfo) {
 
     // Agent Scraper: Start async task
     if (path === '/agent' && req.method === 'POST') {
+      if (applyRateLimit(res, `${tenantId}:/agent`, { windowMs: 60000, max: 10 })) return;
       try {
         const body = await readBody(req);
         if (!body.prompt) {
@@ -318,7 +358,7 @@ export function startProxy(getHealthInfo) {
             if (body.url) {
               await page.goto(body.url, { waitUntil: 'domcontentloaded', timeout: 15000 });
             }
-            await runAgentTask(page, browser, body.prompt, body.schema, { timeout, taskId: task.id });
+            await runAgentTask(page, browser, body.prompt, body.schema, { timeout, taskId: task.id, tenantId });
             console.log(`[Agent] Task ${task.id} finished in ${task.duration}ms${task.error ? ' (with error)' : ''}`);
           } catch (err) {
             task.status = 'failed';
@@ -333,7 +373,8 @@ export function startProxy(getHealthInfo) {
         res.writeHead(202, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ id: task.id }));
       } catch (err) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
+        const status = err.message === 'Request body too large' ? 413 : 500;
+        res.writeHead(status, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: err.message }));
       }
     }
@@ -485,10 +526,27 @@ export function startProxy(getHealthInfo) {
 }
 
 /**
+ * Escape a string for safe interpolation into a JS string literal.
+ */
+function escapeJsString(s) {
+  return s.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"').replace(/</g, '\\x3c').replace(/>/g, '\\x3e');
+}
+
+/**
  * Serve VNC viewer page that connects via WebSocket through the main proxy.
  */
-function serveVncPage(req, res, url) {
+async function serveVncPage(req, res, url) {
   const apiKey = url.searchParams.get('apiKey') || req.headers['x-api-key'] || '';
+  const escapedApiKey = escapeJsString(apiKey);
+
+  // Resolve tenant to get VNC password
+  const { tenantId } = resolveApiKey(req);
+  let vncPassword = '';
+  try {
+    const slot = await getOrCreateTenant(tenantId);
+    vncPassword = escapeJsString(slot.vncPassword || '');
+  } catch {}
+
   const html = `<!DOCTYPE html>
 <html>
 <head>
@@ -516,8 +574,10 @@ function serveVncPage(req, res, url) {
     import RFB from 'https://cdn.jsdelivr.net/npm/@novnc/novnc@1.4.0/core/rfb.js';
     const status = document.getElementById('status');
     const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = wsProto + '//' + location.host + '/vnc/ws?apiKey=${apiKey}';
-    const rfb = new RFB(document.getElementById('screen'), wsUrl);
+    const wsUrl = wsProto + '//' + location.host + '/vnc/ws?apiKey=${escapedApiKey}';
+    const rfb = new RFB(document.getElementById('screen'), wsUrl, {
+      credentials: { password: '${vncPassword}' },
+    });
     rfb.scaleViewport = true;
     rfb.resizeSession = true;
     rfb.qualityLevel = 6;
@@ -561,7 +621,8 @@ async function handleAdminRequest(req, res, url, path) {
       res.writeHead(201, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify(key));
     } catch (err) {
-      res.writeHead(500, { 'Content-Type': 'application/json' });
+      const status = err.message === 'Request body too large' ? 413 : 500;
+      res.writeHead(status, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: err.message }));
     }
   }
