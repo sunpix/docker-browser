@@ -29,6 +29,7 @@ const BASE_CDP_PORT = 9223;
  * @property {import('child_process').ChildProcess | null} xvfbProcess
  * @property {import('child_process').ChildProcess | null} openboxProcess
  * @property {import('child_process').ChildProcess | null} vncProcess
+ * @property {import('child_process').ChildProcess[] | null} autocutselProcs
  * @property {{ process: import('child_process').ChildProcess, stop: Function } | null} browserHandle
  * @property {number} lastAccess
  * @property {boolean} starting - true while the tenant is being initialized
@@ -138,6 +139,31 @@ function spawnVnc(display, vncPort, password) {
 }
 
 /**
+ * Spawn autocutsel to sync X11 CLIPBOARD/PRIMARY ↔ CUTBUFFER0.
+ * x11vnc uses CUTBUFFER0, but Brave uses CLIPBOARD for Ctrl+C/V.
+ * @param {number} display
+ * @returns {import('child_process').ChildProcess[]}
+ */
+function spawnAutocutsel(display) {
+  const env = { ...process.env, DISPLAY: `:${display}` };
+  const procs = [];
+
+  for (const selection of ['CLIPBOARD', 'PRIMARY']) {
+    const proc = spawn('autocutsel', ['-selection', selection], {
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    proc.stderr.on('data', (data) => {
+      const line = data.toString().trim();
+      if (line) console.log(`[autocutsel:${display}:${selection}] ${line}`);
+    });
+    procs.push(proc);
+  }
+
+  return procs;
+}
+
+/**
  * Get or create a tenant's browser environment.
  * If the tenant doesn't exist yet, spawns Xvfb + openbox + x11vnc + Brave.
  * Returns the tenant slot with port info.
@@ -190,6 +216,7 @@ async function createTenant(tenantId) {
     xvfbProcess: null,
     openboxProcess: null,
     vncProcess: null,
+    autocutselProcs: null,
     browserHandle: null,
     lastAccess: Date.now(),
     starting: true,
@@ -209,6 +236,9 @@ async function createTenant(tenantId) {
 
     // 2. Start openbox
     slot.openboxProcess = spawnOpenbox(ports.display);
+
+    // 2b. Start autocutsel (clipboard sync: CLIPBOARD/PRIMARY ↔ CUTBUFFER0)
+    slot.autocutselProcs = spawnAutocutsel(ports.display);
 
     // 3. Start x11vnc (with per-tenant password)
     slot.vncProcess = spawnVnc(ports.display, ports.vncPort, vncPassword);
@@ -296,6 +326,14 @@ async function destroyTenantSlot(slot) {
   if (slot.vncProcess && !slot.vncProcess.killed) {
     try { slot.vncProcess.kill('SIGTERM'); } catch {}
     slot.vncProcess = null;
+  }
+
+  // Kill autocutsel
+  if (slot.autocutselProcs) {
+    for (const proc of slot.autocutselProcs) {
+      if (!proc.killed) try { proc.kill('SIGTERM'); } catch {}
+    }
+    slot.autocutselProcs = null;
   }
 
   // Kill openbox

@@ -9,6 +9,7 @@ import { chromium } from 'playwright-core';
 import WebSocket from 'ws';
 import { getOrCreateTenant, touchTenant } from './tenantBrowser.mjs';
 import { applyToContext as applyCookieConsent } from './cookieConsent.mjs';
+import { saveSessionState, loadSessionState, deleteSessionState, deleteExpiredSessions } from './sessionStore.mjs';
 
 /**
  * Per-tenant raw CDP WebSocket connections for NTP interception.
@@ -105,6 +106,8 @@ const tenantBrowsers = new Map();
  */
 const connecting = new Map();
 
+const PERSIST_TTL_DAYS = parseInt(process.env.PERSIST_TTL_DAYS) || 7;
+
 let cleanupInterval = null;
 
 function internalKey(tenantId, sessionId) {
@@ -188,15 +191,19 @@ export async function ensureConnection(tenantId) {
       timeout: 15000,
     });
 
-    browser.on('disconnected', () => {
+    browser.on('disconnected', async () => {
       console.log(`[Session] CDP connection lost for tenant "${tenantId}", will reconnect on next request`);
       tenantBrowsers.delete(tenantId);
       // Close NTP interceptor WebSocket
       const ws = ntpInterceptors.get(tenantId);
       if (ws) { try { ws.close(); } catch {} ntpInterceptors.delete(tenantId); }
-      // Clear only this tenant's sessions
+      // Save and clear this tenant's sessions
       for (const [key, session] of sessions) {
         if (session.tenantId === tenantId) {
+          try {
+            const state = await session.context.storageState();
+            saveSessionState(session.tenantId, session.id, state);
+          } catch {}
           sessions.delete(key);
         }
       }
@@ -263,7 +270,16 @@ export async function getOrCreateContext(tenantId, sessionId = 'default') {
   }
 
   const browser = await ensureConnection(tenantId);
-  const context = await browser.newContext({ viewport: null });
+
+  // Try to restore persisted storage state (cookies + localStorage)
+  const savedState = loadSessionState(tenantId, sessionId);
+  const contextOpts = { viewport: null };
+  if (savedState) {
+    contextOpts.storageState = savedState;
+    console.log(`[Session] Restoring persisted state for "${key}"`);
+  }
+
+  const context = await browser.newContext(contextOpts);
   await applyCookieConsent(context);
   const browserContextId = extractBrowserContextId(context);
 
@@ -274,6 +290,7 @@ export async function getOrCreateContext(tenantId, sessionId = 'default') {
     context,
     createdAt: Date.now(),
     lastAccess: Date.now(),
+    lastSaved: 0,
   };
   sessions.set(key, session);
 
@@ -286,7 +303,7 @@ export async function getOrCreateContext(tenantId, sessionId = 'default') {
   const page = await context.newPage();
   await page.bringToFront();
 
-  console.log(`[Session] Created session "${key}" (contextId: ${browserContextId || 'unknown'}, total: ${sessions.size})`);
+  console.log(`[Session] Created session "${key}" (contextId: ${browserContextId || 'unknown'}, restored: ${!!savedState}, total: ${sessions.size})`);
   return { context, sessionId };
 }
 
@@ -320,14 +337,28 @@ export async function focusSession(tenantId, sessionId) {
 
 /**
  * Destroy a session — close all pages and context. Validates tenant ownership.
+ * By default, persisted state is kept so the session can be restored later.
+ * Pass purge=true to also delete the persisted storage state.
  * @param {string} tenantId
  * @param {string} sessionId
+ * @param {{ purge?: boolean }} [opts]
  * @returns {Promise<boolean>}
  */
-export async function destroySession(tenantId, sessionId) {
+export async function destroySession(tenantId, sessionId, { purge = false } = {}) {
   const key = internalKey(tenantId, sessionId);
   const session = sessions.get(key);
   if (!session) return false;
+
+  // Save state before closing (unless purging)
+  if (!purge) {
+    try {
+      const state = await session.context.storageState();
+      saveSessionState(tenantId, sessionId, state);
+    } catch {}
+  } else {
+    deleteSessionState(tenantId, sessionId);
+  }
+
   sessions.delete(key);
   // Unregister context from tenant tracking
   if (session.browserContextId) {
@@ -336,7 +367,7 @@ export async function destroySession(tenantId, sessionId) {
   try {
     await session.context.close();
   } catch {}
-  console.log(`[Session] Destroyed session "${key}" (remaining: ${sessions.size})`);
+  console.log(`[Session] Destroyed session "${key}" (purged: ${purge}, remaining: ${sessions.size})`);
   return true;
 }
 
@@ -369,6 +400,7 @@ export function listSessions(tenantId) {
 
 /**
  * Start periodic cleanup of idle sessions.
+ * Also periodically saves active session state and cleans expired persisted sessions.
  * @param {number} [ttlMs] - TTL in ms (default from SESSION_TTL_MINUTES env, or 30 min)
  */
 export function startCleanup(ttlMs) {
@@ -376,14 +408,35 @@ export function startCleanup(ttlMs) {
   stopCleanup();
   cleanupInterval = setInterval(async () => {
     const now = Date.now();
+
+    // Save state for active sessions that have been accessed since last save
+    for (const [key, session] of sessions) {
+      if (session.lastAccess > session.lastSaved) {
+        try {
+          const state = await session.context.storageState();
+          saveSessionState(session.tenantId, session.id, state);
+          session.lastSaved = now;
+        } catch (err) {
+          console.warn(`[Session] Failed to save state for "${key}":`, err.message);
+        }
+      }
+    }
+
+    // Expire idle sessions (state is saved above, destroySession also saves)
     for (const [key, session] of sessions) {
       if (now - session.lastAccess > ttl) {
         console.log(`[Session] Expiring idle session "${key}"`);
         await destroySession(session.tenantId, session.id);
       }
     }
+
+    // Clean expired persisted sessions
+    const deleted = deleteExpiredSessions(PERSIST_TTL_DAYS);
+    if (deleted > 0) {
+      console.log(`[SessionStore] Cleaned ${deleted} expired persisted session(s)`);
+    }
   }, 60000);
-  console.log(`[Session] Cleanup started (TTL: ${Math.round(ttl / 60000)}min)`);
+  console.log(`[Session] Cleanup started (TTL: ${Math.round(ttl / 60000)}min, persist: ${PERSIST_TTL_DAYS}d)`);
 }
 
 /**
@@ -398,9 +451,20 @@ export function stopCleanup() {
 
 /**
  * Close all sessions and persistent browser connections (shutdown).
+ * Saves all active session states before closing.
  */
 export async function disconnectAll() {
   stopCleanup();
+  // Save all session states before closing
+  for (const [key, session] of sessions) {
+    try {
+      const state = await session.context.storageState();
+      saveSessionState(session.tenantId, session.id, state);
+      console.log(`[Session] Saved state for "${key}" on shutdown`);
+    } catch (err) {
+      console.warn(`[Session] Failed to save state for "${key}" on shutdown:`, err.message);
+    }
+  }
   for (const [key, session] of sessions) {
     try { await session.context.close(); } catch {}
   }

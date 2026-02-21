@@ -8,6 +8,7 @@
 import { startProxy, getActiveConnections, stopProxy } from './services/cdpProxy.mjs';
 import { startCleanup as startSessionCleanup, stopCleanup as stopSessionCleanup, disconnectAll } from './services/sessionManager.mjs';
 import { startCleanup as startTenantCleanup, stopCleanup as stopTenantCleanup, destroyAll, getTenantsHealth } from './services/tenantBrowser.mjs';
+import { initSessionStore } from './services/sessionStore.mjs';
 
 const PROXY_PORT = parseInt(process.env.API_PORT) || 3000;
 const startTime = Date.now();
@@ -20,13 +21,16 @@ async function main() {
   console.log('==========================================');
   console.log('');
 
-  // 1. Start the auth proxy (browsers are launched on-demand per tenant)
+  // 1. Initialize session persistence store
+  initSessionStore();
+
+  // 2. Start the auth proxy (browsers are launched on-demand per tenant)
   startProxy(() => getHealthInfo());
 
-  // 2. Start session cleanup
+  // 3. Start session cleanup
   startSessionCleanup();
 
-  // 3. Start tenant idle cleanup
+  // 4. Start tenant idle cleanup
   startTenantCleanup();
 
   console.log('');

@@ -190,7 +190,7 @@ export function startProxy(getHealthInfo) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), clipboard-read=(self), clipboard-write=(self)');
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
@@ -591,6 +591,45 @@ async function serveVncPage(req, res, url) {
     rfb.addEventListener('disconnect', () => {
       status.className = 'disconnected';
       status.textContent = 'Disconnected';
+    });
+
+    // --- Clipboard sync ---
+    const CLIP_MAX = 1024 * 1024; // 1MB cap
+
+    // VNC → Host: when text is copied inside the VNC session
+    rfb.addEventListener('clipboard', (e) => {
+      const text = e.detail?.text;
+      if (!text || text.length > CLIP_MAX) return;
+      try {
+        navigator.clipboard.writeText(text).catch(() => {});
+      } catch {}
+      // Fallback: notify parent frame via postMessage
+      try {
+        if (window.parent !== window) {
+          window.parent.postMessage({ type: 'vnc-clipboard', text }, '*');
+        }
+      } catch {}
+    });
+
+    // Host → VNC: push host clipboard into VNC when window gets focus
+    window.addEventListener('focus', () => {
+      try {
+        navigator.clipboard.readText().then((text) => {
+          if (text && text.length <= CLIP_MAX) {
+            rfb.clipboardPasteFrom(text);
+          }
+        }).catch(() => {});
+      } catch {}
+    });
+
+    // Accept clipboard pushes from parent frame
+    window.addEventListener('message', (e) => {
+      if (e.data?.type === 'vnc-clipboard-push' && typeof e.data.text === 'string') {
+        const text = e.data.text;
+        if (text.length <= CLIP_MAX) {
+          rfb.clipboardPasteFrom(text);
+        }
+      }
     });
   </script>
 </body>

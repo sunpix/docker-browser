@@ -40,6 +40,7 @@ export function getBrowserArgs({ cdpPort, userDataDir }) {
 
     // Window
     '--start-maximized',
+    '--no-startup-window',
 
     // GPU — enable hardware acceleration to avoid SwiftShader detection
     '--disable-software-rasterizer',

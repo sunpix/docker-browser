@@ -156,7 +156,7 @@
 
       <!-- Top panel: VNC -->
       <div id="top-panel" class="min-w-0 overflow-hidden" style="height: var(--top-panel-height); min-height: 100px;">
-        <iframe id="vnc-frame" class="w-full h-full border-0" loading="lazy"></iframe>
+        <iframe id="vnc-frame" class="w-full h-full border-0" loading="lazy" allow="clipboard-read; clipboard-write"></iframe>
       </div>
 
       <!-- Draggable splitter -->
@@ -1261,6 +1261,16 @@ const page = await browser.newPage();</code></pre>
         }
       });
     })();
+
+    // --- VNC clipboard bridge ---
+    // Receive clipboard text from VNC iframe (fallback when iframe can't access host clipboard directly)
+    window.addEventListener('message', (e) => {
+      if (e.data?.type === 'vnc-clipboard' && typeof e.data.text === 'string') {
+        try {
+          navigator.clipboard.writeText(e.data.text).catch(() => {});
+        } catch {}
+      }
+    });
 
     // --- Init ---
     function initApp() {
