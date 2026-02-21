@@ -1,72 +1,21 @@
 /**
  * Script Runner
  * Executes user-provided Playwright scripts against the local browser via CDP.
- * Maintains a single persistent CDP connection and creates new pages for each script.
+ * Uses sessionManager for isolated BrowserContexts per session.
  */
 
-import { chromium } from 'playwright-core';
-import { getCdpPort } from './browserLauncher.mjs';
-import { runAiTask } from './aiAgent.mjs';
 import { getContent as extractContent } from './contentExtractor.mjs';
-
-let persistentBrowser = null;
-let connecting = false;
-
-/**
- * Get or establish the persistent Playwright CDP connection.
- * Reuses a single connection for all script executions.
- */
-export async function ensureConnection() {
-  if (persistentBrowser?.isConnected()) return persistentBrowser;
-
-  // Avoid multiple simultaneous connection attempts
-  if (connecting) {
-    const start = Date.now();
-    while (connecting && Date.now() - start < 15000) {
-      await new Promise(r => setTimeout(r, 100));
-    }
-    if (persistentBrowser?.isConnected()) return persistentBrowser;
-    throw new Error('Connection attempt timed out');
-  }
-
-  connecting = true;
-  try {
-    console.log('Establishing persistent CDP connection for script runner...');
-    persistentBrowser = await chromium.connectOverCDP(`http://127.0.0.1:${getCdpPort()}`, {
-      timeout: 10000,
-    });
-    persistentBrowser.on('disconnected', () => {
-      console.log('Script runner CDP connection lost, will reconnect on next run');
-      persistentBrowser = null;
-    });
-    console.log('Script runner CDP connection established');
-    return persistentBrowser;
-  } catch (err) {
-    persistentBrowser = null;
-    throw new Error(`Failed to connect to browser CDP: ${err.message}`);
-  } finally {
-    connecting = false;
-  }
-}
-
-/**
- * Disconnect the persistent connection (called on shutdown).
- */
-export function disconnectScriptRunner() {
-  if (persistentBrowser) {
-    try { persistentBrowser.close(); } catch { /* ignore */ }
-    persistentBrowser = null;
-  }
-}
+import { getOrCreateContext } from './sessionManager.mjs';
 
 /**
  * Run a Playwright script against the browser.
  * The script has access to: page, console.log
  * @param {string} code - JavaScript code to execute
  * @param {number} timeoutMs - Max execution time (default 30s)
+ * @param {string} [sessionId='default'] - Session to run in
  * @returns {{ output: string[], error: string|null, duration: number }}
  */
-export async function runScript(code, timeoutMs = 30000) {
+export async function runScript(code, timeoutMs = 30000, sessionId = 'default') {
   const output = [];
   const startTime = Date.now();
   let page = null;
@@ -77,33 +26,16 @@ export async function runScript(code, timeoutMs = 30000) {
   };
 
   try {
-    const browser = await ensureConnection();
-    const context = browser.contexts()[0];
-
-    if (!context) {
-      throw new Error('No browser context available');
-    }
+    const { context } = await getOrCreateContext(sessionId);
 
     // Create a new page for this script execution
     page = await context.newPage();
-
-    // AI helper: natural language browser control
-    const ai = async (instruction, opts = {}) => {
-      log(`[AI] Running: "${instruction}"`);
-      const result = await runAiTask(page, instruction, opts);
-      if (result.error) log(`[AI] Error: ${result.error}`);
-      if (result.steps) {
-        result.steps.forEach(s => log(`[AI] ${s.action}: ${typeof s.result === 'string' ? s.result : JSON.stringify(s.result)}`));
-      }
-      log(`[AI] Completed in ${result.duration}ms (cached: ${result.cached})`);
-      return result.result;
-    };
 
     // Content extraction helper bound to current page
     const getContent = (opts) => extractContent(page, opts);
 
     // Build the async function with script context
-    const fn = new Function('page', 'console', 'ai', 'getContent', `
+    const fn = new Function('page', 'console', 'getContent', `
       return (async () => {
         ${code}
       })();
@@ -111,7 +43,7 @@ export async function runScript(code, timeoutMs = 30000) {
 
     // Run with timeout
     await Promise.race([
-      fn(page, { log, info: log, warn: log, error: log }, ai, getContent),
+      fn(page, { log, info: log, warn: log, error: log }, getContent),
       new Promise((_, reject) => setTimeout(() => reject(new Error(`Script timed out after ${timeoutMs}ms`)), timeoutMs)),
     ]);
 
@@ -243,20 +175,5 @@ await page.keyboard.press('Enter');
 await page.waitForTimeout(2000);
 console.log('Search results page:', await page.title());
 console.log('Check the VNC viewer to see the results!');`,
-  },
-  {
-    name: 'AI: Extract Links',
-    description: 'Use AI to extract links from Hacker News (requires OPENAI_API_KEY)',
-    code: `await page.goto('https://news.ycombinator.com');
-const links = await ai('extract the top 10 article titles and their URLs');
-console.log(JSON.stringify(links, null, 2));`,
-  },
-  {
-    name: 'AI: Search & Extract',
-    description: 'Use AI to search DuckDuckGo and get results (requires OPENAI_API_KEY)',
-    code: `await page.goto('https://duckduckgo.com');
-await ai('search for "Playwright browser automation"');
-const results = await ai('extract the top 5 search result titles and URLs');
-console.log(JSON.stringify(results, null, 2));`,
   },
 ];

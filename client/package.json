@@ -1,0 +1,13 @@
+{
+  "name": "frontbrowser-client",
+  "version": "3.0.0",
+  "description": "Client library for FrontBrowser — extends Playwright with server-side features",
+  "type": "module",
+  "main": "index.mjs",
+  "exports": {
+    ".": "./index.mjs"
+  },
+  "peerDependencies": {
+    "playwright-core": "^1.58.2"
+  }
+}

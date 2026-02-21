@@ -10,7 +10,7 @@ import { join } from 'path';
 
 const BRAVE_PATH = '/usr/bin/brave-browser';
 const USER_DATA_DIR = '/home/user/.config/chromium';
-const EXTENSIONS_DIR = '/home/user/extensions';
+const EXTENSIONS_DIR = '/home/user/browser/extensions';
 const CDP_PORT = parseInt(process.env.CDP_PORT) || 9222;
 const RESTART_DELAY_MS = 2000;
 
@@ -63,11 +63,11 @@ function getBrowserArgs() {
 
     // Anti-detection
     '--exclude-switches=enable-automation',
-    '--disable-blink-features=AutomationControlled',
 
     // Disable noisy features
     '--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,CalculateNativeWinOcclusion,InterestFeedContentSuggestions,CertificateTransparencyComponentUpdater,AutofillServerCommunication,PrivacySandboxSettings4,VizDisplayCompositor',
-    '--disable-component-extensions-with-background-pages',
+    // Note: --disable-component-extensions-with-background-pages is intentionally
+    // NOT used here as it disables Brave Shields (ad blocker).
     '--disable-background-networking',
     '--disable-component-update',
     '--disable-client-side-phishing-detection',

@@ -6,7 +6,7 @@
 
 import { launchBrowser, getCdpEndpoint, isRunning, stopBrowser, getCdpPort } from './services/browserLauncher.mjs';
 import { startProxy, getActiveConnections, stopProxy } from './services/cdpProxy.mjs';
-import { disconnectScriptRunner } from './services/scriptRunner.mjs';
+import { startCleanup, stopCleanup, disconnectAll } from './services/sessionManager.mjs';
 
 const PROXY_PORT = parseInt(process.env.API_PORT) || 3000;
 const startTime = Date.now();
@@ -27,6 +27,9 @@ async function main() {
 
   // 3. Start the auth proxy
   startProxy(() => getHealthInfo(cdpEndpoint));
+
+  // 4. Start session cleanup
+  startCleanup();
 
   console.log('');
   console.log('Ready for connections:');
@@ -56,7 +59,8 @@ function getHealthInfo(cdpEndpoint) {
 // Graceful shutdown
 function shutdown(signal) {
   console.log(`\nReceived ${signal}, shutting down...`);
-  disconnectScriptRunner();
+  stopCleanup();
+  disconnectAll();
   stopProxy();
   stopBrowser();
   setTimeout(() => process.exit(0), 2000);

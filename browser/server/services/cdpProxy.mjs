@@ -8,12 +8,12 @@ import http from 'http';
 import httpProxy from 'http-proxy';
 import { URL } from 'url';
 import { getCdpPort, isRunning } from './browserLauncher.mjs';
-import { runScript, ensureConnection, DEMO_SCRIPTS } from './scriptRunner.mjs';
+import { createInterceptor } from './cdpInterceptor.mjs';
+import { runScript, DEMO_SCRIPTS } from './scriptRunner.mjs';
 import { getEnrichedSnapshot } from './agentScraper.mjs';
-import { runAiTask, createTask, getTask, cancelTask } from './aiAgent.mjs';
 import { runAgentTask, createAgentTask, getAgentTask, cancelAgentTask } from './agentScraper.mjs';
-import { clearAll as clearAiCache } from './aiCache.mjs';
 import { getContent } from './contentExtractor.mjs';
+import { getPage, getOrCreateContext, listSessions, destroySession, focusSession } from './sessionManager.mjs';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -35,6 +35,13 @@ function validateApiKey(req) {
 
 function getCdpTarget() {
   return `http://127.0.0.1:${getCdpPort()}`;
+}
+
+/**
+ * Extract session ID from request URL params or POST body.
+ */
+function getSessionId(url, body) {
+  return url.searchParams.get('session') || body?.session || 'default';
 }
 
 function serveDashboard(req, res) {
@@ -166,13 +173,43 @@ export function startProxy(getHealthInfo) {
       return serveVnc(req, res);
     }
 
+    // --- Session management endpoints ---
+
+    // List sessions
+    if (path === '/sessions' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify(listSessions()));
+    }
+
+    // Session actions: focus or destroy
+    const sessionMatch = path.match(/^\/sessions\/([^/]+)(?:\/([^/]+))?$/);
+    if (sessionMatch) {
+      const sessionId = decodeURIComponent(sessionMatch[1]);
+      const action = sessionMatch[2];
+
+      // POST /sessions/:id/focus
+      if (action === 'focus' && req.method === 'POST') {
+        const ok = await focusSession(sessionId);
+        res.writeHead(ok ? 200 : 404, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok }));
+      }
+
+      // DELETE /sessions/:id
+      if (!action && req.method === 'DELETE') {
+        const ok = await destroySession(sessionId);
+        res.writeHead(ok ? 200 : 400, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok }));
+      }
+    }
+
     // Script execution endpoint
     if (path === '/run' && req.method === 'POST') {
       try {
         const body = await readBody(req);
         const timeout = body.timeout || 30000;
-        console.log(`Running script (${body.code?.length || 0} chars, timeout: ${timeout}ms)...`);
-        const result = await runScript(body.code, timeout);
+        const sessionId = getSessionId(url, body);
+        console.log(`Running script (${body.code?.length || 0} chars, timeout: ${timeout}ms, session: ${sessionId})...`);
+        const result = await runScript(body.code, timeout, sessionId);
         console.log(`Script finished in ${result.duration}ms${result.error ? ' (with error)' : ''}`);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify(result));
@@ -186,17 +223,15 @@ export function startProxy(getHealthInfo) {
     // ?format=markdown|html|json|atree (default: markdown)
     // ?scope=article|full (default: article)
     // ?url=https://... — navigate to URL before extracting
+    // ?session=X — use session's page
     if (path === '/get/content' && req.method === 'GET') {
       try {
         const format = url.searchParams.get('format') || 'markdown';
         const scope = url.searchParams.get('scope') || 'article';
         const targetUrl = url.searchParams.get('url');
+        const sessionId = getSessionId(url);
 
-        const browser = await ensureConnection();
-        const context = browser.contexts()[0];
-        if (!context) throw new Error('No browser context available');
-        const pages = context.pages();
-        const page = pages[pages.length - 1] || await context.newPage();
+        const page = await getPage(sessionId);
 
         // Navigate to URL if provided
         if (targetUrl) {
@@ -234,82 +269,6 @@ export function startProxy(getHealthInfo) {
       return res.end(JSON.stringify(DEMO_SCRIPTS));
     }
 
-    // AI: Start async task
-    if (path === '/ai' && req.method === 'POST') {
-      try {
-        const body = await readBody(req);
-        if (!body.instruction) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          return res.end(JSON.stringify({ error: 'Missing "instruction" field' }));
-        }
-        const timeout = body.timeout || 60000;
-        const task = createTask(body.instruction, body.url);
-        console.log(`[AI] Task ${task.id}: "${body.instruction}" (timeout: ${timeout}ms)`);
-
-        // Run in background — don't await
-        (async () => {
-          let browser, page;
-          try {
-            const { chromium } = await import('playwright-core');
-            browser = await chromium.connectOverCDP(`http://127.0.0.1:${getCdpPort()}`, { timeout: 10000 });
-            const context = browser.contexts()[0];
-            if (!context) throw new Error('No browser context available');
-            page = await context.newPage();
-            if (body.url) {
-              await page.goto(body.url, { waitUntil: 'domcontentloaded', timeout: 15000 });
-            }
-            await runAiTask(page, body.instruction, { timeout, noCache: body.noCache, taskId: task.id });
-            console.log(`[AI] Task ${task.id} finished in ${task.duration}ms (cached: ${task.cached})${task.error ? ' (with error)' : ''}`);
-          } catch (err) {
-            task.status = 'failed';
-            task.error = err.message;
-            task.duration = Date.now() - task.startedAt;
-            console.error(`[AI] Task ${task.id} error: ${err.message}`);
-          } finally {
-            try { if (page) await page.close(); } catch {}
-            try { if (browser) browser.close(); } catch {}
-          }
-        })();
-
-        res.writeHead(202, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ id: task.id }));
-      } catch (err) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ error: err.message }));
-      }
-    }
-
-    // AI: Poll task status
-    const aiTaskMatch = path.match(/^\/ai\/(task_[a-f0-9]+)$/);
-    if (aiTaskMatch && req.method === 'GET') {
-      const task = getTask(aiTaskMatch[1]);
-      if (!task) {
-        res.writeHead(404, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ error: 'Task not found' }));
-      }
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      const { _cancelled, ...publicTask } = task;
-      return res.end(JSON.stringify(publicTask));
-    }
-
-    // AI: Cancel running task
-    if (aiTaskMatch && req.method === 'DELETE') {
-      const ok = cancelTask(aiTaskMatch[1]);
-      if (!ok) {
-        res.writeHead(404, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ error: 'Task not found or not running' }));
-      }
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ ok: true }));
-    }
-
-    // Clear AI cache
-    if (path === '/ai/cache' && req.method === 'DELETE') {
-      clearAiCache();
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ ok: true, message: 'AI cache cleared' }));
-    }
-
     // Agent Scraper: Start async task
     if (path === '/agent' && req.method === 'POST') {
       try {
@@ -323,17 +282,18 @@ export function startProxy(getHealthInfo) {
           return res.end(JSON.stringify({ error: 'Missing "schema" field' }));
         }
         const timeout = body.timeout || 60000;
+        const sessionId = getSessionId(url, body);
         const task = createAgentTask(body.prompt, body.schema, body.url);
-        console.log(`[Agent] Task ${task.id}: "${body.prompt}" (timeout: ${timeout}ms)`);
+        console.log(`[Agent] Task ${task.id}: "${body.prompt}" (timeout: ${timeout}ms, session: ${sessionId})`);
 
         // Run in background — don't await
         (async () => {
-          let browser, page;
+          let page, browser;
           try {
-            const { chromium } = await import('playwright-core');
-            browser = await chromium.connectOverCDP(`http://127.0.0.1:${getCdpPort()}`, { timeout: 10000 });
-            const context = browser.contexts()[0];
-            if (!context) throw new Error('No browser context available');
+            const { context } = await getOrCreateContext(sessionId);
+            // Agent needs browser reference for spawning sub-agents
+            const { ensureConnection } = await import('./sessionManager.mjs');
+            browser = await ensureConnection();
             page = await context.newPage();
             if (body.url) {
               await page.goto(body.url, { waitUntil: 'domcontentloaded', timeout: 15000 });
@@ -347,7 +307,6 @@ export function startProxy(getHealthInfo) {
             console.error(`[Agent] Task ${task.id} error: ${err.message}`);
           } finally {
             try { if (page) await page.close(); } catch {}
-            try { if (browser) browser.close(); } catch {}
           }
         })();
 
@@ -438,7 +397,9 @@ export function startProxy(getHealthInfo) {
     res.end(JSON.stringify({ error: 'Not found' }));
   });
 
-  // WebSocket upgrade — proxy to CDP
+  // WebSocket upgrade — intercept FrontBrowser.* methods, proxy everything else
+  const interceptor = createInterceptor(() => `ws://127.0.0.1:${getCdpPort()}`);
+
   server.on('upgrade', (req, socket, head) => {
     if (!validateApiKey(req)) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
@@ -460,14 +421,7 @@ export function startProxy(getHealthInfo) {
       console.log(`WebSocket connection closed (active: ${activeConnections})`);
     });
 
-    proxy.ws(req, socket, head, {
-      target: `ws://127.0.0.1:${getCdpPort()}`,
-      ws: true,
-    }, (err) => {
-      console.error('WebSocket proxy error:', err.message);
-      activeConnections = Math.max(0, activeConnections - 1);
-      socket.destroy();
-    });
+    interceptor.handleUpgrade(req, socket, head);
   });
 
   server.listen(PROXY_PORT, () => {
