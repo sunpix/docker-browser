@@ -11,6 +11,7 @@
  */
 
 import { chromium } from 'playwright-core';
+import { wrapPage } from '../browser/server/services/pageWrapper.mjs';
 
 /** WeakMap to cache CDPSession per real Page object */
 const cdpSessions = new WeakMap();
@@ -43,21 +44,8 @@ const customMethods = {
   },
 };
 
-/**
- * Wrap a Playwright Page with custom FrontBrowser methods.
- * Standard Playwright methods pass through transparently.
- */
-function wrapPage(page) {
-  return new Proxy(page, {
-    get(target, prop) {
-      if (prop in customMethods) {
-        return (...args) => customMethods[prop](target, ...args);
-      }
-      const value = Reflect.get(target, prop, target);
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
-}
+/** Bind wrapPage with client-side custom methods */
+const wrapFbPage = (page) => wrapPage(page, customMethods);
 
 /**
  * Wrap a BrowserContext so its page methods return wrapped pages.
@@ -66,10 +54,10 @@ function wrapContext(context) {
   return new Proxy(context, {
     get(target, prop) {
       if (prop === 'pages') {
-        return () => target.pages().map(wrapPage);
+        return () => target.pages().map(wrapFbPage);
       }
       if (prop === 'newPage') {
-        return async (...args) => wrapPage(await target.newPage(...args));
+        return async (...args) => wrapFbPage(await target.newPage(...args));
       }
       const value = Reflect.get(target, prop, target);
       return typeof value === 'function' ? value.bind(target) : value;
@@ -90,7 +78,7 @@ function wrapBrowser(browser) {
         return async (...args) => wrapContext(await target.newContext(...args));
       }
       if (prop === 'newPage') {
-        return async (...args) => wrapPage(await target.newPage(...args));
+        return async (...args) => wrapFbPage(await target.newPage(...args));
       }
       const value = Reflect.get(target, prop, target);
       return typeof value === 'function' ? value.bind(target) : value;

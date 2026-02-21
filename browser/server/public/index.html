@@ -18,6 +18,8 @@
     #output pre { white-space: pre-wrap; word-break: break-word; }
     .spinner { animation: spin 1s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+    .vpn-reconnecting { animation: pulse-dot 1s ease-in-out infinite; }
     /* Splitter */
     .splitter {
       height: 5px;
@@ -696,6 +698,8 @@ const page = await browser.newPage();</code></pre>
     let vpnCurrentConfig = null;
     let vpnConfigs = [];
     let vpnSwitching = false;
+    let vpnReconnecting = false;
+    let vpnReconnectTimer = null;
 
     function toggleVpnPopover() {
       const popover = document.getElementById('vpn-popover');
@@ -739,7 +743,11 @@ const page = await browser.newPage();</code></pre>
     function renderVpnPopover(activeSlots) {
       const nameEl = document.getElementById('vpn-current-name');
       const discBtn = document.getElementById('vpn-disconnect-btn');
-      if (vpnCurrentConfig) {
+      if (vpnCurrentConfig && vpnReconnecting) {
+        nameEl.innerHTML = '<span class="vpn-reconnecting">' + escapeHtml(vpnCurrentConfig) + '</span> <span class="text-xs text-amber-400">connecting...</span>';
+        nameEl.className = 'text-sm text-amber-400 font-medium';
+        discBtn.classList.remove('hidden');
+      } else if (vpnCurrentConfig) {
         nameEl.textContent = vpnCurrentConfig;
         nameEl.className = 'text-sm text-emerald-400 font-medium';
         discBtn.classList.remove('hidden');
@@ -780,13 +788,17 @@ const page = await browser.newPage();</code></pre>
     function updateVpnButton() {
       const label = document.getElementById('vpn-label');
       const btn = document.getElementById('vpn-btn');
-      if (vpnCurrentConfig) {
+      if (vpnReconnecting && vpnCurrentConfig) {
+        label.innerHTML = '<svg class="spinner inline w-3 h-3 mr-1 text-amber-400" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>' + escapeHtml(vpnCurrentConfig.replace('-wg-', '-'));
+        btn.classList.remove('border-zinc-700', 'border-emerald-700/50');
+        btn.classList.add('border-amber-600/50');
+      } else if (vpnCurrentConfig) {
         label.textContent = vpnCurrentConfig.replace('-wg-', '-');
-        btn.classList.remove('border-zinc-700');
+        btn.classList.remove('border-zinc-700', 'border-amber-600/50');
         btn.classList.add('border-emerald-700/50');
       } else {
         label.textContent = 'No VPN';
-        btn.classList.remove('border-emerald-700/50');
+        btn.classList.remove('border-emerald-700/50', 'border-amber-600/50');
         btn.classList.add('border-zinc-700');
       }
     }
@@ -794,7 +806,8 @@ const page = await browser.newPage();</code></pre>
     async function selectVpnConfig(config) {
       if (vpnSwitching) return;
       vpnSwitching = true;
-      document.getElementById('vpn-loading').classList.remove('hidden');
+      const loadingEl = document.getElementById('vpn-loading');
+      loadingEl.classList.remove('hidden');
       document.getElementById('vpn-config-list').classList.add('hidden');
       try {
         const res = await fetch('/vpn/switch', {
@@ -805,7 +818,12 @@ const page = await browser.newPage();</code></pre>
         const result = await res.json();
         if (res.ok) {
           vpnCurrentConfig = result.vpn || null;
+          // Hot-swap: tunnel needs a moment to establish — show reconnecting state
+          if (result.hotSwap) {
+            startVpnReconnecting();
+          }
           updateVpnButton();
+          closeVpnPopover();
         } else {
           alert('VPN switch failed: ' + (result.error || 'Unknown error'));
         }
@@ -813,10 +831,20 @@ const page = await browser.newPage();</code></pre>
         alert('VPN switch failed: ' + err.message);
       } finally {
         vpnSwitching = false;
-        document.getElementById('vpn-loading').classList.add('hidden');
+        loadingEl.classList.add('hidden');
         document.getElementById('vpn-config-list').classList.remove('hidden');
-        await loadVpnData();
       }
+    }
+
+    function startVpnReconnecting() {
+      if (vpnReconnectTimer) clearTimeout(vpnReconnectTimer);
+      vpnReconnecting = true;
+      updateVpnButton();
+      vpnReconnectTimer = setTimeout(() => {
+        vpnReconnecting = false;
+        updateVpnButton();
+        vpnReconnectTimer = null;
+      }, 3000);
     }
 
     async function disconnectVpn() {

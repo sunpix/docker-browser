@@ -26,6 +26,14 @@
     <number>1</number>
   </desktops>
 
+  <!-- Margins simulate a taskbar — makes screen.availHeight differ from screen.height -->
+  <margins>
+    <top>0</top>
+    <bottom>48</bottom>
+    <left>0</left>
+    <right>0</right>
+  </margins>
+
   <!-- No keyboard bindings — all disabled for security -->
   <keyboard>
   </keyboard>

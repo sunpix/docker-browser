@@ -8,6 +8,7 @@
 import vm from 'vm';
 import { getContent as extractContent } from './contentExtractor.mjs';
 import { getOrCreateContext } from './sessionManager.mjs';
+import { wrapPage } from './pageWrapper.mjs';
 
 /**
  * Static analysis: reject code containing escape patterns that vm can't block at runtime.
@@ -51,17 +52,31 @@ export async function runScript(code, timeoutMs = 30000, sessionId = 'default', 
     const { context } = await getOrCreateContext(tenantId, sessionId, opts);
 
     // Create a new page for this script execution
-    page = await context.newPage();
+    const rawPage = await context.newPage();
+    page = rawPage;
 
-    // Content extraction helper bound to current page
-    const getContent = (opts) => extractContent(page, opts);
+    // Content extraction helper — returns same shape as client library CDP response
+    const getContent = async ({ format = 'markdown', scope = 'article' } = {}) => {
+      const result = await extractContent(rawPage, { format, scope });
+      const url = rawPage.url();
+      const title = await rawPage.title();
+      return {
+        content: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
+        format, scope, url, title,
+      };
+    };
+
+    // Wrap page with getContent — matches client library API (page.getContent())
+    const wrappedPage = wrapPage(rawPage, {
+      async getContent(page, options = {}) { return getContent(options); },
+    });
 
     // Static analysis — block dangerous patterns
     validateCode(code);
 
     // Build sandboxed context — only safe globals exposed
     const sandbox = {
-      page,
+      page: wrappedPage,
       console: Object.freeze({ log, info: log, warn: log, error: log }),
       getContent,
       setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, timeoutMs)),

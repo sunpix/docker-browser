@@ -15,6 +15,30 @@ RUN apt update && apt install -y \
     websockify novnc autocutsel \
     xdotool xautomation wmctrl \
     python3 make g++ \
+    # Fonts — a real Linux desktop has 20-50+ fonts, Docker default is 2
+    fonts-liberation fonts-liberation2 \
+    fonts-noto fonts-noto-cjk fonts-noto-color-emoji fonts-noto-mono \
+    fonts-dejavu-core fonts-dejavu-extra \
+    fonts-freefont-ttf fonts-freefont-otf \
+    fonts-roboto \
+    fonts-droid-fallback \
+    fonts-opensymbol \
+    fonts-crosextra-carlito fonts-crosextra-caladea \
+    fonts-crosextra-carlito fonts-croscore \
+    fonts-open-sans fonts-lato \
+    fonts-firacode \
+    fonts-hack fonts-inconsolata \
+    fontconfig \
+    # SwiftShader for software WebGL rendering
+    libegl1-mesa libgl1-mesa-dri libgles2-mesa \
+    && fc-cache -fv \
+    && apt clean && rm -rf /var/lib/apt/lists/*
+
+# Install Microsoft core fonts (Arial, Times New Roman, Courier New, Georgia, Verdana, etc.)
+RUN echo "deb http://deb.debian.org/debian bookworm contrib" >> /etc/apt/sources.list.d/contrib.list \
+    && echo "ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true" | debconf-set-selections \
+    && apt update && apt install -y ttf-mscorefonts-installer \
+    && fc-cache -fv \
     && apt clean && rm -rf /var/lib/apt/lists/*
 
 RUN curl -fsS https://dl.brave.com/install.sh | sh

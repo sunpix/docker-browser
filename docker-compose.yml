@@ -15,6 +15,7 @@ services:
       - ./browser:/home/user/browser
       - chrome-data:/home/user/.config
     shm_size: 2gb
+    mem_limit: 8gb
     env_file:
       - .env
 

@@ -529,7 +529,7 @@ export async function switchTenantVpn(tenantId, newConfig) {
 
   const oldConfig = slot.vpnSlot?.config || null;
   if (oldConfig === newConfig) {
-    return { changed: false, vpn: oldConfig, socksProxy: slot.vpnSlot?.socksProxy || null };
+    return { changed: false, hotSwap: false, vpn: oldConfig, socksProxy: slot.vpnSlot?.socksProxy || null };
   }
 
   console.log(`[Tenant] Switching VPN for "${tenantId}": ${oldConfig || 'none'} → ${newConfig || 'none'}`);
@@ -547,13 +547,13 @@ export async function switchTenantVpn(tenantId, newConfig) {
       saveTenantVpnPref(tenantId, newConfig);
       // Full switch needs browser restart since slot IP may have changed
       await restartBrowserForVpnChange(slot, tenantId);
-      return { changed: true, vpn: newConfig, socksProxy: newSlotInfo?.socksProxy || null };
+      return { changed: true, hotSwap: false, vpn: newConfig, socksProxy: newSlotInfo?.socksProxy || null };
     }
 
     slot.vpnConfig = newConfig;
     saveTenantVpnPref(tenantId, newConfig);
     console.log(`[Tenant] VPN hot-swapped for "${tenantId}": ${newConfig} (no browser restart)`);
-    return { changed: true, vpn: newConfig, socksProxy: slot.vpnSlot.socksProxy };
+    return { changed: true, hotSwap: true, vpn: newConfig, socksProxy: slot.vpnSlot.socksProxy };
   }
 
   // Path 2: First connect — no VPN slot yet, assign one and restart browser
@@ -575,7 +575,7 @@ export async function switchTenantVpn(tenantId, newConfig) {
     saveTenantVpnPref(tenantId, newConfig);
     await restartBrowserForVpnChange(slot, tenantId);
     console.log(`[Tenant] VPN connected for "${tenantId}": ${newConfig} (browser restarted)`);
-    return { changed: true, vpn: newConfig, socksProxy: newSlotInfo.socksProxy };
+    return { changed: true, hotSwap: false, vpn: newConfig, socksProxy: newSlotInfo.socksProxy };
   }
 
   // Path 3: Disconnect — release VPN slot and restart browser without proxy
@@ -586,11 +586,11 @@ export async function switchTenantVpn(tenantId, newConfig) {
     deleteTenantVpnPref(tenantId);
     await restartBrowserForVpnChange(slot, tenantId);
     console.log(`[Tenant] VPN disconnected for "${tenantId}" (browser restarted)`);
-    return { changed: true, vpn: null, socksProxy: null };
+    return { changed: true, hotSwap: false, vpn: null, socksProxy: null };
   }
 
   // No-op (no slot, disconnect request)
-  return { changed: false, vpn: null, socksProxy: null };
+  return { changed: false, hotSwap: false, vpn: null, socksProxy: null };
 }
 
 /**

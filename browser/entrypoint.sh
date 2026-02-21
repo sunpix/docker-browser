@@ -6,7 +6,9 @@ chown -R user:user /home/user/.config
 chmod -R 770 /home/user/.config
 
 # Deploy hardened openbox config (no desktop menu, no keybindings)
-cp -r /opt/openbox-config /home/user/.config/openbox
+# Always overwrite from build image — volume may have stale copies
+mkdir -p /home/user/.config/openbox
+cp -f /opt/openbox-config/* /home/user/.config/openbox/
 chown -R user:user /home/user/.config/openbox
 
 echo "Switching to user 'user'..."

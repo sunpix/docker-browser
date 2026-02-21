@@ -45,10 +45,11 @@ export function getBrowserArgs({ cdpPort, userDataDir, proxyServer }) {
     '--start-maximized',
     '--no-startup-window',
 
-    // GPU — enable hardware acceleration to avoid SwiftShader detection
-    '--disable-software-rasterizer',
-    '--use-gl=egl',
+    // GPU — SwiftShader provides software WebGL that passes fingerprinting
+    '--use-gl=angle',
+    '--use-angle=swiftshader-webgl',
     '--enable-webgl',
+    '--enable-webgl2',
     '--ignore-gpu-blocklist',
     '--enable-accelerated-2d-canvas',
     '--disable-dev-shm-usage',
@@ -60,11 +61,18 @@ export function getBrowserArgs({ cdpPort, userDataDir, proxyServer }) {
     // Extensions
     ...(extensions.length ? [`--load-extension=${extensions.join(',')}`] : []),
 
-    // Timezone
+    // Timezone & language
     `--timezone=${process.env.TZ || 'Europe/Amsterdam'}`,
+    '--lang=en-US,en',
+    '--accept-lang=en-US,en;q=0.9',
 
     // Anti-detection
+    '--disable-blink-features=AutomationControlled',
     '--exclude-switches=enable-automation',
+
+    // WebRTC — prevent leaking internal IPs
+    '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+    '--enforce-webrtc-ip-permission-check',
 
     // Disable Brave bloat
     '--disable-brave-rewards',
@@ -180,6 +188,16 @@ function patchPreferences(userDataDir) {
 
   // Disable Brave wayback machine
   prefs.brave.wayback_machine_enabled = false;
+
+  // WebRTC IP handling — disable non-proxied UDP to prevent IP leaks
+  prefs.webrtc = prefs.webrtc || {};
+  prefs.webrtc.ip_handling_policy = 'disable_non_proxied_udp';
+  prefs.webrtc.multiple_routes_enabled = false;
+  prefs.webrtc.nonproxied_udp_enabled = false;
+
+  // Brave Shields: enable fingerprint protection but keep WebRTC restricted
+  prefs.brave.shields = prefs.brave.shields || {};
+  prefs.brave.shields.fingerprinting_v2 = 1; // Standard fingerprint protection
 
   writeFileSync(prefsPath, JSON.stringify(prefs));
 
