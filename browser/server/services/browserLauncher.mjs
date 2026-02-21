@@ -1,7 +1,7 @@
 /**
  * Browser Launcher
  * Spawns Brave browser with CDP (Chrome DevTools Protocol) enabled.
- * Handles crash detection and auto-restart.
+ * Parameterized for per-tenant use — accepts display, cdpPort, userDataDir.
  */
 
 import { spawn } from 'child_process';
@@ -9,14 +9,8 @@ import { readdirSync, existsSync, rmSync, readFileSync, writeFileSync, mkdirSync
 import { join } from 'path';
 
 const BRAVE_PATH = '/usr/bin/brave-browser';
-const USER_DATA_DIR = '/home/user/.config/chromium';
 const EXTENSIONS_DIR = '/home/user/browser/extensions';
-const CDP_PORT = parseInt(process.env.CDP_PORT) || 9222;
 const RESTART_DELAY_MS = 2000;
-
-let browserProcess = null;
-let restarting = false;
-let stopped = false;
 
 function getExtensionPaths() {
   if (!existsSync(EXTENSIONS_DIR)) return [];
@@ -29,16 +23,20 @@ function getExtensionPaths() {
   }
 }
 
-function getBrowserArgs() {
+/**
+ * Build browser launch arguments.
+ * @param {{ cdpPort: number, userDataDir: string }} config
+ */
+export function getBrowserArgs({ cdpPort, userDataDir }) {
   const extensions = getExtensionPaths();
 
   return [
     // CDP remote debugging
-    `--remote-debugging-port=${CDP_PORT}`,
+    `--remote-debugging-port=${cdpPort}`,
     '--remote-debugging-address=127.0.0.1',
 
     // User data
-    `--user-data-dir=${USER_DATA_DIR}`,
+    `--user-data-dir=${userDataDir}`,
 
     // Window
     '--start-maximized',
@@ -103,23 +101,28 @@ function getBrowserArgs() {
   ];
 }
 
-function cleanStaleLocks() {
+/**
+ * Clean stale lock files from a user data directory.
+ * @param {string} userDataDir
+ */
+export function cleanStaleLocks(userDataDir) {
   const lockFiles = ['SingletonLock', 'SingletonCookie', 'SingletonSocket'];
   for (const file of lockFiles) {
-    const p = join(USER_DATA_DIR, file);
+    const p = join(userDataDir, file);
     try { rmSync(p, { force: true }); } catch { /* ignore */ }
   }
 }
 
 /**
  * Patch Brave preferences to disable bloat features before launch.
+ * @param {string} userDataDir
  */
-function patchPreferences() {
-  const prefsPath = join(USER_DATA_DIR, 'Default', 'Preferences');
-  const localStatePath = join(USER_DATA_DIR, 'Local State');
+export function patchPreferences(userDataDir) {
+  const prefsPath = join(userDataDir, 'Default', 'Preferences');
+  const localStatePath = join(userDataDir, 'Local State');
 
   // Ensure Default profile dir exists
-  mkdirSync(join(USER_DATA_DIR, 'Default'), { recursive: true });
+  mkdirSync(join(userDataDir, 'Default'), { recursive: true });
 
   // Patch Default/Preferences
   let prefs = {};
@@ -175,7 +178,6 @@ function patchPreferences() {
   prefs.brave.wayback_machine_enabled = false;
 
   writeFileSync(prefsPath, JSON.stringify(prefs));
-  console.log('Patched Brave preferences (disabled rewards, wallet, news, leo, vpn, ntp bloat)');
 
   // Patch Local State for features that live there
   let localState = {};
@@ -188,113 +190,103 @@ function patchPreferences() {
 }
 
 /**
- * Launch the browser and return a promise that resolves when CDP is ready.
- */
-export async function launchBrowser() {
-  if (browserProcess) {
-    console.log('Browser already running (PID:', browserProcess.pid, ')');
-    return;
-  }
-
-  cleanStaleLocks();
-  patchPreferences();
-
-  const args = getBrowserArgs();
-  console.log(`Launching Brave browser with CDP on port ${CDP_PORT}...`);
-
-  browserProcess = spawn(BRAVE_PATH, args, {
-    env: { ...process.env, DISPLAY: process.env.DISPLAY || ':99' },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-
-  browserProcess.stdout.on('data', (data) => {
-    const line = data.toString().trim();
-    if (line) console.log(`[brave] ${line}`);
-  });
-
-  browserProcess.stderr.on('data', (data) => {
-    const line = data.toString().trim();
-    if (line && (!line.includes('ERROR:') || line.includes('DevTools listening'))) {
-      console.log(`[brave] ${line}`);
-    }
-  });
-
-  browserProcess.on('exit', (code, signal) => {
-    console.log(`Browser exited (code: ${code}, signal: ${signal})`);
-    browserProcess = null;
-
-    if (!stopped && !restarting) {
-      restarting = true;
-      console.log(`Auto-restarting browser in ${RESTART_DELAY_MS}ms...`);
-      setTimeout(async () => {
-        restarting = false;
-        try {
-          await launchBrowser();
-          console.log('Browser restarted successfully');
-        } catch (err) {
-          console.error('Failed to restart browser:', err);
-        }
-      }, RESTART_DELAY_MS);
-    }
-  });
-
-  // Wait for CDP to be ready
-  await waitForCdp();
-  console.log(`Browser ready — CDP available at http://127.0.0.1:${CDP_PORT}`);
-}
-
-/**
  * Poll the CDP /json/version endpoint until it responds.
+ * @param {number} cdpPort
+ * @param {number} [timeoutMs=30000]
  */
-async function waitForCdp(timeoutMs = 30000) {
+export async function waitForCdp(cdpPort, timeoutMs = 30000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     try {
-      const res = await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`);
+      const res = await fetch(`http://127.0.0.1:${cdpPort}/json/version`);
       if (res.ok) return;
     } catch {
       // Not ready yet
     }
     await new Promise(r => setTimeout(r, 500));
   }
-  throw new Error(`CDP did not become available within ${timeoutMs}ms`);
+  throw new Error(`CDP did not become available on port ${cdpPort} within ${timeoutMs}ms`);
 }
 
 /**
- * Get the CDP WebSocket debugger URL from the browser.
+ * Check if a CDP port is responding.
+ * @param {number} cdpPort
+ * @returns {Promise<boolean>}
  */
-export async function getCdpEndpoint() {
-  const res = await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`);
+export async function isPortRunning(cdpPort) {
+  try {
+    const res = await fetch(`http://127.0.0.1:${cdpPort}/json/version`);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Get the CDP WebSocket debugger URL from a browser.
+ * @param {number} cdpPort
+ * @returns {Promise<string>}
+ */
+export async function getCdpEndpoint(cdpPort) {
+  const res = await fetch(`http://127.0.0.1:${cdpPort}/json/version`);
   const data = await res.json();
   return data.webSocketDebuggerUrl;
 }
 
 /**
- * Get the CDP port.
+ * Launch a browser and return a handle with process info and auto-restart support.
+ * @param {{ display: number, cdpPort: number, userDataDir: string }} config
+ * @returns {Promise<{ process: import('child_process').ChildProcess, cdpPort: number, display: number, onExit: (cb: Function) => void, stop: () => void }>}
  */
-export function getCdpPort() {
-  return CDP_PORT;
-}
+export async function launchBrowser({ display, cdpPort, userDataDir }) {
+  cleanStaleLocks(userDataDir);
+  patchPreferences(userDataDir);
 
-/**
- * Check if browser process is alive.
- */
-export function isRunning() {
-  return browserProcess !== null && !browserProcess.killed;
-}
+  const args = getBrowserArgs({ cdpPort, userDataDir });
+  console.log(`[Launcher] Launching Brave on :${display} CDP:${cdpPort}...`);
 
-/**
- * Stop the browser gracefully.
- */
-export function stopBrowser() {
-  stopped = true;
-  if (browserProcess) {
-    console.log('Stopping browser...');
-    browserProcess.kill('SIGTERM');
-    setTimeout(() => {
-      if (browserProcess) {
-        browserProcess.kill('SIGKILL');
+  const browserProcess = spawn(BRAVE_PATH, args, {
+    env: { ...process.env, DISPLAY: `:${display}` },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  const exitCallbacks = [];
+
+  browserProcess.stdout.on('data', (data) => {
+    const line = data.toString().trim();
+    if (line) console.log(`[brave:${display}] ${line}`);
+  });
+
+  browserProcess.stderr.on('data', (data) => {
+    const line = data.toString().trim();
+    if (line && (!line.includes('ERROR:') || line.includes('DevTools listening'))) {
+      console.log(`[brave:${display}] ${line}`);
+    }
+  });
+
+  browserProcess.on('exit', (code, signal) => {
+    console.log(`[Launcher] Browser on :${display} exited (code: ${code}, signal: ${signal})`);
+    for (const cb of exitCallbacks) {
+      try { cb(code, signal); } catch {}
+    }
+  });
+
+  // Wait for CDP to be ready
+  await waitForCdp(cdpPort);
+  console.log(`[Launcher] Browser ready on :${display} — CDP at http://127.0.0.1:${cdpPort}`);
+
+  return {
+    process: browserProcess,
+    cdpPort,
+    display,
+    onExit(cb) { exitCallbacks.push(cb); },
+    stop() {
+      if (browserProcess && !browserProcess.killed) {
+        browserProcess.kill('SIGTERM');
+        setTimeout(() => {
+          try { if (!browserProcess.killed) browserProcess.kill('SIGKILL'); } catch {}
+        }, 5000);
       }
-    }, 5000);
-  }
+    },
+  };
 }

@@ -7,8 +7,6 @@
 import OpenAI from 'openai';
 import crypto from 'crypto';
 import { getCached, setCached } from './aiCache.mjs';
-import { getCdpPort } from './browserLauncher.mjs';
-
 const MAX_STEPS = parseInt(process.env.AI_MAX_STEPS || '15');
 const AI_MODEL = process.env.AI_MODEL || 'gpt-4o';
 const MAX_SUB_AGENTS = parseInt(process.env.AGENT_MAX_CONCURRENT || '4');

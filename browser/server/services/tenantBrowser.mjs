@@ -1,0 +1,401 @@
+/**
+ * Tenant Browser Manager
+ * Manages per-tenant isolated browser instances: Xvfb + openbox + x11vnc + Brave.
+ * Each tenant gets its own virtual display, VNC server, and browser process.
+ */
+
+import { spawn } from 'child_process';
+import { mkdirSync, existsSync, rmSync } from 'fs';
+import { launchBrowser, isPortRunning } from './browserLauncher.mjs';
+
+const TENANT_TTL_MINUTES = parseInt(process.env.TENANT_TTL_MINUTES) || 60;
+const SCREEN_WIDTH = parseInt(process.env.SCREEN_WIDTH) || 1920;
+const SCREEN_HEIGHT = parseInt(process.env.SCREEN_HEIGHT) || 1080;
+const TENANT_DATA_BASE = '/home/user/.config/tenants';
+
+// Port allocation bases
+const BASE_DISPLAY = 100;
+const BASE_VNC_PORT = 5901;
+const BASE_CDP_PORT = 9223;
+
+/**
+ * @typedef {Object} TenantSlot
+ * @property {string} tenantId
+ * @property {number} display
+ * @property {number} vncPort
+ * @property {number} cdpPort
+ * @property {string} userDataDir
+ * @property {import('child_process').ChildProcess | null} xvfbProcess
+ * @property {import('child_process').ChildProcess | null} openboxProcess
+ * @property {import('child_process').ChildProcess | null} vncProcess
+ * @property {{ process: import('child_process').ChildProcess, stop: Function } | null} browserHandle
+ * @property {number} lastAccess
+ * @property {boolean} starting - true while the tenant is being initialized
+ * @property {boolean} stopped - true when teardown has been initiated
+ */
+
+/** @type {Map<string, TenantSlot>} */
+const tenants = new Map();
+
+/** @type {Map<string, Promise<TenantSlot>>} tenantId → in-flight creation promise */
+const creating = new Map();
+
+let nextSlotIndex = 0;
+let cleanupInterval = null;
+
+/**
+ * Allocate the next available display/VNC/CDP port triple.
+ */
+function allocatePorts() {
+  const idx = nextSlotIndex++;
+  return {
+    display: BASE_DISPLAY + idx,
+    vncPort: BASE_VNC_PORT + idx,
+    cdpPort: BASE_CDP_PORT + idx,
+  };
+}
+
+/**
+ * Wait for a display to become available.
+ * @param {number} display
+ */
+async function waitForDisplay(display, timeoutMs = 10000) {
+  const start = Date.now();
+  const lockFile = `/tmp/.X${display}-lock`;
+  while (Date.now() - start < timeoutMs) {
+    if (existsSync(lockFile)) return;
+    await new Promise(r => setTimeout(r, 200));
+  }
+  throw new Error(`Display :${display} did not start within ${timeoutMs}ms`);
+}
+
+/**
+ * Spawn Xvfb for a tenant display.
+ * @param {number} display
+ * @returns {import('child_process').ChildProcess}
+ */
+function spawnXvfb(display) {
+  // Clean stale lock
+  try { rmSync(`/tmp/.X${display}-lock`, { force: true }); } catch {}
+
+  const proc = spawn('Xvfb', [
+    `:${display}`,
+    '-screen', '0', `${SCREEN_WIDTH}x${SCREEN_HEIGHT}x24`,
+    '+extension', 'RANDR',
+  ], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  proc.stderr.on('data', (data) => {
+    const line = data.toString().trim();
+    if (line) console.log(`[xvfb:${display}] ${line}`);
+  });
+
+  return proc;
+}
+
+/**
+ * Spawn openbox window manager on a display.
+ * @param {number} display
+ * @returns {import('child_process').ChildProcess}
+ */
+function spawnOpenbox(display) {
+  const proc = spawn('openbox', [], {
+    env: { ...process.env, DISPLAY: `:${display}` },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  return proc;
+}
+
+/**
+ * Spawn x11vnc for a display.
+ * @param {number} display
+ * @param {number} vncPort
+ * @returns {import('child_process').ChildProcess}
+ */
+function spawnVnc(display, vncPort) {
+  const proc = spawn('x11vnc', [
+    '-display', `:${display}`,
+    '-rfbport', String(vncPort),
+    '-forever',
+    '-shared',
+    '-nopw',
+  ], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  proc.stderr.on('data', (data) => {
+    const line = data.toString().trim();
+    if (line && !line.includes('---') && !line.includes('LibVNCServer')) {
+      console.log(`[vnc:${display}] ${line}`);
+    }
+  });
+
+  return proc;
+}
+
+/**
+ * Get or create a tenant's browser environment.
+ * If the tenant doesn't exist yet, spawns Xvfb + openbox + x11vnc + Brave.
+ * Returns the tenant slot with port info.
+ *
+ * @param {string} tenantId
+ * @returns {Promise<TenantSlot>}
+ */
+export async function getOrCreateTenant(tenantId) {
+  // Return existing tenant
+  const existing = tenants.get(tenantId);
+  if (existing && !existing.stopped) {
+    existing.lastAccess = Date.now();
+    return existing;
+  }
+
+  // Deduplicate concurrent creation requests
+  if (creating.has(tenantId)) {
+    return creating.get(tenantId);
+  }
+
+  const promise = createTenant(tenantId);
+  creating.set(tenantId, promise);
+  try {
+    const slot = await promise;
+    return slot;
+  } finally {
+    creating.delete(tenantId);
+  }
+}
+
+/**
+ * Internal: create a new tenant slot.
+ * @param {string} tenantId
+ * @returns {Promise<TenantSlot>}
+ */
+async function createTenant(tenantId) {
+  const ports = allocatePorts();
+  const userDataDir = `${TENANT_DATA_BASE}/${tenantId}/chromium`;
+  mkdirSync(userDataDir, { recursive: true });
+
+  console.log(`[Tenant] Creating tenant "${tenantId}" — display:${ports.display} VNC:${ports.vncPort} CDP:${ports.cdpPort}`);
+
+  /** @type {TenantSlot} */
+  const slot = {
+    tenantId,
+    ...ports,
+    userDataDir,
+    xvfbProcess: null,
+    openboxProcess: null,
+    vncProcess: null,
+    browserHandle: null,
+    lastAccess: Date.now(),
+    starting: true,
+    stopped: false,
+  };
+
+  tenants.set(tenantId, slot);
+
+  try {
+    // 1. Start Xvfb
+    slot.xvfbProcess = spawnXvfb(ports.display);
+    slot.xvfbProcess.on('exit', () => {
+      if (!slot.stopped) console.log(`[Tenant] Xvfb :${ports.display} exited unexpectedly`);
+    });
+
+    await waitForDisplay(ports.display);
+
+    // 2. Start openbox
+    slot.openboxProcess = spawnOpenbox(ports.display);
+
+    // 3. Start x11vnc
+    slot.vncProcess = spawnVnc(ports.display, ports.vncPort);
+
+    // 4. Launch browser
+    slot.browserHandle = await launchBrowser({
+      display: ports.display,
+      cdpPort: ports.cdpPort,
+      userDataDir,
+    });
+
+    // Wire up crash auto-restart
+    slot.browserHandle.onExit(() => {
+      if (slot.stopped) return;
+      console.log(`[Tenant] Browser for "${tenantId}" crashed, restarting in ${RESTART_DELAY_MS}ms...`);
+      setTimeout(() => restartBrowser(slot), RESTART_DELAY_MS);
+    });
+
+    slot.starting = false;
+    console.log(`[Tenant] Tenant "${tenantId}" ready`);
+    return slot;
+  } catch (err) {
+    // Cleanup on failure
+    console.error(`[Tenant] Failed to create tenant "${tenantId}":`, err.message);
+    await destroyTenantSlot(slot);
+    tenants.delete(tenantId);
+    throw err;
+  }
+}
+
+const RESTART_DELAY_MS = 2000;
+
+/**
+ * Restart a crashed browser on the same display/ports.
+ * @param {TenantSlot} slot
+ */
+async function restartBrowser(slot) {
+  if (slot.stopped) return;
+
+  try {
+    slot.browserHandle = await launchBrowser({
+      display: slot.display,
+      cdpPort: slot.cdpPort,
+      userDataDir: slot.userDataDir,
+    });
+
+    slot.browserHandle.onExit(() => {
+      if (slot.stopped) return;
+      console.log(`[Tenant] Browser for "${slot.tenantId}" crashed again, restarting...`);
+      setTimeout(() => restartBrowser(slot), RESTART_DELAY_MS);
+    });
+
+    console.log(`[Tenant] Browser for "${slot.tenantId}" restarted successfully`);
+  } catch (err) {
+    console.error(`[Tenant] Failed to restart browser for "${slot.tenantId}":`, err.message);
+  }
+}
+
+/**
+ * Destroy a tenant's browser environment — kills all processes.
+ * @param {string} tenantId
+ */
+export async function destroyTenant(tenantId) {
+  const slot = tenants.get(tenantId);
+  if (!slot) return;
+  tenants.delete(tenantId);
+  await destroyTenantSlot(slot);
+  console.log(`[Tenant] Destroyed tenant "${tenantId}"`);
+}
+
+/**
+ * Internal: kill all processes in a tenant slot.
+ * @param {TenantSlot} slot
+ */
+async function destroyTenantSlot(slot) {
+  slot.stopped = true;
+
+  // Kill browser
+  if (slot.browserHandle) {
+    try { slot.browserHandle.stop(); } catch {}
+    slot.browserHandle = null;
+  }
+
+  // Kill VNC
+  if (slot.vncProcess && !slot.vncProcess.killed) {
+    try { slot.vncProcess.kill('SIGTERM'); } catch {}
+    slot.vncProcess = null;
+  }
+
+  // Kill openbox
+  if (slot.openboxProcess && !slot.openboxProcess.killed) {
+    try { slot.openboxProcess.kill('SIGTERM'); } catch {}
+    slot.openboxProcess = null;
+  }
+
+  // Kill Xvfb
+  if (slot.xvfbProcess && !slot.xvfbProcess.killed) {
+    try { slot.xvfbProcess.kill('SIGTERM'); } catch {}
+    slot.xvfbProcess = null;
+  }
+
+  // Clean lock file
+  try { rmSync(`/tmp/.X${slot.display}-lock`, { force: true }); } catch {}
+}
+
+/**
+ * Get tenant info (without creating).
+ * @param {string} tenantId
+ * @returns {TenantSlot | undefined}
+ */
+export function getTenant(tenantId) {
+  return tenants.get(tenantId);
+}
+
+/**
+ * Check if a tenant's browser is running.
+ * @param {string} tenantId
+ * @returns {boolean}
+ */
+export function isTenantRunning(tenantId) {
+  const slot = tenants.get(tenantId);
+  if (!slot || slot.stopped) return false;
+  return slot.browserHandle?.process && !slot.browserHandle.process.killed;
+}
+
+/**
+ * Update lastAccess timestamp for a tenant.
+ * @param {string} tenantId
+ */
+export function touchTenant(tenantId) {
+  const slot = tenants.get(tenantId);
+  if (slot) slot.lastAccess = Date.now();
+}
+
+/**
+ * Get aggregated health info across all tenants.
+ */
+export function getTenantsHealth() {
+  const result = [];
+  for (const [id, slot] of tenants) {
+    result.push({
+      tenantId: id,
+      display: slot.display,
+      cdpPort: slot.cdpPort,
+      vncPort: slot.vncPort,
+      running: !slot.stopped && slot.browserHandle?.process && !slot.browserHandle.process.killed,
+      starting: slot.starting,
+      lastAccess: slot.lastAccess,
+      idleMinutes: Math.floor((Date.now() - slot.lastAccess) / 60000),
+    });
+  }
+  return result;
+}
+
+/**
+ * Start periodic idle cleanup.
+ */
+export function startCleanup() {
+  stopCleanup();
+  const ttlMs = TENANT_TTL_MINUTES * 60 * 1000;
+  cleanupInterval = setInterval(async () => {
+    const now = Date.now();
+    for (const [id, slot] of tenants) {
+      if (slot.starting) continue;
+      if (now - slot.lastAccess > ttlMs) {
+        console.log(`[Tenant] Tenant "${id}" idle for ${Math.floor((now - slot.lastAccess) / 60000)}min, destroying...`);
+        await destroyTenant(id);
+      }
+    }
+  }, 60000);
+  console.log(`[Tenant] Idle cleanup started (TTL: ${TENANT_TTL_MINUTES}min)`);
+}
+
+/**
+ * Stop periodic cleanup.
+ */
+export function stopCleanup() {
+  if (cleanupInterval) {
+    clearInterval(cleanupInterval);
+    cleanupInterval = null;
+  }
+}
+
+/**
+ * Destroy all tenants (shutdown).
+ */
+export async function destroyAll() {
+  stopCleanup();
+  const ids = [...tenants.keys()];
+  for (const id of ids) {
+    await destroyTenant(id);
+  }
+  console.log('[Tenant] All tenants destroyed');
+}

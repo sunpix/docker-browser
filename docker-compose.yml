@@ -9,7 +9,7 @@ services:
         PUID: 1000
         PGID: 1001
     security_opt:
-      - seccomp:unconfined 
+      - seccomp:unconfined
     # cap_add:
     #   - SYS_ADMIN
     restart: unless-stopped
@@ -23,7 +23,6 @@ services:
   wireguard:
     ports:
       - "9941:${API_PORT:-3000}"
-      - "9950:${VNC_PROXY_PORT:-9950}"
     build:
       context: ./wireguard
     restart: unless-stopped
@@ -48,15 +47,7 @@ services:
     labels:
       - traefik.enable=true
 
-      # VNC WebSocket proxy — websockify on port 8080
-      - traefik.http.routers.frontbrowser-vnc.rule=Host(`frontbrowser.a.spring.nl`) && PathPrefix(`/websockify`)
-      - traefik.http.routers.frontbrowser-vnc.entrypoints=websecure
-      - traefik.http.routers.frontbrowser-vnc.tls=true
-      - traefik.http.routers.frontbrowser-vnc.priority=150
-      - traefik.http.routers.frontbrowser-vnc.service=frontbrowser-vnc
-      - traefik.http.services.frontbrowser-vnc.loadbalancer.server.port=8080
-
-      # CDP Proxy + Dashboard - default route
+      # CDP Proxy + Dashboard + VNC — all through one port
       - traefik.http.routers.frontbrowser-cdp.rule=Host(`frontbrowser.a.spring.nl`)
       - traefik.http.routers.frontbrowser-cdp.entrypoints=websecure
       - traefik.http.routers.frontbrowser-cdp.tls=true

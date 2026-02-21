@@ -860,7 +860,9 @@ const page = await browser.newPage();</code></pre>
 
         const badge = document.getElementById('status-badge');
         if (data.browserRunning) {
-          badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span><span class="text-emerald-400 text-xs">Running</span>';
+          const tenantCount = data.activeTenants || 0;
+          badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span><span class="text-emerald-400 text-xs">Running</span>' +
+            (tenantCount > 0 ? '<span class="text-zinc-500 text-xs ml-1">(' + tenantCount + ' tenant' + (tenantCount !== 1 ? 's' : '') + ')</span>' : '');
         } else {
           badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-red-500"></span><span class="text-red-400 text-xs">Down</span>';
         }
@@ -870,15 +872,11 @@ const page = await browser.newPage();</code></pre>
 
         const host = location.host;
         const proto = location.protocol;
-        const wsProto = proto === 'https:' ? 'wss:' : 'ws:';
         const httpUrl = proto + '//' + host + authParam;
-        const wsUrl = data.wsEndpoint
-          ? wsProto + '//' + host + new URL(data.wsEndpoint).pathname + authParam
-          : '-';
 
         document.getElementById('endpoint-display').textContent = httpUrl;
         document.querySelectorAll('.cdp-url').forEach(el => el.textContent = httpUrl);
-        document.querySelectorAll('.cdp-ws-url').forEach(el => el.textContent = wsUrl);
+        document.querySelectorAll('.cdp-ws-url').forEach(el => el.textContent = httpUrl.replace(/^http/, 'ws'));
       } catch {
         document.getElementById('status-badge').innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-red-500"></span><span class="text-red-400 text-xs">Unreachable</span>';
       }

@@ -1,12 +1,13 @@
 /**
  * FrontBrowser v3
- * Exposes a Brave browser's CDP WebSocket for remote Playwright/Puppeteer connections.
+ * Exposes per-tenant Brave browsers with CDP WebSocket for remote Playwright/Puppeteer connections.
+ * Browsers are spawned on-demand when a tenant first connects.
  * Includes a web dashboard with script runner and demo scripts.
  */
 
-import { launchBrowser, getCdpEndpoint, isRunning, stopBrowser, getCdpPort } from './services/browserLauncher.mjs';
 import { startProxy, getActiveConnections, stopProxy } from './services/cdpProxy.mjs';
-import { startCleanup, stopCleanup, disconnectAll } from './services/sessionManager.mjs';
+import { startCleanup as startSessionCleanup, stopCleanup as stopSessionCleanup, disconnectAll } from './services/sessionManager.mjs';
+import { startCleanup as startTenantCleanup, stopCleanup as stopTenantCleanup, destroyAll, getTenantsHealth } from './services/tenantBrowser.mjs';
 
 const PROXY_PORT = parseInt(process.env.API_PORT) || 3000;
 const startTime = Date.now();
@@ -15,21 +16,18 @@ async function main() {
   console.log('');
   console.log('==========================================');
   console.log('  FrontBrowser v3 — CDP Remote Access');
+  console.log('  Per-tenant browser isolation');
   console.log('==========================================');
   console.log('');
 
-  // 1. Launch the browser
-  await launchBrowser();
+  // 1. Start the auth proxy (browsers are launched on-demand per tenant)
+  startProxy(() => getHealthInfo());
 
-  // 2. Get CDP endpoint info
-  const cdpEndpoint = await getCdpEndpoint();
-  console.log(`CDP endpoint: ${cdpEndpoint}`);
+  // 2. Start session cleanup
+  startSessionCleanup();
 
-  // 3. Start the auth proxy
-  startProxy(() => getHealthInfo(cdpEndpoint));
-
-  // 4. Start session cleanup
-  startCleanup();
+  // 3. Start tenant idle cleanup
+  startTenantCleanup();
 
   console.log('');
   console.log('Ready for connections:');
@@ -38,19 +36,23 @@ async function main() {
   console.log(`  VNC:        http://localhost:${PROXY_PORT}/vnc`);
   console.log(`  Run script: POST http://localhost:${PROXY_PORT}/run`);
   console.log('');
+  console.log('Browsers spawn on-demand per API key (tenant).');
+  console.log('');
   console.log('Connect with Playwright:');
   console.log(`  const browser = await chromium.connectOverCDP('http://localhost:${PROXY_PORT}?apiKey=...');`);
   console.log('');
 }
 
-function getHealthInfo(cdpEndpoint) {
+function getHealthInfo() {
+  const tenants = getTenantsHealth();
+  const anyRunning = tenants.length === 0 || tenants.some(t => t.running);
   return {
     name: 'frontbrowser',
     version: '3.0.0',
-    status: isRunning() ? 'ok' : 'browser_down',
-    browserRunning: isRunning(),
-    cdpPort: getCdpPort(),
-    wsEndpoint: cdpEndpoint,
+    status: anyRunning ? 'ok' : 'browser_down',
+    browserRunning: anyRunning,
+    activeTenants: tenants.length,
+    tenants,
     activeConnections: getActiveConnections(),
     uptime: Math.floor((Date.now() - startTime) / 1000),
   };
@@ -59,11 +61,13 @@ function getHealthInfo(cdpEndpoint) {
 // Graceful shutdown
 function shutdown(signal) {
   console.log(`\nReceived ${signal}, shutting down...`);
-  stopCleanup();
+  stopSessionCleanup();
+  stopTenantCleanup();
   disconnectAll();
   stopProxy();
-  stopBrowser();
-  setTimeout(() => process.exit(0), 2000);
+  destroyAll().then(() => {
+    setTimeout(() => process.exit(0), 2000);
+  });
 }
 
 process.on('SIGINT', () => shutdown('SIGINT'));

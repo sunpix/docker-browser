@@ -3,19 +3,21 @@
  * HTTP + WebSocket proxy that validates API key before forwarding to the browser's CDP endpoint.
  * Also serves dashboard, VNC viewer, and script execution.
  * Supports multi-tenant API key isolation via keyStore.
+ * Per-tenant browser routing: VNC, CDP, and JSON endpoints route to each tenant's browser.
  */
 
 import http from 'http';
-import httpProxy from 'http-proxy';
+import net from 'net';
 import { URL } from 'url';
-import { getCdpPort, isRunning } from './browserLauncher.mjs';
+import { WebSocket, WebSocketServer } from 'ws';
 import { createInterceptor } from './cdpInterceptor.mjs';
 import { runScript, DEMO_SCRIPTS } from './scriptRunner.mjs';
 import { getEnrichedSnapshot } from './agentScraper.mjs';
 import { runAgentTask, createAgentTask, getAgentTask, cancelAgentTask } from './agentScraper.mjs';
 import { getContent } from './contentExtractor.mjs';
-import { getPage, getOrCreateContext, listSessions, destroySession, focusSession } from './sessionManager.mjs';
+import { getPage, getOrCreateContext, listSessions, destroySession, focusSession, ensureConnection } from './sessionManager.mjs';
 import { initKeyStore, resolveKey, createKey, listKeys, revokeKey, deleteKey } from './keyStore.mjs';
+import { getOrCreateTenant, getTenant, isTenantRunning, getTenantsHealth } from './tenantBrowser.mjs';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -51,10 +53,6 @@ function validateAdminKey(req) {
   return key === ADMIN_KEY;
 }
 
-function getCdpTarget() {
-  return `http://127.0.0.1:${getCdpPort()}`;
-}
-
 /**
  * Extract session ID from request URL params or POST body.
  */
@@ -84,58 +82,6 @@ function serveAdminPage(req, res) {
   }
 }
 
-function serveVnc(req, res) {
-  const vncPort = process.env.NOVNC_PORT || 8080;
-  const html = `<!DOCTYPE html>
-<html>
-<head>
-  <title>Browser VNC</title>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { overflow: hidden; background: #18181b; }
-    #screen { position: fixed; inset: 0; width: 100%; height: 100%; }
-    #status {
-      display: none; position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
-      z-index: 50; padding: 8px 16px; border-radius: 8px; font: 14px/1.4 system-ui, sans-serif;
-      font-weight: 500; color: white; box-shadow: 0 4px 24px rgba(0,0,0,.3);
-    }
-    #status.connecting { display: block; background: #27272a; }
-    #status.connected { display: block; background: #059669; }
-    #status.disconnected { display: block; background: #dc2626; }
-  </style>
-</head>
-<body>
-  <div id="status" class="connecting">Connecting...</div>
-  <div id="screen"></div>
-  <script type="module">
-    import RFB from 'https://cdn.jsdelivr.net/npm/@novnc/novnc@1.4.0/core/rfb.js';
-    const status = document.getElementById('status');
-    const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = wsProto + '//' + location.hostname + ':' + (location.protocol === 'https:' ? '443' : '${vncPort}') + '/websockify';
-    const rfb = new RFB(document.getElementById('screen'), wsUrl);
-    rfb.scaleViewport = true;
-    rfb.resizeSession = true;
-    rfb.qualityLevel = 6;
-    rfb.compressionLevel = 2;
-    rfb.background = '#18181b';
-    rfb.addEventListener('connect', () => {
-      status.className = 'connected';
-      status.textContent = 'Connected';
-      setTimeout(() => status.style.display = 'none', 2000);
-    });
-    rfb.addEventListener('disconnect', () => {
-      status.className = 'disconnected';
-      status.textContent = 'Disconnected';
-    });
-  </script>
-</body>
-</html>`;
-  res.writeHead(200, { 'Content-Type': 'text/html' });
-  res.end(html);
-}
-
 /**
  * Read full request body as JSON.
  */
@@ -151,22 +97,55 @@ function readBody(req) {
 }
 
 /**
+ * Bridge a WebSocket connection to a TCP socket (websockify-style).
+ * Used for VNC: client WebSocket ↔ x11vnc TCP.
+ * @param {WebSocket} ws
+ * @param {number} tcpPort
+ */
+function bridgeWsToTcp(ws, tcpPort) {
+  const tcp = net.connect(tcpPort, '127.0.0.1');
+
+  tcp.on('connect', () => {
+    // TCP → WebSocket
+    tcp.on('data', (data) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(data, { binary: true });
+      }
+    });
+
+    // WebSocket → TCP
+    ws.on('message', (data) => {
+      if (!tcp.destroyed) {
+        tcp.write(data);
+      }
+    });
+  });
+
+  tcp.on('error', (err) => {
+    console.error(`[VNC Bridge] TCP error: ${err.message}`);
+    ws.close();
+  });
+
+  tcp.on('close', () => {
+    ws.close();
+  });
+
+  ws.on('close', () => {
+    tcp.destroy();
+  });
+
+  ws.on('error', () => {
+    tcp.destroy();
+  });
+}
+
+/**
  * Start the CDP proxy server.
  * @param {Function} getHealthInfo - callback returning health/status data
  */
 export function startProxy(getHealthInfo) {
   // Initialize the key store (SQLite)
   initKeyStore();
-
-  const proxy = httpProxy.createProxyServer({ ws: true, changeOrigin: true });
-
-  proxy.on('error', (err, req, res) => {
-    console.error('Proxy error:', err.message);
-    if (res && res.writeHead) {
-      res.writeHead(502, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'Browser CDP not available' }));
-    }
-  });
 
   server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host}`);
@@ -215,9 +194,9 @@ export function startProxy(getHealthInfo) {
       return res.end(JSON.stringify({ error: 'Unauthorized. Provide API key via X-API-Key header or ?apiKey= query param.' }));
     }
 
-    // VNC viewer
+    // VNC viewer page — serves a self-contained noVNC page that connects via /vnc/ws
     if (path === '/vnc' || path === '/vnc/') {
-      return serveVnc(req, res);
+      return serveVncPage(req, res, url);
     }
 
     // --- Session management endpoints ---
@@ -267,10 +246,6 @@ export function startProxy(getHealthInfo) {
     }
 
     // Get page content — consolidated endpoint
-    // ?format=markdown|html|json|atree (default: markdown)
-    // ?scope=article|full (default: article)
-    // ?url=https://... — navigate to URL before extracting
-    // ?session=X — use session's page
     if (path === '/get/content' && req.method === 'GET') {
       try {
         const format = url.searchParams.get('format') || 'markdown';
@@ -338,9 +313,7 @@ export function startProxy(getHealthInfo) {
           let page, browser;
           try {
             const { context } = await getOrCreateContext(tenantId, sessionId);
-            // Agent needs browser reference for spawning sub-agents
-            const { ensureConnection } = await import('./sessionManager.mjs');
-            browser = await ensureConnection();
+            browser = await ensureConnection(tenantId);
             page = await context.newPage();
             if (body.url) {
               await page.goto(body.url, { waitUntil: 'domcontentloaded', timeout: 15000 });
@@ -405,16 +378,15 @@ export function startProxy(getHealthInfo) {
       return res.end(JSON.stringify({ ok: true }));
     }
 
-    // CDP JSON endpoints — Playwright/Puppeteer use these for browser discovery
-    // Rewrite internal ws://127.0.0.1:9222 URLs to point back through this proxy
+    // CDP JSON endpoints — route to tenant's browser for discovery
     if (path.startsWith('/json')) {
       try {
-        const cdpRes = await fetch(`${getCdpTarget()}${path}`);
+        const slot = await getOrCreateTenant(tenantId);
+        const cdpRes = await fetch(`http://127.0.0.1:${slot.cdpPort}${path}`);
         const body = await cdpRes.text();
         // Rewrite internal WebSocket URLs to point through the proxy
         const wsProto = req.headers['x-forwarded-proto'] === 'https' ? 'wss' : 'ws';
         const host = req.headers['x-forwarded-host'] || req.headers.host;
-        // Include API key in WS URL so Playwright can authenticate the follow-up connection
         const apiKey = url.searchParams.get('apiKey') || req.headers['x-api-key'];
         const qsParam = apiKey ? `?apiKey=${apiKey}` : '';
         const rewritten = body.replace(
@@ -434,9 +406,8 @@ export function startProxy(getHealthInfo) {
       const info = getHealthInfo();
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({
-        wsEndpoint: info.wsEndpoint,
         activeConnections,
-        browserRunning: isRunning(),
+        tenants: info.tenants,
       }, null, 2));
     }
 
@@ -444,10 +415,19 @@ export function startProxy(getHealthInfo) {
     res.end(JSON.stringify({ error: 'Not found' }));
   });
 
-  // WebSocket upgrade — intercept FrontBrowser.* methods, proxy everything else
-  const interceptor = createInterceptor(() => `ws://127.0.0.1:${getCdpPort()}`);
+  // WebSocket upgrade handler
+  const interceptor = createInterceptor((tenantId) => {
+    const slot = getTenant(tenantId);
+    if (!slot) throw new Error(`No browser for tenant "${tenantId}"`);
+    return `ws://127.0.0.1:${slot.cdpPort}`;
+  });
 
-  server.on('upgrade', (req, socket, head) => {
+  const vncWss = new WebSocketServer({ noServer: true });
+
+  server.on('upgrade', async (req, socket, head) => {
+    const urlObj = new URL(req.url, `http://${req.headers.host}`);
+    const path = urlObj.pathname;
+
     const { valid, tenantId } = resolveApiKey(req);
     if (!valid) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
@@ -455,26 +435,108 @@ export function startProxy(getHealthInfo) {
       return;
     }
 
-    if (!isRunning()) {
-      socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
-      socket.destroy();
+    // VNC WebSocket bridge — /vnc/ws
+    if (path === '/vnc/ws') {
+      try {
+        const slot = await getOrCreateTenant(tenantId);
+        vncWss.handleUpgrade(req, socket, head, (ws) => {
+          console.log(`[VNC] WebSocket bridge opened for tenant "${tenantId}" → VNC port ${slot.vncPort}`);
+          bridgeWsToTcp(ws, slot.vncPort);
+          ws.on('close', () => {
+            console.log(`[VNC] WebSocket bridge closed for tenant "${tenantId}"`);
+          });
+        });
+      } catch (err) {
+        console.error(`[VNC] Failed to bridge for tenant "${tenantId}":`, err.message);
+        socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
+        socket.destroy();
+      }
       return;
     }
 
-    activeConnections++;
-    console.log(`WebSocket connection opened (active: ${activeConnections}, tenant: ${tenantId})`);
+    // CDP WebSocket — ensure tenant browser exists
+    try {
+      const slot = await getOrCreateTenant(tenantId);
+      if (!isTenantRunning(tenantId)) {
+        socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
+        socket.destroy();
+        return;
+      }
 
-    socket.on('close', () => {
-      activeConnections = Math.max(0, activeConnections - 1);
-      console.log(`WebSocket connection closed (active: ${activeConnections})`);
-    });
+      activeConnections++;
+      console.log(`WebSocket connection opened (active: ${activeConnections}, tenant: ${tenantId})`);
 
-    interceptor.handleUpgrade(req, socket, head, tenantId);
+      socket.on('close', () => {
+        activeConnections = Math.max(0, activeConnections - 1);
+        console.log(`WebSocket connection closed (active: ${activeConnections})`);
+      });
+
+      interceptor.handleUpgrade(req, socket, head, tenantId);
+    } catch (err) {
+      console.error(`[CDP] Failed to handle upgrade for tenant "${tenantId}":`, err.message);
+      socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
+      socket.destroy();
+    }
   });
 
   server.listen(PROXY_PORT, () => {
     console.log(`CDP Proxy listening on port ${PROXY_PORT}`);
   });
+}
+
+/**
+ * Serve VNC viewer page that connects via WebSocket through the main proxy.
+ */
+function serveVncPage(req, res, url) {
+  const apiKey = url.searchParams.get('apiKey') || req.headers['x-api-key'] || '';
+  const html = `<!DOCTYPE html>
+<html>
+<head>
+  <title>Browser VNC</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { overflow: hidden; background: #18181b; }
+    #screen { position: fixed; inset: 0; width: 100%; height: 100%; }
+    #status {
+      display: none; position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
+      z-index: 50; padding: 8px 16px; border-radius: 8px; font: 14px/1.4 system-ui, sans-serif;
+      font-weight: 500; color: white; box-shadow: 0 4px 24px rgba(0,0,0,.3);
+    }
+    #status.connecting { display: block; background: #27272a; }
+    #status.connected { display: block; background: #059669; }
+    #status.disconnected { display: block; background: #dc2626; }
+  </style>
+</head>
+<body>
+  <div id="status" class="connecting">Connecting...</div>
+  <div id="screen"></div>
+  <script type="module">
+    import RFB from 'https://cdn.jsdelivr.net/npm/@novnc/novnc@1.4.0/core/rfb.js';
+    const status = document.getElementById('status');
+    const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = wsProto + '//' + location.host + '/vnc/ws?apiKey=${apiKey}';
+    const rfb = new RFB(document.getElementById('screen'), wsUrl);
+    rfb.scaleViewport = true;
+    rfb.resizeSession = true;
+    rfb.qualityLevel = 6;
+    rfb.compressionLevel = 2;
+    rfb.background = '#18181b';
+    rfb.addEventListener('connect', () => {
+      status.className = 'connected';
+      status.textContent = 'Connected';
+      setTimeout(() => status.style.display = 'none', 2000);
+    });
+    rfb.addEventListener('disconnect', () => {
+      status.className = 'disconnected';
+      status.textContent = 'Disconnected';
+    });
+  </script>
+</body>
+</html>`;
+  res.writeHead(200, { 'Content-Type': 'text/html' });
+  res.end(html);
 }
 
 /**

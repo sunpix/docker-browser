@@ -3,11 +3,8 @@ FROM node:18-slim
 
 # Set environment variables
 ENV DEBIAN_FRONTEND=noninteractive
-ENV DISPLAY=:99
 
 ENV API_PORT=3000
-ENV NOVNC_PORT=8080
-ENV VNC_PORT=5900
 
 ENV TZ=Europe/Amsterdam
 
@@ -52,8 +49,8 @@ RUN chmod +x /home/user/browser/entrypoint.sh
 RUN chmod +x /home/user/browser/startup.sh
 RUN chmod +x /home/user/browser/resize-display.sh
 
-# Expose noVNC
-EXPOSE $NOVNC_PORT $API_PORT $VNC_PORT
+# Expose API port (VNC is tunneled through the API proxy)
+EXPOSE $API_PORT
 
 # Start everything when the container runs
 CMD ["/home/user/browser/entrypoint.sh"]

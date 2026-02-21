@@ -14,14 +14,14 @@ const INTERNAL_TIMEOUT_MS = 15000;
 
 /**
  * Create a CDP interceptor that handles WebSocket upgrades.
- * @param {() => string} getBrowserWsBase - returns the browser's CDP base URL (e.g. ws://127.0.0.1:9222)
+ * @param {(tenantId: string) => string} getBrowserWsBase - returns the browser's CDP base URL for a tenant (e.g. ws://127.0.0.1:9223)
  * @returns {{ handleUpgrade: (req, socket, head, tenantId) => void }}
  */
 export function createInterceptor(getBrowserWsBase) {
   const wss = new WebSocketServer({ noServer: true });
 
   function handleUpgrade(req, socket, head, tenantId) {
-    const base = getBrowserWsBase();
+    const base = getBrowserWsBase(tenantId);
     // Forward the client's request path to the browser (e.g. /devtools/browser/UUID)
     const reqPath = req.url.replace(/\?.*$/, ''); // strip query params (apiKey etc.)
     const browserWsUrl = base + reqPath;

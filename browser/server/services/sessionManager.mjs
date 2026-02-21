@@ -2,11 +2,11 @@
  * Session Manager
  * Manages isolated BrowserContexts per tenant + session ID.
  * Each session gets its own cookies, localStorage, and pages.
- * Sessions are namespaced by tenantId for multi-tenant isolation.
+ * Each tenant gets its own CDP connection to its dedicated browser.
  */
 
 import { chromium } from 'playwright-core';
-import { getCdpPort } from './browserLauncher.mjs';
+import { getOrCreateTenant, touchTenant } from './tenantBrowser.mjs';
 import { applyToContext as applyCookieConsent } from './cookieConsent.mjs';
 
 /**
@@ -21,8 +21,18 @@ const sessions = new Map();
  */
 const tenantContexts = new Map();
 
-let persistentBrowser = null;
-let connecting = false;
+/**
+ * Per-tenant persistent Playwright CDP connections.
+ * @type {Map<string, import('playwright-core').Browser>}
+ */
+const tenantBrowsers = new Map();
+
+/**
+ * Per-tenant connection locks to prevent concurrent connectOverCDP calls.
+ * @type {Map<string, boolean>}
+ */
+const connecting = new Map();
+
 let cleanupInterval = null;
 
 function internalKey(tenantId, sessionId) {
@@ -78,41 +88,54 @@ export function isTenantContext(tenantId, browserContextId) {
 }
 
 /**
- * Get or establish the persistent Playwright CDP connection.
- * Shared across all sessions — one connectOverCDP, multiple newContext() calls.
+ * Get or establish the persistent Playwright CDP connection for a specific tenant.
+ * Each tenant has its own browser process and CDP connection.
+ * @param {string} tenantId
  */
-export async function ensureConnection() {
-  if (persistentBrowser?.isConnected()) return persistentBrowser;
+export async function ensureConnection(tenantId) {
+  const existing = tenantBrowsers.get(tenantId);
+  if (existing?.isConnected()) return existing;
 
-  if (connecting) {
+  if (connecting.get(tenantId)) {
     const start = Date.now();
-    while (connecting && Date.now() - start < 15000) {
-      await new Promise(r => setTimeout(r, 100));
+    while (connecting.get(tenantId) && Date.now() - start < 30000) {
+      await new Promise(r => setTimeout(r, 200));
     }
-    if (persistentBrowser?.isConnected()) return persistentBrowser;
-    throw new Error('Connection attempt timed out');
+    const browser = tenantBrowsers.get(tenantId);
+    if (browser?.isConnected()) return browser;
+    throw new Error(`Connection attempt for tenant "${tenantId}" timed out`);
   }
 
-  connecting = true;
+  connecting.set(tenantId, true);
   try {
-    console.log('[Session] Establishing persistent CDP connection...');
-    persistentBrowser = await chromium.connectOverCDP(`http://127.0.0.1:${getCdpPort()}`, {
-      timeout: 10000,
+    // This triggers browser creation if tenant doesn't exist yet
+    const slot = await getOrCreateTenant(tenantId);
+
+    console.log(`[Session] Connecting to tenant "${tenantId}" CDP on port ${slot.cdpPort}...`);
+    const browser = await chromium.connectOverCDP(`http://127.0.0.1:${slot.cdpPort}`, {
+      timeout: 15000,
     });
-    persistentBrowser.on('disconnected', () => {
-      console.log('[Session] CDP connection lost, will reconnect on next request');
-      persistentBrowser = null;
-      // Clear all sessions and tenant context tracking since their contexts are now invalid
-      sessions.clear();
-      tenantContexts.clear();
+
+    browser.on('disconnected', () => {
+      console.log(`[Session] CDP connection lost for tenant "${tenantId}", will reconnect on next request`);
+      tenantBrowsers.delete(tenantId);
+      // Clear only this tenant's sessions
+      for (const [key, session] of sessions) {
+        if (session.tenantId === tenantId) {
+          sessions.delete(key);
+        }
+      }
+      tenantContexts.delete(tenantId);
     });
-    console.log('[Session] CDP connection established');
-    return persistentBrowser;
+
+    tenantBrowsers.set(tenantId, browser);
+    console.log(`[Session] CDP connection established for tenant "${tenantId}"`);
+    return browser;
   } catch (err) {
-    persistentBrowser = null;
-    throw new Error(`Failed to connect to browser CDP: ${err.message}`);
+    tenantBrowsers.delete(tenantId);
+    throw new Error(`Failed to connect to tenant "${tenantId}" CDP: ${err.message}`);
   } finally {
-    connecting = false;
+    connecting.delete(tenantId);
   }
 }
 
@@ -146,6 +169,7 @@ export async function getOrCreateContext(tenantId, sessionId = 'default') {
   const existing = sessions.get(key);
   if (existing) {
     existing.lastAccess = Date.now();
+    touchTenant(tenantId);
     // Verify context is still valid
     try {
       existing.context.pages();
@@ -159,7 +183,7 @@ export async function getOrCreateContext(tenantId, sessionId = 'default') {
     }
   }
 
-  const browser = await ensureConnection();
+  const browser = await ensureConnection(tenantId);
   const context = await browser.newContext({ viewport: null });
   await applyCookieConsent(context);
   const browserContextId = extractBrowserContextId(context);
@@ -294,7 +318,7 @@ export function stopCleanup() {
 }
 
 /**
- * Close all sessions and the persistent browser connection (shutdown).
+ * Close all sessions and persistent browser connections (shutdown).
  */
 export async function disconnectAll() {
   stopCleanup();
@@ -303,9 +327,10 @@ export async function disconnectAll() {
   }
   sessions.clear();
   tenantContexts.clear();
-  if (persistentBrowser) {
-    try { persistentBrowser.close(); } catch {}
-    persistentBrowser = null;
+  for (const [id, browser] of tenantBrowsers) {
+    try { browser.close(); } catch {}
   }
+  tenantBrowsers.clear();
+  connecting.clear();
   console.log('[Session] All sessions disconnected');
 }
