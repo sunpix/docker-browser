@@ -120,6 +120,55 @@
         </tbody>
       </table>
     </div>
+
+    <!-- VPN Pool -->
+    <div class="mt-10">
+      <div class="flex items-center justify-between mb-4">
+        <div class="flex items-center gap-2">
+          <h2 class="text-sm font-semibold text-zinc-300">VPN Pool</h2>
+          <span id="vpn-count" class="hidden text-xs bg-blue-500/10 text-blue-400 font-medium px-2 py-0.5 rounded-full"></span>
+        </div>
+      </div>
+
+      <div id="vpn-pool-empty" class="hidden text-center py-8 border border-zinc-800/50 rounded-lg">
+        <div class="text-zinc-600 text-sm">No active VPN slots</div>
+        <div class="text-zinc-700 text-xs mt-1">Slots are created when tenants connect with VPN</div>
+      </div>
+
+      <div id="vpn-pool-unavailable" class="hidden text-center py-8 border border-zinc-800/50 rounded-lg">
+        <div class="text-zinc-600 text-sm">VPN API unavailable</div>
+      </div>
+
+      <table id="vpn-table" class="hidden w-full">
+        <thead>
+          <tr class="border-b border-zinc-800 text-xs text-zinc-500 uppercase tracking-wider">
+            <th class="text-left py-2 pr-4 font-medium">Slot</th>
+            <th class="text-left py-2 pr-4 font-medium">Config</th>
+            <th class="text-left py-2 pr-4 font-medium">Tunnel</th>
+            <th class="text-left py-2 pr-4 font-medium">Transfer</th>
+            <th class="text-left py-2 pr-4 font-medium">Tenant</th>
+            <th class="text-right py-2 font-medium"></th>
+          </tr>
+        </thead>
+        <tbody id="vpn-table-body">
+        </tbody>
+      </table>
+
+      <!-- Config switch modal -->
+      <div id="vpn-switch-modal" class="hidden fixed inset-0 bg-black/60 flex items-center justify-center z-50">
+        <div class="bg-zinc-900 border border-zinc-800 rounded-lg p-6 w-full max-w-sm shadow-xl">
+          <h3 class="text-sm font-semibold text-zinc-200 mb-1">Switch VPN Config</h3>
+          <p id="vpn-switch-label" class="text-xs text-zinc-500 mb-4"></p>
+          <select id="vpn-switch-select"
+            class="w-full bg-zinc-950 border border-zinc-800 text-zinc-200 text-sm rounded-lg px-3 py-2 mb-4 focus:outline-none focus:ring-1 focus:ring-zinc-600">
+          </select>
+          <div class="flex justify-end gap-2">
+            <button onclick="closeVpnSwitchModal()" class="text-xs text-zinc-500 hover:text-zinc-300 px-3 py-2 rounded-lg hover:bg-zinc-800 transition-colors">Cancel</button>
+            <button onclick="confirmVpnSwitch()" class="text-xs text-white bg-blue-600 hover:bg-blue-500 px-3 py-2 rounded-lg font-medium transition-colors">Switch</button>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <script>
@@ -164,13 +213,13 @@
       document.getElementById('login-screen').classList.add('hidden');
       document.getElementById('admin-panel').classList.remove('hidden');
       await fetchKeys();
-      await fetchTenants();
+      await Promise.all([fetchTenants(), fetchVpnSlots()]);
       refreshInterval = setInterval(refreshAll, 5000);
     }
 
     async function refreshAll() {
       await fetchKeys();
-      await fetchTenants();
+      await Promise.all([fetchTenants(), fetchVpnSlots()]);
     }
 
     // --- Key CRUD ---
@@ -418,6 +467,185 @@
       const h = Math.floor(minutes / 60);
       const m = minutes % 60;
       return m > 0 ? h + 'h ' + m + 'm' : h + 'h';
+    }
+
+    // --- VPN pool ---
+    let vpnConfigs = [];
+
+    async function fetchVpnSlots() {
+      try {
+        const res = await fetch('/admin/vpn/slots', { headers: authHeaders() });
+        if (!res.ok) { renderVpnSlots(null); return; }
+        const slots = await res.json();
+        renderVpnSlots(slots);
+      } catch {
+        renderVpnSlots(null);
+      }
+    }
+
+    function renderVpnSlots(slots) {
+      const empty = document.getElementById('vpn-pool-empty');
+      const unavailable = document.getElementById('vpn-pool-unavailable');
+      const table = document.getElementById('vpn-table');
+      const tbody = document.getElementById('vpn-table-body');
+      const count = document.getElementById('vpn-count');
+
+      if (slots === null) {
+        empty.classList.add('hidden');
+        table.classList.add('hidden');
+        count.classList.add('hidden');
+        unavailable.classList.remove('hidden');
+        return;
+      }
+
+      unavailable.classList.add('hidden');
+
+      if (slots.length === 0) {
+        empty.classList.remove('hidden');
+        table.classList.add('hidden');
+        count.classList.add('hidden');
+        return;
+      }
+
+      empty.classList.add('hidden');
+      table.classList.remove('hidden');
+      count.classList.remove('hidden');
+      count.textContent = slots.length + ' / 5 slots';
+
+      tbody.innerHTML = slots.map(s => {
+        const tenantLabel = getTenantLabel(s.tenantId);
+        const h = s.health || {};
+
+        // Tunnel status: WireGuard health
+        let tunnelHtml;
+        if (!h.wgUp) {
+          tunnelHtml = '<span class="inline-flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-red-500"></span><span class="text-red-400">WG Down</span></span>';
+        } else if (!h.connected) {
+          const ago = h.handshakeAgo >= 0 ? formatHandshakeAgo(h.handshakeAgo) : 'never';
+          tunnelHtml = `<span class="inline-flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span><span class="text-amber-400">Stale</span></span>`
+            + `<div class="text-zinc-600 mt-0.5">handshake: ${ago}</div>`;
+        } else {
+          const ago = formatHandshakeAgo(h.handshakeAgo);
+          tunnelHtml = `<span class="inline-flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span><span class="text-emerald-400">Connected</span></span>`
+            + `<div class="text-zinc-600 mt-0.5">handshake: ${ago}</div>`;
+        }
+
+        // Transfer
+        const rx = formatBytes(h.transferRx || 0);
+        const tx = formatBytes(h.transferTx || 0);
+        const transferHtml = `<span class="text-zinc-500">&darr;</span> ${rx} <span class="text-zinc-500">&uarr;</span> ${tx}`;
+
+        // SOCKS proxy status
+        const proxyDot = s.running
+          ? '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block"></span>'
+          : '<span class="w-1.5 h-1.5 rounded-full bg-red-500 inline-block"></span>';
+
+        return `
+          <tr class="border-b border-zinc-800/50 hover:bg-zinc-900/50 transition-colors">
+            <td class="py-2.5 pr-4 text-sm text-zinc-200 font-mono">
+              #${s.slotId}
+              <div class="text-zinc-600 text-xs mt-0.5 flex items-center gap-1">${proxyDot} ${esc(s.socksProxy)}</div>
+            </td>
+            <td class="py-2.5 pr-4 text-xs text-zinc-400 font-mono">${esc(s.config)}</td>
+            <td class="py-2.5 pr-4 text-xs">${tunnelHtml}</td>
+            <td class="py-2.5 pr-4 text-xs text-zinc-400">${transferHtml}</td>
+            <td class="py-2.5 pr-4 text-xs text-zinc-400">${tenantLabel}</td>
+            <td class="py-2.5 text-right">
+              <div class="flex items-center justify-end gap-1">
+                <button onclick="reconnectVpnSlot(${s.slotId})" class="text-xs text-zinc-600 hover:text-amber-400 transition-colors px-2 py-1 rounded hover:bg-zinc-800" title="Reconnect (destroy + recreate with same config)">Reconnect</button>
+                <button onclick="openVpnSwitchModal(${s.slotId}, '${esc(s.config)}')" class="text-xs text-zinc-600 hover:text-blue-400 transition-colors px-2 py-1 rounded hover:bg-zinc-800" title="Switch to a different WireGuard endpoint">Switch</button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function getTenantLabel(tenantId) {
+      if (!tenantId) return '<span class="text-zinc-600">unassigned</span>';
+      const key = keys.find(k => k.id === tenantId);
+      return key ? esc(key.label) : esc(tenantId.slice(0, 12)) + '...';
+    }
+
+    async function reconnectVpnSlot(slotId) {
+      if (!confirm('Reconnect VPN slot #' + slotId + '? The tunnel will be torn down and recreated.')) return;
+      try {
+        const res = await fetch('/admin/vpn/slots/' + slotId + '/reconnect', {
+          method: 'POST',
+          headers: authHeaders(),
+        });
+        if (!res.ok) {
+          const err = await res.json();
+          alert(err.error || 'Failed to reconnect');
+          return;
+        }
+        await fetchVpnSlots();
+      } catch (err) {
+        alert('Failed to reconnect: ' + err.message);
+      }
+    }
+
+    let switchSlotId = null;
+
+    async function openVpnSwitchModal(slotId, currentConfig) {
+      switchSlotId = slotId;
+      // Fetch configs if not cached
+      if (vpnConfigs.length === 0) {
+        try {
+          const res = await fetch('/admin/vpn/configs', { headers: authHeaders() });
+          if (res.ok) vpnConfigs = await res.json();
+        } catch {}
+      }
+      if (vpnConfigs.length === 0) {
+        alert('No VPN configs available');
+        return;
+      }
+      const select = document.getElementById('vpn-switch-select');
+      select.innerHTML = vpnConfigs.map(c =>
+        `<option value="${esc(c)}" ${c === currentConfig ? 'selected' : ''}>${esc(c)}</option>`
+      ).join('');
+      document.getElementById('vpn-switch-label').textContent = 'Slot #' + slotId + ' — currently: ' + currentConfig;
+      document.getElementById('vpn-switch-modal').classList.remove('hidden');
+    }
+
+    function closeVpnSwitchModal() {
+      document.getElementById('vpn-switch-modal').classList.add('hidden');
+      switchSlotId = null;
+    }
+
+    async function confirmVpnSwitch() {
+      const config = document.getElementById('vpn-switch-select').value;
+      if (!config || switchSlotId === null) return;
+      closeVpnSwitchModal();
+      try {
+        const res = await fetch('/admin/vpn/slots/' + switchSlotId + '/switch?config=' + encodeURIComponent(config), {
+          method: 'POST',
+          headers: authHeaders(),
+        });
+        if (!res.ok) {
+          const err = await res.json();
+          alert(err.error || 'Failed to switch config');
+          return;
+        }
+        await fetchVpnSlots();
+      } catch (err) {
+        alert('Failed to switch config: ' + err.message);
+      }
+    }
+
+    function formatHandshakeAgo(seconds) {
+      if (seconds < 0) return 'never';
+      if (seconds < 60) return seconds + 's ago';
+      if (seconds < 3600) return Math.floor(seconds / 60) + 'm ago';
+      return Math.floor(seconds / 3600) + 'h ago';
+    }
+
+    function formatBytes(bytes) {
+      if (bytes === 0) return '0 B';
+      const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+      const i = Math.floor(Math.log(bytes) / Math.log(1024));
+      const val = (bytes / Math.pow(1024, i)).toFixed(i > 0 ? 1 : 0);
+      return val + ' ' + units[i];
     }
 
     // --- Helpers ---

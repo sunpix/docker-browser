@@ -137,6 +137,22 @@ handle_request() {
             fi
           fi
         fi
+      elif [ "$method" = "POST" ] && [[ "$path_only" =~ ^/slots/([0-9]+)/reconnect$ ]]; then
+        local slot_id="${BASH_REMATCH[1]}"
+        if [ ! -f "${STATE_DIR}/slot-${slot_id}.json" ]; then
+          send 404 "Not Found" '{"error":"Slot not found"}'
+        else
+          acquire_lock || { send 500 "Internal Server Error" '{"error":"Lock failed"}'; return; }
+          if reconnect_slot "$slot_id" 2>/dev/null; then
+            release_lock
+            local new_data
+            new_data=$(cat "${STATE_DIR}/slot-${slot_id}.json" 2>/dev/null)
+            send 200 "OK" "$new_data"
+          else
+            release_lock
+            send 500 "Internal Server Error" '{"error":"Failed to reconnect VPN slot"}'
+          fi
+        fi
       elif [ "$method" = "DELETE" ] && [[ "$path_only" =~ ^/slots/([0-9]+)$ ]]; then
         local slot_id="${BASH_REMATCH[1]}"
         if [ -f "${STATE_DIR}/slot-${slot_id}.json" ]; then
@@ -252,6 +268,21 @@ case "$method $path_only" in
               send 500 "Internal Server Error" '{"error":"Failed to reconfigure VPN slot"}'
             fi
           fi
+        fi
+      fi
+    elif [ "$method" = "POST" ] && [[ "$path_only" =~ ^/slots/([0-9]+)/reconnect$ ]]; then
+      slot_id="${BASH_REMATCH[1]}"
+      if [ ! -f "${STATE_DIR}/slot-${slot_id}.json" ]; then
+        send 404 "Not Found" '{"error":"Slot not found"}'
+      else
+        acquire_lock || { send 500 "Internal Server Error" '{"error":"Lock failed"}'; exit 1; }
+        if reconnect_slot "$slot_id" 2>/dev/null; then
+          release_lock
+          new_data=$(cat "${STATE_DIR}/slot-${slot_id}.json" 2>/dev/null)
+          send 200 "OK" "$new_data"
+        else
+          release_lock
+          send 500 "Internal Server Error" '{"error":"Failed to reconnect VPN slot"}'
         fi
       fi
     elif [ "$method" = "DELETE" ] && [[ "$path_only" =~ ^/slots/([0-9]+)$ ]]; then

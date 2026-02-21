@@ -16,7 +16,7 @@ import { getContent, getEnrichedSnapshot } from './contentExtractor.mjs';
 import { getPage, getOrCreateContext, listSessions, destroySession, focusSession, ensureConnection } from './sessionManager.mjs';
 import { initKeyStore, resolveKey, getKeyInfo, createKey, listKeys, revokeKey, deleteKey } from './keyStore.mjs';
 import { getOrCreateTenant, getTenant, isTenantRunning, getTenantsHealth, switchTenantVpn, destroyTenant, purgeTenant } from './tenantBrowser.mjs';
-import { listConfigs as listVpnConfigs, listSlots as listVpnSlots } from './vpnManager.mjs';
+import { listConfigs as listVpnConfigs, listSlots as listVpnSlots, listSlotsWithTenants, reconnectSlot, reconfigSlot, findTenantBySlot } from './vpnManager.mjs';
 import { checkRate } from './rateLimiter.mjs';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
@@ -685,6 +685,69 @@ async function handleAdminRequest(req, res, url, path) {
     } catch (err) {
       res.writeHead(500, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: err.message }));
+    }
+  }
+
+  // GET /admin/vpn/slots — list VPN slots with tenant assignments
+  if (path === '/admin/vpn/slots' && req.method === 'GET') {
+    try {
+      const slots = await listSlotsWithTenants();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify(slots));
+    } catch (err) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify([]));
+    }
+  }
+
+  // POST /admin/vpn/slots/:id/reconnect — reconnect a VPN slot
+  const vpnReconnectMatch = path.match(/^\/admin\/vpn\/slots\/(\d+)\/reconnect$/);
+  if (vpnReconnectMatch && req.method === 'POST') {
+    const slotId = parseInt(vpnReconnectMatch[1]);
+    try {
+      await reconnectSlot(slotId);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true }));
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: err.message }));
+    }
+  }
+
+  // POST /admin/vpn/slots/:id/switch?config=name — change VPN endpoint config
+  const vpnSwitchMatch = path.match(/^\/admin\/vpn\/slots\/(\d+)\/switch$/);
+  if (vpnSwitchMatch && req.method === 'POST') {
+    const slotId = parseInt(vpnSwitchMatch[1]);
+    const config = url.searchParams.get('config');
+    if (!config) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'Missing config parameter' }));
+    }
+    // Find tenant using this slot
+    const tenantId = findTenantBySlot(slotId);
+    if (!tenantId) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'No tenant found for this slot' }));
+    }
+    try {
+      await reconfigSlot(tenantId, config);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true, config }));
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: err.message }));
+    }
+  }
+
+  // GET /admin/vpn/configs — list available VPN configs
+  if (path === '/admin/vpn/configs' && req.method === 'GET') {
+    try {
+      const configs = await listVpnConfigs();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify(configs));
+    } catch (err) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify([]));
     }
   }
 

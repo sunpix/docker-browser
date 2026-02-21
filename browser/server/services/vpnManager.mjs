@@ -150,6 +150,44 @@ export async function switchSlot(tenantId, newConfig) {
 }
 
 /**
+ * List active VPN slots enriched with tenant assignment info.
+ * @returns {Promise<Array<{ slotId: number, config: string, socksProxy: string, running: boolean, tenantId: string | null }>>}
+ */
+export async function listSlotsWithTenants() {
+  const slots = await listSlots();
+  // Build reverse map: slotId → tenantId
+  const slotToTenant = new Map();
+  for (const [tenantId, info] of tenantSlots) {
+    slotToTenant.set(info.slotId, tenantId);
+  }
+  return slots.map(s => ({
+    ...s,
+    tenantId: slotToTenant.get(s.slotId) || null,
+  }));
+}
+
+/**
+ * Find which tenant is assigned to a given slot ID.
+ * @param {number} slotId
+ * @returns {string | null}
+ */
+export function findTenantBySlot(slotId) {
+  for (const [tenantId, info] of tenantSlots) {
+    if (info.slotId === slotId) return tenantId;
+  }
+  return null;
+}
+
+/**
+ * Reconnect a VPN slot (destroy + recreate with same config).
+ * @param {number} slotId
+ * @returns {Promise<object>}
+ */
+export async function reconnectSlot(slotId) {
+  return vpnApiRequest(`/slots/${slotId}/reconnect`, { method: 'POST' });
+}
+
+/**
  * Check if the VPN API is available.
  * @returns {Promise<boolean>}
  */

@@ -395,7 +395,48 @@ destroy_slot() {
 }
 
 ##
-# List active slots as JSON.
+# Get WireGuard health for a slot.
+# Outputs JSON with handshake, transfer, and connectivity info.
+##
+slot_wg_health() {
+  local idx="$1"
+  local ns="vpn-${idx}"
+
+  # Check namespace exists
+  if ! ip netns list 2>/dev/null | grep -q "^${ns} "; then
+    echo '{"wgUp":false,"connected":false,"lastHandshake":0,"handshakeAgo":-1,"transferRx":0,"transferTx":0}'
+    return
+  fi
+
+  # Get WireGuard peer dump (machine-readable)
+  local dump
+  dump=$(ip netns exec "$ns" wg show wg0 dump 2>/dev/null | tail -1)
+  if [ -z "$dump" ]; then
+    echo '{"wgUp":false,"connected":false,"lastHandshake":0,"handshakeAgo":-1,"transferRx":0,"transferTx":0}'
+    return
+  fi
+
+  # dump columns: public_key preshared_key endpoint allowed_ips latest_handshake transfer_rx transfer_tx persistent_keepalive
+  local latest_handshake transfer_rx transfer_tx
+  latest_handshake=$(echo "$dump" | awk '{print $5}')
+  transfer_rx=$(echo "$dump" | awk '{print $6}')
+  transfer_tx=$(echo "$dump" | awk '{print $7}')
+
+  local handshake_ago=-1
+  local connected=false
+  if [ "$latest_handshake" -gt 0 ] 2>/dev/null; then
+    handshake_ago=$(( $(date +%s) - latest_handshake ))
+    # WireGuard handshakes happen every ~2 minutes; >180s without one means trouble
+    if [ "$handshake_ago" -lt 180 ]; then
+      connected=true
+    fi
+  fi
+
+  echo "{\"wgUp\":true,\"connected\":${connected},\"lastHandshake\":${latest_handshake:-0},\"handshakeAgo\":${handshake_ago},\"transferRx\":${transfer_rx:-0},\"transferTx\":${transfer_tx:-0}}"
+}
+
+##
+# List active slots as JSON (with WireGuard health).
 ##
 list_slots() {
   echo "["
@@ -404,20 +445,56 @@ list_slots() {
     [ -f "$f" ] || continue
     local data
     data=$(cat "$f")
-    local pid
+    local pid slot_id
     pid=$(echo "$data" | jq -r '.socksPid // empty')
+    slot_id=$(echo "$data" | jq -r '.slotId // empty')
     local running=false
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
       running=true
+    fi
+    local health='{}'
+    if [ -n "$slot_id" ]; then
+      health=$(slot_wg_health "$slot_id")
     fi
     if [ "$first" = true ]; then
       first=false
     else
       echo ","
     fi
-    echo "$data" | jq -c ". + {\"running\": $running} | del(.socksPid)"
+    echo "$data" | jq -c ". + {\"running\": $running, \"health\": ${health}} | del(.socksPid)"
   done
   echo "]"
+}
+
+##
+# Reconnect a slot: destroy and recreate with the same config.
+# Usage: reconnect_slot <slot_index>
+##
+reconnect_slot() {
+  local idx="$1"
+  local state_file="${STATE_DIR}/slot-${idx}.json"
+
+  if [ ! -f "$state_file" ]; then
+    echo "[VPN Slot] ERROR: Slot ${idx} does not exist" >&2
+    return 1
+  fi
+
+  local config_name
+  config_name=$(jq -r '.config // empty' "$state_file" 2>/dev/null)
+  if [ -z "$config_name" ]; then
+    echo "[VPN Slot] ERROR: Cannot read config for slot ${idx}" >&2
+    return 1
+  fi
+
+  local config_path="${VPN_CONFIG_DIR}/${config_name}.conf"
+  if [ ! -f "$config_path" ]; then
+    echo "[VPN Slot] ERROR: Config file not found: ${config_path}" >&2
+    return 1
+  fi
+
+  echo "[VPN Slot] Reconnecting slot ${idx} (${config_name})..." >&2
+  destroy_slot "$idx"
+  create_slot "$idx" "$config_path"
 }
 
 ##
