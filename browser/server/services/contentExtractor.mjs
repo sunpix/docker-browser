@@ -363,6 +363,11 @@ export async function getEnrichedSnapshot(page) {
 }
 
 export async function getContent(page, { scope = 'article', format = 'markdown', element } = {}) {
+  // If scope is not 'article' or 'full', treat it as a CSS element selector
+  if (scope !== 'article' && scope !== 'full') {
+    element = scope;
+    scope = 'article';
+  }
   if (scope === 'article') {
     // If an element selector is provided, extract that element's content directly
     // instead of running Defuddle article detection.

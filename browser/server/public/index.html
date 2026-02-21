@@ -239,11 +239,13 @@
         <div class="flex-shrink-0 px-3 py-1.5 border-b border-zinc-800 bg-zinc-900/50 flex items-center gap-3">
           <!-- Page content buttons -->
           <div class="flex items-center gap-1.5">
-            <span class="text-xs text-zinc-600">Page:</span>
-            <select id="scope-select" class="bg-zinc-900 border border-zinc-800 text-zinc-400 text-xs rounded-md px-1.5 py-0.5 focus:outline-none focus:ring-1 focus:ring-zinc-700">
+            <span class="text-xs text-zinc-600">Scope:</span>
+            <select id="scope-select" onchange="toggleScopeInput()" class="bg-zinc-900 border border-zinc-800 text-zinc-400 text-xs rounded-md px-1.5 py-0.5 focus:outline-none focus:ring-1 focus:ring-zinc-700">
               <option value="article">Article</option>
               <option value="full">Full</option>
+              <option value="_selector">Selector</option>
             </select>
+            <input id="scope-selector-input" type="text" placeholder=".class, #id, div > p" class="hidden bg-zinc-900 border border-zinc-800 text-zinc-300 text-xs rounded-md px-1.5 py-0.5 w-36 focus:outline-none focus:ring-1 focus:ring-zinc-700" spellcheck="false" autocomplete="off">
             <button onclick="fetchPageContent('markdown')" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">Markdown</button>
             <button onclick="fetchPageContent('html')" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">HTML</button>
             <button onclick="fetchPageContent('json')" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">JSON</button>
@@ -696,13 +698,32 @@ const page = await browser.newPage();</code></pre>
       }
     }
 
+    function toggleScopeInput() {
+      const sel = document.getElementById('scope-select');
+      const input = document.getElementById('scope-selector-input');
+      if (sel.value === '_selector') {
+        input.classList.remove('hidden');
+        input.focus();
+      } else {
+        input.classList.add('hidden');
+      }
+    }
+
+    function getScopeValue() {
+      const sel = document.getElementById('scope-select').value;
+      if (sel === '_selector') {
+        return document.getElementById('scope-selector-input').value.trim() || 'article';
+      }
+      return sel;
+    }
+
     async function fetchPageContent(format) {
-      const scope = document.getElementById('scope-select').value;
+      const scope = getScopeValue();
       const label = scope + '/' + format;
       const output = document.getElementById('output');
       output.innerHTML = '<pre class="text-zinc-500">Fetching ' + label + '...</pre>';
       try {
-        const res = await fetch('/get/content?format=' + format + '&scope=' + scope + sessionParam(), { headers: authHeader });
+        const res = await fetch('/get/content?format=' + format + '&scope=' + encodeURIComponent(scope) + sessionParam(), { headers: authHeader });
         if (!res.ok) {
           const err = await res.json();
           throw new Error(err.error || 'Request failed');
