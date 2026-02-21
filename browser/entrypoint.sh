@@ -5,6 +5,10 @@ mkdir -p /home/user/.config
 chown -R user:user /home/user/.config
 chmod -R 770 /home/user/.config
 
+# Deploy hardened openbox config (no desktop menu, no keybindings)
+cp -r /opt/openbox-config /home/user/.config/openbox
+chown -R user:user /home/user/.config/openbox
+
 echo "Switching to user 'user'..."
 
 # Trap SIGTERM and SIGINT to stop server cleanly

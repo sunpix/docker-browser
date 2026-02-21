@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+
+  <resistance>
+    <strength>10</strength>
+    <screen_edge_strength>20</screen_edge_strength>
+  </resistance>
+
+  <focus>
+    <focusNew>yes</focusNew>
+    <followMouse>no</followMouse>
+    <focusLast>yes</focusLast>
+    <underMouse>no</underMouse>
+    <focusDelay>200</focusDelay>
+    <raiseOnFocus>no</raiseOnFocus>
+  </focus>
+
+  <placement>
+    <policy>Smart</policy>
+    <center>yes</center>
+    <monitor>Primary</monitor>
+    <primaryMonitor>1</primaryMonitor>
+  </placement>
+
+  <desktops>
+    <number>1</number>
+  </desktops>
+
+  <!-- No keyboard bindings — all disabled for security -->
+  <keyboard>
+  </keyboard>
+
+  <!-- Mouse: only allow window interactions, no root (desktop) menu -->
+  <mouse>
+    <dragThreshold>1</dragThreshold>
+    <doubleClickTime>500</doubleClickTime>
+    <screenEdgeWarpTime>400</screenEdgeWarpTime>
+    <screenEdgeWarpMouse>false</screenEdgeWarpMouse>
+
+    <!-- Frame/Titlebar/Close/Maximize/Iconify — all disabled, no window controls -->
+    <context name="Frame">
+    </context>
+    <context name="Titlebar">
+    </context>
+    <context name="Close">
+    </context>
+    <context name="Maximize">
+    </context>
+    <context name="Iconify">
+    </context>
+
+    <!-- Client area (inside windows) — just focus/raise -->
+    <context name="Client">
+      <mousebind button="Left" action="Press">
+        <action name="Focus"/>
+        <action name="Raise"/>
+      </mousebind>
+      <mousebind button="Right" action="Press">
+        <action name="Focus"/>
+        <action name="Raise"/>
+      </mousebind>
+    </context>
+
+    <!-- Desktop (root window) — intentionally empty, no menu -->
+    <context name="Root">
+    </context>
+
+  </mouse>
+
+  <!-- No menu file references — menu is empty -->
+  <menu>
+    <file>menu.xml</file>
+    <hideDelay>200</hideDelay>
+    <middle>no</middle>
+    <submenuShowDelay>100</submenuShowDelay>
+    <submenuHideDelay>400</submenuHideDelay>
+    <applicationIcons>no</applicationIcons>
+    <manageDesktops>no</manageDesktops>
+  </menu>
+
+  <applications>
+    <!-- Maximize all windows by default -->
+    <application class="*">
+      <maximized>yes</maximized>
+      <decor>no</decor>
+    </application>
+  </applications>
+
+</openbox_config>

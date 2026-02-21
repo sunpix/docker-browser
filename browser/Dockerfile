@@ -30,6 +30,10 @@ RUN useradd -m -u $PUID -g $PGID -o -s /bin/bash user
 COPY server /home/user/browser/server
 RUN chown -R user:user /home/user/browser/server
 
+# Hardened openbox config: no desktop menu, no keybindings
+# Stored in /opt/openbox-config because ~/.config is a Docker volume mount
+COPY openbox-config /opt/openbox-config
+
 USER user
 
 # Set up workspace
