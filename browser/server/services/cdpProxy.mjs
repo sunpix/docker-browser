@@ -13,6 +13,7 @@ import { getEnrichedSnapshot } from './agentScraper.mjs';
 import { runAiTask, createTask, getTask, cancelTask } from './aiAgent.mjs';
 import { runAgentTask, createAgentTask, getAgentTask, cancelAgentTask } from './agentScraper.mjs';
 import { clearAll as clearAiCache } from './aiCache.mjs';
+import { getContent } from './contentExtractor.mjs';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -181,121 +182,46 @@ export function startProxy(getHealthInfo) {
       }
     }
 
-    // Get page content as HTML
-    if (path === '/get/html' && req.method === 'GET') {
+    // Get page content — consolidated endpoint
+    // ?format=markdown|html|json|atree (default: markdown)
+    // ?scope=article|full (default: article)
+    // ?url=https://... — navigate to URL before extracting
+    if (path === '/get/content' && req.method === 'GET') {
       try {
-        const browser = await ensureConnection();
-        const context = browser.contexts()[0];
-        if (!context) throw new Error('No browser context available');
-        const pages = context.pages();
-        const page = pages[pages.length - 1] || await context.newPage();
-        const html = await page.content();
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        return res.end(html);
-      } catch (err) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ error: err.message }));
-      }
-    }
+        const format = url.searchParams.get('format') || 'markdown';
+        const scope = url.searchParams.get('scope') || 'article';
+        const targetUrl = url.searchParams.get('url');
 
-    // Get page content as markdown
-    if (path === '/get/markdown' && req.method === 'GET') {
-      try {
         const browser = await ensureConnection();
         const context = browser.contexts()[0];
         if (!context) throw new Error('No browser context available');
         const pages = context.pages();
         const page = pages[pages.length - 1] || await context.newPage();
-        const markdown = await page.evaluate(() => {
-          function toMd(node, depth) {
-            if (node.nodeType === 3) return node.textContent;
-            if (node.nodeType !== 1) return '';
-            const tag = node.tagName.toLowerCase();
-            if (['script', 'style', 'noscript', 'svg', 'path'].includes(tag)) return '';
-            if (node.getAttribute('aria-hidden') === 'true') return '';
-            if (tag === 'br') return '\n';
-            if (tag === 'hr') return '\n---\n';
-            const kids = Array.from(node.childNodes).map(c => toMd(c, depth)).join('');
-            if (!kids.trim()) return '';
-            switch (tag) {
-              case 'h1': return '\n# ' + kids.trim() + '\n';
-              case 'h2': return '\n## ' + kids.trim() + '\n';
-              case 'h3': return '\n### ' + kids.trim() + '\n';
-              case 'h4': return '\n#### ' + kids.trim() + '\n';
-              case 'h5': return '\n##### ' + kids.trim() + '\n';
-              case 'h6': return '\n###### ' + kids.trim() + '\n';
-              case 'p': return '\n' + kids.trim() + '\n';
-              case 'a': {
-                const href = node.getAttribute('href');
-                return href ? '[' + kids.trim() + '](' + href + ')' : kids;
-              }
-              case 'img': {
-                const alt = node.getAttribute('alt') || '';
-                const src = node.getAttribute('src') || '';
-                return '![' + alt + '](' + src + ')';
-              }
-              case 'strong': case 'b': return '**' + kids.trim() + '**';
-              case 'em': case 'i': return '*' + kids.trim() + '*';
-              case 'code': return '`' + kids.trim() + '`';
-              case 'pre': return '\n```\n' + kids.trim() + '\n```\n';
-              case 'blockquote': return '\n> ' + kids.trim().replace(/\n/g, '\n> ') + '\n';
-              case 'ul': case 'ol': return '\n' + kids + '\n';
-              case 'li': {
-                const prefix = node.parentElement?.tagName === 'OL'
-                  ? (Array.from(node.parentElement.children).indexOf(node) + 1) + '. '
-                  : '- ';
-                return prefix + kids.trim() + '\n';
-              }
-              case 'table': return '\n' + kids + '\n';
-              case 'tr': return '| ' + Array.from(node.children).map(c => toMd(c, depth).trim()).join(' | ') + ' |\n';
-              case 'th': case 'td': return kids.trim();
-              case 'thead': {
-                const headerRow = kids;
-                const cols = node.querySelector('tr')?.children.length || 0;
-                return headerRow + '| ' + Array(cols).fill('---').join(' | ') + ' |\n';
-              }
-              case 'div': case 'section': case 'article': case 'main': case 'aside': case 'nav': case 'header': case 'footer':
-                return '\n' + kids + '\n';
-              default: return kids;
-            }
-          }
-          const raw = toMd(document.body, 0);
-          return raw.replace(/\n{3,}/g, '\n\n').trim();
-        });
-        const pageUrl = page.url();
-        const title = await page.title();
-        const header = title ? `# ${title}\n\nURL: ${pageUrl}\n\n---\n\n` : '';
-        res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8' });
-        return res.end(header + markdown);
-      } catch (err) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ error: err.message }));
-      }
-    }
 
-    // Get accessibility tree
-    if (path === '/get/atree' && req.method === 'GET') {
-      try {
-        const browser = await ensureConnection();
-        const context = browser.contexts()[0];
-        if (!context) throw new Error('No browser context available');
-        const pages = context.pages();
-        const page = pages[pages.length - 1] || await context.newPage();
-        const { snapshot, refMap } = await getEnrichedSnapshot(page);
-        const pageUrl = page.url();
-        const title = await page.title();
-        const format = url.searchParams.get('format');
-        if (format === 'json') {
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          return res.end(JSON.stringify({
-            url: pageUrl,
-            title,
-            tree: snapshot,
-            refs: Object.fromEntries(refMap),
-          }, null, 2));
+        // Navigate to URL if provided
+        if (targetUrl) {
+          await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
         }
-        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-        return res.end(`# ${title}\n# ${pageUrl}\n\n${snapshot}`);
+
+        // Accessibility tree is handled separately (not in contentExtractor)
+        if (format === 'atree') {
+          const { snapshot, refMap } = await getEnrichedSnapshot(page);
+          const pageUrl = page.url();
+          const title = await page.title();
+          res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+          return res.end(`# ${title}\n# ${pageUrl}\n\n${snapshot}`);
+        }
+
+        const result = await getContent(page, { scope, format });
+
+        // Set Content-Type based on format
+        const contentTypes = {
+          html: 'text/html; charset=utf-8',
+          json: 'application/json',
+          markdown: 'text/markdown; charset=utf-8',
+        };
+        res.writeHead(200, { 'Content-Type': contentTypes[format] || contentTypes.markdown });
+        return res.end(typeof result === 'string' ? result : JSON.stringify(result, null, 2));
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: err.message }));

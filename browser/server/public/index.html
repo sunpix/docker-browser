@@ -7,6 +7,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
   <style>
+    :root { --top-panel-height: 50%; }
     #script-editor {
       font-family: 'SF Mono', 'Fira Code', 'Fira Mono', Menlo, Consolas, monospace;
       font-size: 13px;
@@ -23,77 +24,133 @@
     .agent-log { font-family: 'SF Mono', 'Fira Code', 'Fira Mono', Menlo, Consolas, monospace; font-size: 13px; line-height: 1.6; }
     .chevron { transition: transform 0.15s ease; }
     .chevron-open { transform: rotate(90deg); }
+
+    /* Splitter */
+    .splitter {
+      height: 5px;
+      cursor: row-resize;
+      background: #27272a;
+      transition: background 0.15s;
+      position: relative;
+      flex-shrink: 0;
+    }
+    .splitter:hover, .splitter.active {
+      background: #3f3f46;
+    }
+    .splitter::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      height: 3px;
+      width: 24px;
+      border-top: 1px solid #52525b;
+      border-bottom: 1px solid #52525b;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    .splitter:hover::after, .splitter.active::after {
+      opacity: 1;
+    }
+    body.dragging iframe { pointer-events: none; }
+    body.dragging { cursor: row-resize; user-select: none; }
   </style>
 </head>
-<body class="bg-zinc-950 text-zinc-100 font-sans antialiased min-h-screen">
-  <div class="max-w-7xl mx-auto px-6 py-8">
+<body class="bg-zinc-950 text-zinc-100 font-sans antialiased h-screen overflow-hidden flex flex-col">
 
-    <!-- Header -->
-    <div class="flex items-center justify-between mb-8">
-      <div>
-        <h1 class="text-2xl font-bold tracking-tight">FrontBrowser <span class="text-zinc-500 font-normal">v3</span></h1>
-        <p class="text-zinc-500 text-sm mt-1">Remote browser via Chrome DevTools Protocol</p>
-      </div>
-      <div class="flex items-center gap-4">
-        <div id="status-badge" class="flex items-center gap-2 text-sm">
-          <span class="w-2 h-2 rounded-full bg-zinc-600"></span>
-          <span class="text-zinc-400">Loading...</span>
-        </div>
-        <a href="/vnc" target="_blank" class="text-sm text-zinc-400 hover:text-white transition-colors">VNC Fullscreen</a>
+  <!-- Header -->
+  <header class="h-10 flex-shrink-0 border-b border-zinc-800 bg-zinc-900 flex items-center justify-between px-4">
+    <div class="flex items-center gap-3">
+      <span class="text-sm font-semibold tracking-tight">FrontBrowser <span class="text-zinc-500 font-normal">v3</span></span>
+      <div id="status-badge" class="flex items-center gap-1.5 text-xs">
+        <span class="w-1.5 h-1.5 rounded-full bg-zinc-600"></span>
+        <span class="text-zinc-400">Loading...</span>
       </div>
     </div>
+    <div class="flex items-center gap-4 text-xs text-zinc-500">
+      <span id="connections-badge">0 connections</span>
+      <span>Up: <span id="uptime">-</span></span>
+      <a href="/vnc" target="_blank" class="text-zinc-400 hover:text-white transition-colors">VNC Fullscreen</a>
+    </div>
+  </header>
 
-    <!-- Main layout: VNC left, Script runner right -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+  <!-- Main split layout -->
+  <main class="flex-1 flex flex-col min-h-0 overflow-hidden">
 
-      <!-- VNC Viewer -->
-      <div>
-        <div class="bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden">
-          <div class="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between">
-            <span class="text-sm font-medium text-zinc-400">Live View</span>
-            <span id="connections-badge" class="text-xs text-zinc-600">0 connections</span>
-          </div>
-          <div style="aspect-ratio: 16/10;">
-            <iframe id="vnc-frame" class="w-full h-full border-0" loading="lazy"></iframe>
-          </div>
-          <!-- Page getters -->
-          <div class="px-3 py-2 border-t border-zinc-800 flex items-center gap-2">
-            <span class="text-xs text-zinc-600 mr-1">Get:</span>
-            <button onclick="fetchPageContent('html')" class="text-xs text-zinc-400 hover:text-white bg-zinc-800 hover:bg-zinc-700 px-2.5 py-1 rounded transition-colors">HTML</button>
-            <button onclick="fetchPageContent('markdown')" class="text-xs text-zinc-400 hover:text-white bg-zinc-800 hover:bg-zinc-700 px-2.5 py-1 rounded transition-colors">Markdown</button>
-            <button onclick="fetchPageContent('atree')" class="text-xs text-zinc-400 hover:text-white bg-zinc-800 hover:bg-zinc-700 px-2.5 py-1 rounded transition-colors">A11y Tree</button>
-          </div>
+    <!-- Top panel: VNC -->
+    <div id="top-panel" class="min-w-0 overflow-hidden" style="height: var(--top-panel-height); min-height: 100px;">
+      <iframe id="vnc-frame" class="w-full h-full border-0" loading="lazy"></iframe>
+    </div>
+
+    <!-- Draggable splitter -->
+    <div id="splitter" class="splitter"></div>
+
+    <!-- Bottom panel -->
+    <div id="bottom-panel" class="flex-1 min-h-0 overflow-hidden flex flex-col" style="min-height: 120px;">
+
+      <!-- Toolbar: Page buttons + Mode tabs + controls + Run -->
+      <div class="flex-shrink-0 px-3 py-1.5 border-b border-zinc-800 bg-zinc-900/50 flex items-center gap-3">
+        <!-- Page content buttons -->
+        <div class="flex items-center gap-1.5">
+          <span class="text-xs text-zinc-600">Page:</span>
+          <select id="scope-select" class="bg-zinc-900 border border-zinc-800 text-zinc-400 text-xs rounded-md px-1.5 py-0.5 focus:outline-none focus:ring-1 focus:ring-zinc-700">
+            <option value="article">Article</option>
+            <option value="full">Full</option>
+          </select>
+          <button onclick="fetchPageContent('markdown')" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">Markdown</button>
+          <button onclick="fetchPageContent('html')" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">HTML</button>
+          <button onclick="fetchPageContent('json')" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">JSON</button>
+          <button onclick="fetchPageContent('atree')" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">A11y Tree</button>
+        </div>
+
+        <div class="w-px h-4 bg-zinc-800"></div>
+
+        <!-- Mode tabs -->
+        <div class="flex items-center gap-1">
+          <button id="tab-code" onclick="switchMode('code')" class="text-xs font-medium px-2.5 py-1 rounded-md transition-colors bg-zinc-800 text-zinc-200">Code</button>
+          <button id="tab-ai" onclick="switchMode('ai')" class="text-xs font-medium px-2.5 py-1 rounded-md transition-colors text-zinc-500 hover:text-zinc-300">AI</button>
+          <button id="tab-agent" onclick="switchMode('agent')" class="text-xs font-medium px-2.5 py-1 rounded-md transition-colors text-zinc-500 hover:text-zinc-300">Agent</button>
+        </div>
+
+        <!-- Mode-specific controls -->
+        <div id="code-controls" class="flex items-center">
+          <select id="demo-select" class="bg-zinc-800 border border-zinc-700 text-zinc-300 text-xs rounded-md px-2 py-1 max-w-[200px] focus:outline-none focus:ring-1 focus:ring-zinc-700">
+            <option value="">demos...</option>
+          </select>
+        </div>
+        <div id="ai-controls" class="hidden">
+          <span class="text-xs text-zinc-600">Natural language control</span>
+        </div>
+        <div id="agent-controls" class="hidden">
+          <select id="agent-example-select" class="bg-zinc-800 border border-zinc-700 text-zinc-300 text-xs rounded-md px-2 py-1 max-w-[200px] focus:outline-none focus:ring-1 focus:ring-zinc-700">
+            <option value="">examples...</option>
+          </select>
+        </div>
+
+        <div class="flex-1"></div>
+
+        <!-- Run + Cancel + Status -->
+        <div class="flex items-center gap-2">
+          <button id="run-btn" onclick="runCurrent()" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium px-3 py-1 rounded-md transition-colors">
+            Run
+          </button>
+          <button id="cancel-btn" onclick="cancelAiTask()" class="hidden bg-red-600/20 hover:bg-red-600/40 text-red-400 text-xs font-medium px-2.5 py-1 rounded-md transition-colors border border-red-600/30">
+            Cancel
+          </button>
+          <span id="run-status" class="text-xs text-zinc-500"></span>
+          <button onclick="clearOutput()" class="text-xs text-zinc-600 hover:text-zinc-400 transition-colors ml-1">Clear</button>
         </div>
       </div>
 
-      <!-- Script Runner / AI Mode -->
-      <div class="flex flex-col">
-        <div class="bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden flex flex-col" style="height: 100%;">
-          <!-- Mode tabs + controls -->
-          <div class="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-3">
-            <div class="flex items-center gap-1">
-              <button id="tab-code" onclick="switchMode('code')" class="text-sm font-medium px-3 py-1 rounded transition-colors bg-zinc-800 text-zinc-200">Code</button>
-              <button id="tab-ai" onclick="switchMode('ai')" class="text-sm font-medium px-3 py-1 rounded transition-colors text-zinc-500 hover:text-zinc-300">AI</button>
-              <button id="tab-agent" onclick="switchMode('agent')" class="text-sm font-medium px-3 py-1 rounded transition-colors text-zinc-500 hover:text-zinc-300">Agent</button>
-            </div>
-            <div id="code-controls" class="flex-1 flex justify-end">
-              <select id="demo-select" class="bg-zinc-800 border border-zinc-700 text-zinc-300 text-sm rounded px-2 py-1 flex-1 max-w-xs">
-                <option value="">-- Load demo script --</option>
-              </select>
-            </div>
-            <div id="ai-controls" class="flex-1 flex justify-end hidden">
-              <span class="text-xs text-zinc-600">Natural language browser control</span>
-            </div>
-            <div id="agent-controls" class="flex-1 flex justify-end hidden">
-              <select id="agent-example-select" class="bg-zinc-800 border border-zinc-700 text-zinc-300 text-sm rounded px-2 py-1 flex-1 max-w-xs">
-                <option value="">-- Load example --</option>
-              </select>
-            </div>
-          </div>
+      <!-- Content area: editor + output side by side -->
+      <div class="flex-1 min-h-0 flex flex-row overflow-hidden">
 
+        <!-- Editor column -->
+        <div class="flex-1 min-w-0 overflow-hidden flex flex-col">
           <!-- Code mode: Editor -->
-          <div id="code-panel" class="flex-1 min-h-0 flex flex-col">
-            <textarea id="script-editor" class="flex-1 w-full bg-zinc-950 text-zinc-200 p-4 border-0 border-b border-zinc-800"
+          <div id="code-panel" class="flex-1 min-h-0">
+            <textarea id="script-editor" class="w-full h-full bg-zinc-950 text-zinc-200 p-3 border-0 border-r border-zinc-800"
               placeholder="// Write your Playwright script here...
 // Available: page, console.log(), ai()
 //
@@ -103,34 +160,34 @@
 //
 // AI helper:
 // const links = await ai('extract all links');"
-              spellcheck="false"></textarea>
+                spellcheck="false"></textarea>
           </div>
 
           <!-- AI mode: Input -->
-          <div id="ai-panel" class="flex-1 min-h-0 flex flex-col hidden">
-            <div class="flex-1 flex flex-col p-4 gap-3">
-              <input id="ai-url" type="text" class="w-full bg-zinc-950 border border-zinc-800 text-zinc-200 text-sm rounded px-3 py-2 focus:outline-none focus:border-zinc-600"
+          <div id="ai-panel" class="flex-1 min-h-0 hidden overflow-y-auto">
+            <div class="p-3 flex flex-col gap-2 h-full">
+              <input id="ai-url" type="text" class="w-full bg-zinc-950 border border-zinc-800 text-zinc-200 text-xs rounded-md px-3 py-1.5 focus:outline-none focus:ring-1 focus:ring-zinc-700 flex-shrink-0"
                 placeholder="URL (optional — e.g. https://news.ycombinator.com)">
-              <textarea id="ai-instruction" class="flex-1 w-full bg-zinc-950 border border-zinc-800 text-zinc-200 p-3 rounded text-sm focus:outline-none focus:border-zinc-600"
+              <textarea id="ai-instruction" class="flex-1 w-full bg-zinc-950 border border-zinc-800 text-zinc-200 p-3 rounded-md text-xs focus:outline-none focus:ring-1 focus:ring-zinc-700"
                 placeholder="Describe what you want the browser to do...
 
 Examples:
   extract all article titles and URLs
   search for 'playwright automation' on DuckDuckGo
   fill in the contact form with test data"
-                spellcheck="false"></textarea>
+                  spellcheck="false"></textarea>
             </div>
           </div>
 
           <!-- Agent mode: Input -->
-          <div id="agent-panel" class="flex-1 min-h-0 flex flex-col hidden">
-            <div class="flex-1 flex flex-col p-4 gap-3">
-              <input id="agent-url" type="text" class="w-full bg-zinc-950 border border-zinc-800 text-zinc-200 text-sm rounded px-3 py-2 focus:outline-none focus:border-zinc-600"
+          <div id="agent-panel" class="flex-1 min-h-0 hidden overflow-y-auto">
+            <div class="p-3 flex flex-col gap-2 h-full">
+              <input id="agent-url" type="text" class="w-full bg-zinc-950 border border-zinc-800 text-zinc-200 text-xs rounded-md px-3 py-1.5 focus:outline-none focus:ring-1 focus:ring-zinc-700 flex-shrink-0"
                 placeholder="URL (optional — e.g. https://news.ycombinator.com)">
-              <textarea id="agent-prompt" class="w-full bg-zinc-950 border border-zinc-800 text-zinc-200 p-3 rounded text-sm focus:outline-none focus:border-zinc-600" style="min-height: 60px;"
+              <textarea id="agent-prompt" class="w-full bg-zinc-950 border border-zinc-800 text-zinc-200 p-3 rounded-md text-xs focus:outline-none focus:ring-1 focus:ring-zinc-700 flex-shrink-0" style="min-height: 50px;"
                 placeholder="What to extract (e.g. Extract the top 10 stories with titles, URLs, and scores)"
                 spellcheck="false"></textarea>
-              <textarea id="agent-schema" class="flex-1 w-full bg-zinc-950 border border-zinc-800 text-zinc-200 p-3 rounded text-sm font-mono focus:outline-none focus:border-zinc-600"
+              <textarea id="agent-schema" class="flex-1 w-full bg-zinc-950 border border-zinc-800 text-zinc-200 p-3 rounded-md text-xs font-mono focus:outline-none focus:ring-1 focus:ring-zinc-700"
                 placeholder='JSON Schema — e.g.:
 {
   "type": "array",
@@ -146,237 +203,284 @@ Examples:
                 spellcheck="false"></textarea>
             </div>
           </div>
+        </div>
 
-          <!-- Run button + status -->
-          <div class="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between">
-            <div class="flex items-center gap-3">
-              <button id="run-btn" onclick="runCurrent()" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">
-                Run
-              </button>
-              <button id="cancel-btn" onclick="cancelAiTask()" class="hidden bg-red-600/20 hover:bg-red-600/40 text-red-400 text-sm font-medium px-3 py-1.5 rounded transition-colors border border-red-600/30">
-                Cancel
-              </button>
-              <span id="run-status" class="text-xs text-zinc-500"></span>
-            </div>
-            <button onclick="clearOutput()" class="text-xs text-zinc-600 hover:text-zinc-400 transition-colors">Clear output</button>
-          </div>
-
+        <!-- Output column -->
+        <div class="flex-1 min-w-0 border-l border-zinc-800 flex flex-col overflow-hidden">
           <!-- Output -->
-          <div id="output" class="bg-zinc-950 p-4 overflow-y-auto text-sm font-mono" style="min-height: 120px; max-height: 200px;">
+          <div id="output" class="flex-1 bg-zinc-950 p-3 overflow-y-auto text-xs font-mono">
             <pre class="text-zinc-500">Output will appear here...</pre>
           </div>
         </div>
       </div>
-    </div>
 
-    <!-- Agent Event Log (Alpine.js) -->
-    <div id="agent-log-panel" x-data="agentPanel()" x-show="events.length > 0 || status === 'running'" x-cloak
-         class="mb-8" style="display: none;">
-      <div class="bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden">
-        <!-- Header -->
-        <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
-          <div class="flex items-center gap-2">
-            <span class="text-sm font-medium text-zinc-200">Agent Log</span>
-            <template x-if="status === 'running'">
-              <span class="inline-block w-2 h-2 rounded-full bg-amber-400 pulse-dot"></span>
+      <!-- Agent Event Log (Alpine.js) — full width below editor+output -->
+      <div id="agent-log-panel" x-data="agentPanel()" x-show="events.length > 0 || status === 'running'" x-cloak
+           class="flex-shrink-0 border-t border-zinc-800" style="display: none;">
+        <div class="bg-zinc-900 overflow-hidden">
+          <!-- Header -->
+          <div class="px-3 py-2 border-b border-zinc-800 flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-medium text-zinc-200">Agent Log</span>
+              <template x-if="status === 'running'">
+                <span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 pulse-dot"></span>
+              </template>
+            </div>
+            <div class="flex items-center gap-3">
+              <span x-show="totalTokens > 0" class="text-xs text-zinc-500" x-text="totalTokens.toLocaleString() + ' tokens'"></span>
+              <span x-show="status && status !== 'running'" class="text-xs px-2 py-0.5 rounded-md"
+                :class="status === 'completed' ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'"
+                x-text="status"></span>
+            </div>
+          </div>
+          <!-- Event log -->
+          <div x-ref="logContainer" class="agent-log p-3 overflow-y-auto" style="max-height: 400px;">
+            <template x-for="(evt, idx) in events" :key="idx">
+              <div>
+                <!-- thinking -->
+                <template x-if="evt.type === 'thinking' && evt.agent === 'main'">
+                  <div class="flex items-center gap-2 py-1" :class="isLastThinking(idx) ? '' : 'hidden'">
+                    <span class="w-1.5 h-1.5 rounded-full bg-amber-400 pulse-dot"></span>
+                    <span class="text-zinc-500 text-xs">main is thinking...</span>
+                    <span class="ml-auto text-xs text-zinc-700" x-text="elapsed(evt)"></span>
+                  </div>
+                </template>
+
+                <!-- tool_call (main agent) -->
+                <template x-if="evt.type === 'tool_call' && evt.agent === 'main'">
+                  <div class="py-0.5">
+                    <div class="flex items-center gap-1.5 cursor-pointer select-none group" @click="evt._open = !evt._open">
+                      <svg class="w-3 h-3 text-zinc-600 chevron" :class="evt._open && 'chevron-open'" viewBox="0 0 16 16" fill="currentColor"><path d="M6 3l5 5-5 5V3z"/></svg>
+                      <span class="text-zinc-500 text-xs">main</span>
+                      <span class="text-xs font-medium" :class="actionColor(evt.action)" x-text="evt.action"></span>
+                      <template x-if="evt.action === 'spawn' && evt.args?.urls">
+                        <span class="text-xs text-zinc-600" x-text="'(' + evt.args.urls.length + ' URLs)'"></span>
+                      </template>
+                      <span class="ml-auto text-xs text-zinc-700" x-text="fmtDuration(evt.llmDuration)"></span>
+                    </div>
+                    <div x-show="evt._open" x-transition.opacity class="ml-5 border-l border-zinc-800 pl-3 pb-1">
+                      <template x-if="evt.thinking">
+                        <div class="text-xs text-zinc-500 italic leading-relaxed" x-text="evt.thinking"></div>
+                      </template>
+                      <template x-if="pairedResult(idx)">
+                        <div class="text-xs text-zinc-400 mt-0.5">
+                          <span class="text-zinc-600">--> </span><span x-text="pairedResult(idx)"></span>
+                        </div>
+                      </template>
+                      <template x-if="evt.tokens">
+                        <div class="text-xs text-zinc-600 mt-0.5" x-text="evt.tokens.prompt + ' prompt + ' + evt.tokens.completion + ' completion'"></div>
+                      </template>
+                    </div>
+                  </div>
+                </template>
+
+                <!-- error (main) -->
+                <template x-if="evt.type === 'error' && evt.agent === 'main'">
+                  <div class="flex items-center gap-2 py-0.5 ml-5">
+                    <span class="text-red-400 text-xs" x-text="'Error: ' + evt.error"></span>
+                  </div>
+                </template>
+
+                <!-- spawn_start -->
+                <template x-if="evt.type === 'spawn_start'">
+                  <div class="py-0.5 mt-1">
+                    <div class="flex items-center gap-1.5 cursor-pointer select-none" @click="evt._open = !evt._open">
+                      <svg class="w-3 h-3 text-zinc-600 chevron" :class="evt._open && 'chevron-open'" viewBox="0 0 16 16" fill="currentColor"><path d="M6 3l5 5-5 5V3z"/></svg>
+                      <span class="text-zinc-500 text-xs">main</span>
+                      <span class="text-xs font-medium text-cyan-400">spawn</span>
+                      <span class="text-xs text-zinc-600" x-text="'(' + (evt.urls?.length || '?') + ' URLs)'"></span>
+                    </div>
+                    <div x-show="evt._open" x-transition.opacity class="ml-5 border-l border-zinc-800 pl-3">
+                      <!-- Sub-agent events rendered inline -->
+                      <template x-for="sub in getSubEvents(idx)" :key="sub._idx">
+                        <div>
+                          <!-- sub_start -->
+                          <template x-if="sub.type === 'sub_start'">
+                            <div class="flex items-center gap-1.5 py-0.5 text-xs text-zinc-500">
+                              <span class="w-1.5 h-1.5 rounded-full bg-cyan-400 pulse-dot"></span>
+                              <span x-text="sub.agent"></span>
+                              <span class="text-zinc-600 truncate max-w-[200px]" x-text="shortUrl(sub.url)"></span>
+                            </div>
+                          </template>
+                          <!-- sub tool_call -->
+                          <template x-if="sub.type === 'tool_call' && sub.agent?.startsWith('sub:')">
+                            <div class="py-0.5">
+                              <div class="flex items-center gap-1.5 cursor-pointer select-none" @click="sub._open = !sub._open">
+                                <svg class="w-3 h-3 text-zinc-700 chevron" :class="sub._open && 'chevron-open'" viewBox="0 0 16 16" fill="currentColor"><path d="M6 3l5 5-5 5V3z"/></svg>
+                                <span class="text-zinc-600 text-xs" x-text="sub.agent"></span>
+                                <span class="text-xs" :class="actionColor(sub.action)" x-text="sub.action"></span>
+                                <span class="ml-auto text-xs text-zinc-700" x-text="fmtDuration(sub.llmDuration)"></span>
+                              </div>
+                              <div x-show="sub._open" x-transition.opacity class="ml-5 border-l border-zinc-800/50 pl-3 pb-0.5">
+                                <template x-if="sub.thinking">
+                                  <div class="text-xs text-zinc-600 italic" x-text="sub.thinking"></div>
+                                </template>
+                                <template x-if="sub.tokens">
+                                  <div class="text-xs text-zinc-700" x-text="sub.tokens.prompt + ' + ' + sub.tokens.completion + ' tokens'"></div>
+                                </template>
+                              </div>
+                            </div>
+                          </template>
+                          <!-- sub_done -->
+                          <template x-if="sub.type === 'sub_done'">
+                            <div class="flex items-center gap-1.5 py-0.5 text-xs">
+                              <span :class="sub.error ? 'text-red-400' : 'text-emerald-400'" x-text="sub.error ? 'x' : 'ok'"></span>
+                              <span class="text-zinc-500" x-text="sub.agent"></span>
+                              <span class="text-zinc-600 truncate max-w-[200px]" x-text="shortUrl(sub.url)"></span>
+                              <template x-if="sub.cached"><span class="text-xs text-zinc-700">(cached)</span></template>
+                              <span class="ml-auto text-xs text-zinc-700" x-text="fmtDuration(sub.duration)"></span>
+                            </div>
+                          </template>
+                          <!-- sub error -->
+                          <template x-if="sub.type === 'error' && sub.agent?.startsWith('sub:')">
+                            <div class="text-xs text-red-400 py-0.5 ml-3" x-text="sub.error"></div>
+                          </template>
+                        </div>
+                      </template>
+                    </div>
+                  </div>
+                </template>
+
+                <!-- spawn_done -->
+                <template x-if="evt.type === 'spawn_done'">
+                  <div class="flex items-center gap-2 py-0.5 ml-5 text-xs">
+                    <span class="text-zinc-500" x-text="evt.succeeded + '/' + evt.total + ' succeeded'"></span>
+                    <template x-if="evt.failed > 0">
+                      <span class="text-red-400" x-text="evt.failed + ' failed'"></span>
+                    </template>
+                  </div>
+                </template>
+
+                <!-- validation_error -->
+                <template x-if="evt.type === 'validation_error' && evt.agent === 'main'">
+                  <div class="flex items-center gap-2 py-0.5 ml-5 text-xs text-amber-400">
+                    <span>Schema: </span><span x-text="evt.error"></span>
+                  </div>
+                </template>
+
+                <!-- done -->
+                <template x-if="evt.type === 'done'">
+                  <div class="mt-2 px-3 py-2 rounded-md text-xs flex items-center justify-between"
+                    :class="taskError ? 'bg-red-500/5 border border-red-500/10' : 'bg-emerald-500/5 border border-emerald-500/10'">
+                    <span :class="taskError ? 'text-red-400' : 'text-emerald-400'" x-text="taskError ? 'Failed' : 'Completed'"></span>
+                    <span class="text-zinc-500" x-text="fmtDuration(evt.duration) + (evt.totalTokens ? ' / ' + evt.totalTokens.toLocaleString() + ' tokens' : '')"></span>
+                  </div>
+                </template>
+              </div>
             </template>
           </div>
-          <div class="flex items-center gap-3">
-            <span x-show="totalTokens > 0" class="text-xs text-zinc-500" x-text="totalTokens.toLocaleString() + ' tokens'"></span>
-            <span x-show="status && status !== 'running'" class="text-xs px-2 py-0.5 rounded"
-              :class="status === 'completed' ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'"
-              x-text="status"></span>
-          </div>
-        </div>
-        <!-- Event log -->
-        <div x-ref="logContainer" class="agent-log p-4 overflow-y-auto" style="max-height: 500px;">
-          <template x-for="(evt, idx) in events" :key="idx">
-            <div>
-              <!-- thinking -->
-              <template x-if="evt.type === 'thinking' && evt.agent === 'main'">
-                <div class="flex items-center gap-2 py-1" :class="isLastThinking(idx) ? '' : 'hidden'">
-                  <span class="w-1.5 h-1.5 rounded-full bg-amber-400 pulse-dot"></span>
-                  <span class="text-zinc-500 text-xs">main is thinking...</span>
-                  <span class="ml-auto text-xs text-zinc-700" x-text="elapsed(evt)"></span>
-                </div>
-              </template>
-
-              <!-- tool_call (main agent) -->
-              <template x-if="evt.type === 'tool_call' && evt.agent === 'main'">
-                <div class="py-0.5">
-                  <div class="flex items-center gap-1.5 cursor-pointer select-none group" @click="evt._open = !evt._open">
-                    <svg class="w-3 h-3 text-zinc-600 chevron" :class="evt._open && 'chevron-open'" viewBox="0 0 16 16" fill="currentColor"><path d="M6 3l5 5-5 5V3z"/></svg>
-                    <span class="text-zinc-500 text-xs">main</span>
-                    <span class="text-xs font-medium" :class="actionColor(evt.action)" x-text="evt.action"></span>
-                    <template x-if="evt.action === 'spawn' && evt.args?.urls">
-                      <span class="text-xs text-zinc-600" x-text="'(' + evt.args.urls.length + ' URLs)'"></span>
-                    </template>
-                    <span class="ml-auto text-xs text-zinc-700" x-text="fmtDuration(evt.llmDuration)"></span>
-                  </div>
-                  <div x-show="evt._open" x-transition.opacity class="ml-5 border-l border-zinc-800 pl-3 pb-1">
-                    <template x-if="evt.thinking">
-                      <div class="text-xs text-zinc-500 italic leading-relaxed" x-text="evt.thinking"></div>
-                    </template>
-                    <template x-if="pairedResult(idx)">
-                      <div class="text-xs text-zinc-400 mt-0.5">
-                        <span class="text-zinc-600">--> </span><span x-text="pairedResult(idx)"></span>
-                      </div>
-                    </template>
-                    <template x-if="evt.tokens">
-                      <div class="text-xs text-zinc-600 mt-0.5" x-text="evt.tokens.prompt + ' prompt + ' + evt.tokens.completion + ' completion'"></div>
-                    </template>
-                  </div>
-                </div>
-              </template>
-
-              <!-- error (main) -->
-              <template x-if="evt.type === 'error' && evt.agent === 'main'">
-                <div class="flex items-center gap-2 py-0.5 ml-5">
-                  <span class="text-red-400 text-xs" x-text="'Error: ' + evt.error"></span>
-                </div>
-              </template>
-
-              <!-- spawn_start -->
-              <template x-if="evt.type === 'spawn_start'">
-                <div class="py-0.5 mt-1">
-                  <div class="flex items-center gap-1.5 cursor-pointer select-none" @click="evt._open = !evt._open">
-                    <svg class="w-3 h-3 text-zinc-600 chevron" :class="evt._open && 'chevron-open'" viewBox="0 0 16 16" fill="currentColor"><path d="M6 3l5 5-5 5V3z"/></svg>
-                    <span class="text-zinc-500 text-xs">main</span>
-                    <span class="text-xs font-medium text-cyan-400">spawn</span>
-                    <span class="text-xs text-zinc-600" x-text="'(' + (evt.urls?.length || '?') + ' URLs)'"></span>
-                  </div>
-                  <div x-show="evt._open" x-transition.opacity class="ml-5 border-l border-zinc-800 pl-3">
-                    <!-- Sub-agent events rendered inline -->
-                    <template x-for="sub in getSubEvents(idx)" :key="sub._idx">
-                      <div>
-                        <!-- sub_start -->
-                        <template x-if="sub.type === 'sub_start'">
-                          <div class="flex items-center gap-1.5 py-0.5 text-xs text-zinc-500">
-                            <span class="w-1.5 h-1.5 rounded-full bg-cyan-400 pulse-dot"></span>
-                            <span x-text="sub.agent"></span>
-                            <span class="text-zinc-600 truncate max-w-[200px]" x-text="shortUrl(sub.url)"></span>
-                          </div>
-                        </template>
-                        <!-- sub tool_call -->
-                        <template x-if="sub.type === 'tool_call' && sub.agent?.startsWith('sub:')">
-                          <div class="py-0.5">
-                            <div class="flex items-center gap-1.5 cursor-pointer select-none" @click="sub._open = !sub._open">
-                              <svg class="w-3 h-3 text-zinc-700 chevron" :class="sub._open && 'chevron-open'" viewBox="0 0 16 16" fill="currentColor"><path d="M6 3l5 5-5 5V3z"/></svg>
-                              <span class="text-zinc-600 text-xs" x-text="sub.agent"></span>
-                              <span class="text-xs" :class="actionColor(sub.action)" x-text="sub.action"></span>
-                              <span class="ml-auto text-xs text-zinc-700" x-text="fmtDuration(sub.llmDuration)"></span>
-                            </div>
-                            <div x-show="sub._open" x-transition.opacity class="ml-5 border-l border-zinc-800/50 pl-3 pb-0.5">
-                              <template x-if="sub.thinking">
-                                <div class="text-xs text-zinc-600 italic" x-text="sub.thinking"></div>
-                              </template>
-                              <template x-if="sub.tokens">
-                                <div class="text-xs text-zinc-700" x-text="sub.tokens.prompt + ' + ' + sub.tokens.completion + ' tokens'"></div>
-                              </template>
-                            </div>
-                          </div>
-                        </template>
-                        <!-- sub_done -->
-                        <template x-if="sub.type === 'sub_done'">
-                          <div class="flex items-center gap-1.5 py-0.5 text-xs">
-                            <span :class="sub.error ? 'text-red-400' : 'text-emerald-400'" x-text="sub.error ? 'x' : 'ok'"></span>
-                            <span class="text-zinc-500" x-text="sub.agent"></span>
-                            <span class="text-zinc-600 truncate max-w-[200px]" x-text="shortUrl(sub.url)"></span>
-                            <template x-if="sub.cached"><span class="text-xs text-zinc-700">(cached)</span></template>
-                            <span class="ml-auto text-xs text-zinc-700" x-text="fmtDuration(sub.duration)"></span>
-                          </div>
-                        </template>
-                        <!-- sub error -->
-                        <template x-if="sub.type === 'error' && sub.agent?.startsWith('sub:')">
-                          <div class="text-xs text-red-400 py-0.5 ml-3" x-text="sub.error"></div>
-                        </template>
-                      </div>
-                    </template>
-                  </div>
-                </div>
-              </template>
-
-              <!-- spawn_done -->
-              <template x-if="evt.type === 'spawn_done'">
-                <div class="flex items-center gap-2 py-0.5 ml-5 text-xs">
-                  <span class="text-zinc-500" x-text="evt.succeeded + '/' + evt.total + ' succeeded'"></span>
-                  <template x-if="evt.failed > 0">
-                    <span class="text-red-400" x-text="evt.failed + ' failed'"></span>
-                  </template>
-                </div>
-              </template>
-
-              <!-- validation_error -->
-              <template x-if="evt.type === 'validation_error' && evt.agent === 'main'">
-                <div class="flex items-center gap-2 py-0.5 ml-5 text-xs text-amber-400">
-                  <span>Schema: </span><span x-text="evt.error"></span>
-                </div>
-              </template>
-
-              <!-- done -->
-              <template x-if="evt.type === 'done'">
-                <div class="mt-2 px-3 py-2 rounded-md text-xs flex items-center justify-between"
-                  :class="taskError ? 'bg-red-500/5 border border-red-500/10' : 'bg-emerald-500/5 border border-emerald-500/10'">
-                  <span :class="taskError ? 'text-red-400' : 'text-emerald-400'" x-text="taskError ? 'Failed' : 'Completed'"></span>
-                  <span class="text-zinc-500" x-text="fmtDuration(evt.duration) + (evt.totalTokens ? ' / ' + evt.totalTokens.toLocaleString() + ' tokens' : '')"></span>
-                </div>
-              </template>
+          <!-- Result panel -->
+          <template x-if="taskResult !== null && taskResult !== undefined && status !== 'running'">
+            <div class="border-t border-zinc-800">
+              <div class="px-3 py-2 flex items-center justify-between cursor-pointer select-none" @click="resultOpen = !resultOpen">
+                <span class="text-xs font-medium text-zinc-400">Result</span>
+                <svg class="w-3 h-3 text-zinc-600 chevron" :class="resultOpen && 'chevron-open'" viewBox="0 0 16 16" fill="currentColor"><path d="M6 3l5 5-5 5V3z"/></svg>
+              </div>
+              <div x-show="resultOpen" x-transition class="px-3 pb-3">
+                <pre class="text-xs text-emerald-300 whitespace-pre-wrap break-words max-h-64 overflow-y-auto" x-text="typeof taskResult === 'string' ? taskResult : JSON.stringify(taskResult, null, 2)"></pre>
+              </div>
             </div>
           </template>
         </div>
-        <!-- Result panel -->
-        <template x-if="taskResult !== null && taskResult !== undefined && status !== 'running'">
-          <div class="border-t border-zinc-800">
-            <div class="px-4 py-2 flex items-center justify-between cursor-pointer select-none" @click="resultOpen = !resultOpen">
-              <span class="text-xs font-medium text-zinc-400">Result</span>
-              <svg class="w-3 h-3 text-zinc-600 chevron" :class="resultOpen && 'chevron-open'" viewBox="0 0 16 16" fill="currentColor"><path d="M6 3l5 5-5 5V3z"/></svg>
-            </div>
-            <div x-show="resultOpen" x-transition class="px-4 pb-3">
-              <pre class="text-xs text-emerald-300 whitespace-pre-wrap break-words max-h-64 overflow-y-auto" x-text="typeof taskResult === 'string' ? taskResult : JSON.stringify(taskResult, null, 2)"></pre>
-            </div>
-          </div>
-        </template>
       </div>
-    </div>
 
-    <!-- Connection Info -->
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
-      <div class="bg-zinc-900 border border-zinc-800 rounded-lg p-5">
-        <div class="text-xs font-medium text-zinc-500 uppercase tracking-wider mb-3">Connect with Playwright</div>
-        <pre class="text-sm overflow-x-auto"><code class="text-zinc-300">import { chromium } from 'playwright';
-
-const browser = await chromium.connectOverCDP(
-  '<span class="cdp-url text-emerald-400">...</span>'
-);
+      <!-- Connection Info (collapsible) — full width bar -->
+      <details class="flex-shrink-0 border-t border-zinc-800">
+        <summary class="text-xs text-zinc-500 cursor-pointer hover:text-zinc-300 transition-colors select-none px-3 py-1.5 bg-zinc-900/50">Connection Info &middot; CDP: <span id="endpoint-display" class="text-zinc-500">-</span></summary>
+        <div class="px-3 py-2 bg-zinc-900/30 flex gap-4 overflow-x-auto">
+          <div class="flex-1 min-w-0">
+            <div class="text-xs font-medium text-zinc-500 uppercase tracking-wider mb-1">Playwright</div>
+            <pre class="text-xs overflow-x-auto"><code class="text-zinc-300">import { chromium } from 'playwright';
+const browser = await chromium.connectOverCDP('<span class="cdp-url text-emerald-400">...</span>');
 const context = browser.contexts()[0];
-const page = await context.newPage();
-await page.goto('https://example.com');</code></pre>
-      </div>
-      <div class="bg-zinc-900 border border-zinc-800 rounded-lg p-5">
-        <div class="text-xs font-medium text-zinc-500 uppercase tracking-wider mb-3">Connect with Puppeteer</div>
-        <pre class="text-sm overflow-x-auto"><code class="text-zinc-300">import puppeteer from 'puppeteer-core';
-
+const page = await context.newPage();</code></pre>
+          </div>
+          <div class="flex-1 min-w-0">
+            <div class="text-xs font-medium text-zinc-500 uppercase tracking-wider mb-1">Puppeteer</div>
+            <pre class="text-xs overflow-x-auto"><code class="text-zinc-300">import puppeteer from 'puppeteer-core';
 const browser = await puppeteer.connect({
-  browserWSEndpoint:
-    '<span class="cdp-ws-url text-emerald-400">...</span>'
+  browserWSEndpoint: '<span class="cdp-ws-url text-emerald-400">...</span>'
 });
-const page = await browser.newPage();
-await page.goto('https://example.com');</code></pre>
-      </div>
-    </div>
+const page = await browser.newPage();</code></pre>
+          </div>
+        </div>
+      </details>
 
-    <!-- Status bar -->
-    <div class="flex items-center justify-between text-xs text-zinc-600">
-      <span>Uptime: <span id="uptime">-</span></span>
-      <span>CDP Proxy: <span id="endpoint-display" class="text-zinc-500">-</span></span>
-    </div>
-
-  </div>
+    </div><!-- /bottom-panel -->
+  </main>
 
   <script>
     const API_KEY = new URLSearchParams(location.search).get('apiKey') || '';
     const authParam = API_KEY ? '?apiKey=' + API_KEY : '';
     const authHeader = API_KEY ? { 'X-API-Key': API_KEY } : {};
+
+    // --- Splitter ---
+    function initSplitter() {
+      const splitter = document.getElementById('splitter');
+      const container = document.querySelector('main');
+      let dragging = false;
+
+      // Restore from localStorage
+      const saved = localStorage.getItem('fb-split-h');
+      if (saved) {
+        document.documentElement.style.setProperty('--top-panel-height', saved);
+      }
+
+      function clampY(clientY) {
+        const rect = container.getBoundingClientRect();
+        let y = clientY - rect.top;
+        const min = 100;
+        const max = rect.height - 120;
+        y = Math.max(min, Math.min(max, y));
+        return (y / rect.height * 100).toFixed(2) + '%';
+      }
+
+      function onMouseDown(e) {
+        e.preventDefault();
+        dragging = true;
+        splitter.classList.add('active');
+        document.body.classList.add('dragging');
+        document.addEventListener('mousemove', onMouseMove);
+        document.addEventListener('mouseup', onMouseUp);
+      }
+
+      function onMouseMove(e) {
+        if (!dragging) return;
+        document.documentElement.style.setProperty('--top-panel-height', clampY(e.clientY));
+      }
+
+      function onMouseUp() {
+        dragging = false;
+        splitter.classList.remove('active');
+        document.body.classList.remove('dragging');
+        document.removeEventListener('mousemove', onMouseMove);
+        document.removeEventListener('mouseup', onMouseUp);
+        localStorage.setItem('fb-split-h', getComputedStyle(document.documentElement).getPropertyValue('--top-panel-height').trim());
+      }
+
+      splitter.addEventListener('mousedown', onMouseDown);
+
+      // Touch support
+      splitter.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        dragging = true;
+        splitter.classList.add('active');
+        document.body.classList.add('dragging');
+      }, { passive: false });
+
+      document.addEventListener('touchmove', (e) => {
+        if (!dragging) return;
+        document.documentElement.style.setProperty('--top-panel-height', clampY(e.touches[0].clientY));
+      }, { passive: false });
+
+      document.addEventListener('touchend', () => {
+        if (!dragging) return;
+        dragging = false;
+        splitter.classList.remove('active');
+        document.body.classList.remove('dragging');
+        localStorage.setItem('fb-split-h', getComputedStyle(document.documentElement).getPropertyValue('--top-panel-height').trim());
+      });
+    }
 
     // --- Alpine.js Agent Panel ---
     function agentPanel() {
@@ -442,14 +546,13 @@ await page.goto('https://example.com');</code></pre>
         // Is this the last 'thinking' event before the next non-thinking event?
         isLastThinking(idx) {
           if (this.events[idx]?.type !== 'thinking') return false;
-          // Show only if the next event is not yet arrived, or is not thinking
           for (let i = idx + 1; i < this.events.length; i++) {
             const next = this.events[i];
             if (next.agent === this.events[idx].agent) {
               return next.type !== 'thinking';
             }
           }
-          return true; // last event, still thinking
+          return true;
         },
 
         // Find the tool_result paired with a tool_call at idx
@@ -527,9 +630,9 @@ await page.goto('https://example.com');</code></pre>
 
         const badge = document.getElementById('status-badge');
         if (data.browserRunning) {
-          badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-500"></span><span class="text-emerald-400">Running</span>';
+          badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span><span class="text-emerald-400 text-xs">Running</span>';
         } else {
-          badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-red-500"></span><span class="text-red-400">Down</span>';
+          badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-red-500"></span><span class="text-red-400 text-xs">Down</span>';
         }
 
         document.getElementById('connections-badge').textContent = data.activeConnections + ' connection' + (data.activeConnections !== 1 ? 's' : '');
@@ -547,7 +650,7 @@ await page.goto('https://example.com');</code></pre>
         document.querySelectorAll('.cdp-url').forEach(el => el.textContent = httpUrl);
         document.querySelectorAll('.cdp-ws-url').forEach(el => el.textContent = wsUrl);
       } catch {
-        document.getElementById('status-badge').innerHTML = '<span class="w-2 h-2 rounded-full bg-red-500"></span><span class="text-red-400">Unreachable</span>';
+        document.getElementById('status-badge').innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-red-500"></span><span class="text-red-400 text-xs">Unreachable</span>';
       }
     }
 
@@ -584,11 +687,11 @@ await page.goto('https://example.com');</code></pre>
 
     function switchMode(mode) {
       currentMode = mode;
-      document.getElementById('tab-code').className = 'text-sm font-medium px-3 py-1 rounded transition-colors ' +
+      document.getElementById('tab-code').className = 'text-xs font-medium px-2.5 py-1 rounded-md transition-colors ' +
         (mode === 'code' ? 'bg-zinc-800 text-zinc-200' : 'text-zinc-500 hover:text-zinc-300');
-      document.getElementById('tab-ai').className = 'text-sm font-medium px-3 py-1 rounded transition-colors ' +
+      document.getElementById('tab-ai').className = 'text-xs font-medium px-2.5 py-1 rounded-md transition-colors ' +
         (mode === 'ai' ? 'bg-violet-600/20 text-violet-300 border border-violet-600/30' : 'text-zinc-500 hover:text-zinc-300');
-      document.getElementById('tab-agent').className = 'text-sm font-medium px-3 py-1 rounded transition-colors ' +
+      document.getElementById('tab-agent').className = 'text-xs font-medium px-2.5 py-1 rounded-md transition-colors ' +
         (mode === 'agent' ? 'bg-amber-600/20 text-amber-300 border border-amber-600/30' : 'text-zinc-500 hover:text-zinc-300');
       document.getElementById('code-panel').classList.toggle('hidden', mode !== 'code');
       document.getElementById('ai-panel').classList.toggle('hidden', mode !== 'ai');
@@ -601,7 +704,7 @@ await page.goto('https://example.com');</code></pre>
         ai: 'bg-violet-600 hover:bg-violet-500',
         agent: 'bg-amber-600 hover:bg-amber-500',
       };
-      document.getElementById('run-btn').className = (btnColors[mode] || btnColors.code) + ' text-white text-sm font-medium px-4 py-1.5 rounded transition-colors';
+      document.getElementById('run-btn').className = (btnColors[mode] || btnColors.code) + ' text-white text-xs font-medium px-3 py-1 rounded-md transition-colors';
     }
 
     // --- Script execution ---
@@ -830,33 +933,35 @@ await page.goto('https://example.com');</code></pre>
       const status = document.getElementById('run-status');
       if (isRunning) {
         btn.disabled = true;
-        btn.innerHTML = '<svg class="spinner inline w-4 h-4 mr-1" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>' + (statusText || 'Running...');
-        btn.className = 'bg-zinc-700 text-zinc-400 text-sm font-medium px-4 py-1.5 rounded cursor-wait';
+        btn.innerHTML = '<svg class="spinner inline w-3.5 h-3.5 mr-1" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>' + (statusText || 'Running...');
+        btn.className = 'bg-zinc-700 text-zinc-400 text-xs font-medium px-3 py-1 rounded-md cursor-wait';
         cancelBtn.classList.toggle('hidden', currentMode !== 'ai' && currentMode !== 'agent');
         status.textContent = statusText || 'Executing...';
       } else {
         btn.disabled = false;
         btn.textContent = 'Run';
         const btnColors = { code: 'bg-emerald-600 hover:bg-emerald-500', ai: 'bg-violet-600 hover:bg-violet-500', agent: 'bg-amber-600 hover:bg-amber-500' };
-        btn.className = (btnColors[currentMode] || btnColors.code) + ' text-white text-sm font-medium px-4 py-1.5 rounded transition-colors';
+        btn.className = (btnColors[currentMode] || btnColors.code) + ' text-white text-xs font-medium px-3 py-1 rounded-md transition-colors';
         cancelBtn.classList.add('hidden');
         if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
         activeTaskId = null;
       }
     }
 
-    async function fetchPageContent(type) {
+    async function fetchPageContent(format) {
+      const scope = document.getElementById('scope-select').value;
+      const label = scope + '/' + format;
       const output = document.getElementById('output');
-      output.innerHTML = '<pre class="text-zinc-500">Fetching ' + type + '...</pre>';
+      output.innerHTML = '<pre class="text-zinc-500">Fetching ' + label + '...</pre>';
       try {
-        const res = await fetch('/get/' + type, { headers: authHeader });
+        const res = await fetch('/get/content?format=' + format + '&scope=' + scope, { headers: authHeader });
         if (!res.ok) {
           const err = await res.json();
           throw new Error(err.error || 'Request failed');
         }
         const text = await res.text();
         output.innerHTML = '<pre class="text-zinc-200 whitespace-pre-wrap break-words">' + escapeHtml(text) + '</pre>';
-        document.getElementById('run-status').textContent = type + ' (' + text.length + ' chars)';
+        document.getElementById('run-status').textContent = label + ' (' + text.length + ' chars)';
       } catch (err) {
         output.innerHTML = '<pre class="text-red-400">' + escapeHtml(err.message) + '</pre>';
       }
@@ -1005,6 +1110,7 @@ await page.goto('https://example.com');</code></pre>
     fetchHealth();
     setInterval(fetchHealth, 5000);
     loadDemos();
+    initSplitter();
   </script>
 </body>
 </html>

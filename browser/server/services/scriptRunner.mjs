@@ -7,6 +7,7 @@
 import { chromium } from 'playwright-core';
 import { getCdpPort } from './browserLauncher.mjs';
 import { runAiTask } from './aiAgent.mjs';
+import { getContent as extractContent } from './contentExtractor.mjs';
 
 let persistentBrowser = null;
 let connecting = false;
@@ -98,8 +99,11 @@ export async function runScript(code, timeoutMs = 30000) {
       return result.result;
     };
 
+    // Content extraction helper bound to current page
+    const getContent = (opts) => extractContent(page, opts);
+
     // Build the async function with script context
-    const fn = new Function('page', 'console', 'ai', `
+    const fn = new Function('page', 'console', 'ai', 'getContent', `
       return (async () => {
         ${code}
       })();
@@ -107,7 +111,7 @@ export async function runScript(code, timeoutMs = 30000) {
 
     // Run with timeout
     await Promise.race([
-      fn(page, { log, info: log, warn: log, error: log }, ai),
+      fn(page, { log, info: log, warn: log, error: log }, ai, getContent),
       new Promise((_, reject) => setTimeout(() => reject(new Error(`Script timed out after ${timeoutMs}ms`)), timeoutMs)),
     ]);
 
