@@ -82,8 +82,29 @@ export async function getContent(page, { scope = 'article', format = 'markdown' 
     // Strip scripts, styles, SVGs, and other non-content elements in-browser
     // before serializing — dramatically reduces HTML size for Defuddle parsing.
     const html = await page.evaluate(() => {
+      // Tag elements hidden by CSS (e.g. cookie banners hidden by extensions)
+      // before cloning, since the clone loses computed styles
+      const tagged = [];
+      for (const el of document.querySelectorAll('body *')) {
+        if (el.closest('[data-cf-hidden]')) continue;
+        const style = getComputedStyle(el);
+        if (
+          style.display === 'none' ||
+          style.visibility === 'hidden' ||
+          style.opacity === '0'
+        ) {
+          el.setAttribute('data-cf-hidden', '1');
+          tagged.push(el);
+        }
+      }
+
       const clone = document.cloneNode(true);
-      for (const el of clone.querySelectorAll('script, style, svg, link[rel="stylesheet"], noscript, img[src^="data:"]')) {
+
+      // Clean up tags from live DOM immediately
+      for (const el of tagged) el.removeAttribute('data-cf-hidden');
+
+      // Remove hidden-tagged + non-content elements from clone
+      for (const el of clone.querySelectorAll('[data-cf-hidden], script, style, svg, link[rel="stylesheet"], noscript, img[src^="data:"]')) {
         el.remove();
       }
       return clone.documentElement.outerHTML;
