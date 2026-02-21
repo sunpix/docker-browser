@@ -91,6 +91,34 @@
       <tbody id="key-table-body">
       </tbody>
     </table>
+
+    <!-- Active Tenants -->
+    <div class="mt-10">
+      <div class="flex items-center justify-between mb-4">
+        <div class="flex items-center gap-2">
+          <h2 class="text-sm font-semibold text-zinc-300">Active Tenants</h2>
+          <span id="tenant-count" class="hidden text-xs bg-emerald-500/10 text-emerald-400 font-medium px-2 py-0.5 rounded-full"></span>
+        </div>
+      </div>
+
+      <div id="tenant-list-empty" class="hidden text-center py-8 border border-zinc-800/50 rounded-lg">
+        <div class="text-zinc-600 text-sm">No active tenants</div>
+        <div class="text-zinc-700 text-xs mt-1">Tenants appear when they connect with an API key</div>
+      </div>
+
+      <table id="tenant-table" class="hidden w-full">
+        <thead>
+          <tr class="border-b border-zinc-800 text-xs text-zinc-500 uppercase tracking-wider">
+            <th class="text-left py-2 pr-4 font-medium">Tenant</th>
+            <th class="text-left py-2 pr-4 font-medium">Status</th>
+            <th class="text-left py-2 pr-4 font-medium">VPN</th>
+            <th class="text-left py-2 font-medium">Idle</th>
+          </tr>
+        </thead>
+        <tbody id="tenant-table-body">
+        </tbody>
+      </table>
+    </div>
   </div>
 
   <script>
@@ -135,7 +163,13 @@
       document.getElementById('login-screen').classList.add('hidden');
       document.getElementById('admin-panel').classList.remove('hidden');
       await fetchKeys();
-      refreshInterval = setInterval(fetchKeys, 5000);
+      await fetchTenants();
+      refreshInterval = setInterval(refreshAll, 5000);
+    }
+
+    async function refreshAll() {
+      await fetchKeys();
+      await fetchTenants();
     }
 
     // --- Key CRUD ---
@@ -185,7 +219,8 @@
           <td class="py-2.5 text-right">
             <div class="flex items-center justify-end gap-1">
               ${k.active
-                ? `<button onclick="revokeKey('${esc(k.id)}')" class="text-xs text-zinc-500 hover:text-amber-400 transition-colors px-2 py-1 rounded hover:bg-zinc-800">Revoke</button>`
+                ? `<button onclick="openTenant('${esc(k.key)}')" class="text-xs text-zinc-500 hover:text-emerald-400 transition-colors px-2 py-1 rounded hover:bg-zinc-800" title="Open dashboard as this tenant">Open</button>
+                   <button onclick="revokeKey('${esc(k.id)}')" class="text-xs text-zinc-500 hover:text-amber-400 transition-colors px-2 py-1 rounded hover:bg-zinc-800">Revoke</button>`
                 : ''
               }
               <button onclick="deleteKey('${esc(k.id)}', '${esc(k.label)}')" class="text-xs text-zinc-600 hover:text-red-400 transition-colors px-2 py-1 rounded hover:bg-zinc-800">Delete</button>
@@ -245,6 +280,10 @@
       });
     }
 
+    function openTenant(key) {
+      window.open('/?apiKey=' + encodeURIComponent(key), '_blank');
+    }
+
     async function revokeKey(id) {
       if (!confirm('Revoke this key? It will stop working immediately.')) return;
       try {
@@ -265,6 +304,77 @@
         });
         await fetchKeys();
       } catch {}
+    }
+
+    // --- Tenant monitoring ---
+    async function fetchTenants() {
+      try {
+        const res = await fetch('/health');
+        if (!res.ok) return;
+        const data = await res.json();
+        renderTenants(data.tenants || []);
+      } catch {}
+    }
+
+    function renderTenants(tenants) {
+      const empty = document.getElementById('tenant-list-empty');
+      const table = document.getElementById('tenant-table');
+      const tbody = document.getElementById('tenant-table-body');
+      const count = document.getElementById('tenant-count');
+
+      if (tenants.length === 0) {
+        empty.classList.remove('hidden');
+        table.classList.add('hidden');
+        count.classList.add('hidden');
+        return;
+      }
+
+      empty.classList.add('hidden');
+      table.classList.remove('hidden');
+      count.classList.remove('hidden');
+      count.textContent = tenants.length + ' online';
+
+      tbody.innerHTML = tenants.map(t => {
+        const key = keys.find(k => k.id === t.tenantId);
+        const label = key ? key.label : t.tenantId.slice(0, 12) + '...';
+
+        let statusDot, statusText;
+        if (t.starting) {
+          statusDot = '<span class="w-1.5 h-1.5 rounded-full bg-amber-500 spinner"></span>';
+          statusText = '<span class="text-amber-400">Starting</span>';
+        } else if (t.running) {
+          statusDot = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>';
+          statusText = '<span class="text-emerald-400">Running</span>';
+        } else {
+          statusDot = '<span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>';
+          statusText = '<span class="text-red-400">Down</span>';
+        }
+
+        const vpn = t.vpn
+          ? `<span title="SOCKS5: ${esc(t.vpn.socksProxy)}">${esc(t.vpn.config)}</span>`
+          : '<span class="text-zinc-600">No VPN</span>';
+
+        const idle = formatIdle(t.idleMinutes);
+
+        return `
+          <tr class="border-b border-zinc-800/50 hover:bg-zinc-900/50 transition-colors">
+            <td class="py-2.5 pr-4 text-sm text-zinc-200">${esc(label)}</td>
+            <td class="py-2.5 pr-4">
+              <span class="inline-flex items-center gap-1.5 text-xs">${statusDot}${statusText}</span>
+            </td>
+            <td class="py-2.5 pr-4 text-xs text-zinc-400 font-mono">${vpn}</td>
+            <td class="py-2.5 text-xs text-zinc-500">${idle}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function formatIdle(minutes) {
+      if (minutes < 1) return '<1m';
+      if (minutes < 60) return minutes + 'm';
+      const h = Math.floor(minutes / 60);
+      const m = minutes % 60;
+      return m > 0 ? h + 'h ' + m + 'm' : h + 'h';
     }
 
     // --- Helpers ---

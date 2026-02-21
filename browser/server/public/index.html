@@ -142,6 +142,11 @@
         </div>
       </div>
       <a href="/vnc" target="_blank" class="text-zinc-400 hover:text-white transition-colors">VNC Fullscreen</a>
+      <div class="w-px h-4 bg-zinc-800"></div>
+      <span id="user-label" class="text-zinc-500 truncate max-w-[150px]"></span>
+      <button onclick="logout()" class="text-zinc-500 hover:text-red-400 transition-colors" title="Sign out">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
+      </button>
     </div>
   </header>
 
@@ -872,6 +877,28 @@ const page = await browser.newPage();</code></pre>
       }
     });
 
+    function logout() {
+      sessionStorage.removeItem('fb-api-key');
+      API_KEY = ''; authParam = ''; authHeader = {};
+      if (sessionPollInterval) clearInterval(sessionPollInterval);
+      document.getElementById('app').classList.add('hidden');
+      document.getElementById('vnc-frame').src = '';
+      document.getElementById('login-screen').classList.remove('hidden');
+      document.getElementById('api-key-input').value = '';
+      document.getElementById('user-label').textContent = '';
+    }
+
+    async function fetchMe() {
+      try {
+        const res = await fetch('/me', { headers: authHeader });
+        if (res.ok) {
+          const data = await res.json();
+          document.getElementById('user-label').textContent = data.label + ' (' + data.keyPrefix + ')';
+          document.getElementById('user-label').title = 'Tenant: ' + data.tenantId;
+        }
+      } catch {}
+    }
+
     // --- Init ---
     function initApp() {
       document.getElementById('app').classList.remove('hidden');
@@ -884,6 +911,7 @@ const page = await browser.newPage();</code></pre>
 
       fetchHealth();
       setInterval(fetchHealth, 5000);
+      fetchMe();
       fetchVpnStatus();
       setInterval(fetchVpnStatus, 10000);
       loadDemos();

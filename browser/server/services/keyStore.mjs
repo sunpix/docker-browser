@@ -57,6 +57,18 @@ export function resolveKey(rawKey) {
 }
 
 /**
+ * Get key info (label, prefix) by raw key.
+ * @param {string} rawKey
+ * @returns {{ label: string, keyPrefix: string } | null}
+ */
+export function getKeyInfo(rawKey) {
+  if (!rawKey || !db) return null;
+  const row = db.prepare('SELECT label, key FROM api_keys WHERE key = ? AND active = 1').get(rawKey);
+  if (!row) return null;
+  return { label: row.label, keyPrefix: row.key.slice(0, 8) + '...' };
+}
+
+/**
  * Create a new API key.
  * @param {string} label - Human-readable name
  * @returns {{ id: string, key: string, label: string, created_at: number }}

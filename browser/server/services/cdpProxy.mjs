@@ -14,7 +14,7 @@ import { createInterceptor } from './cdpInterceptor.mjs';
 import { runScript, DEMO_SCRIPTS } from './scriptRunner.mjs';
 import { getContent, getEnrichedSnapshot } from './contentExtractor.mjs';
 import { getPage, getOrCreateContext, listSessions, destroySession, focusSession, ensureConnection } from './sessionManager.mjs';
-import { initKeyStore, resolveKey, createKey, listKeys, revokeKey, deleteKey } from './keyStore.mjs';
+import { initKeyStore, resolveKey, getKeyInfo, createKey, listKeys, revokeKey, deleteKey } from './keyStore.mjs';
 import { getOrCreateTenant, getTenant, isTenantRunning, getTenantsHealth, switchTenantVpn } from './tenantBrowser.mjs';
 import { listConfigs as listVpnConfigs, listSlots as listVpnSlots } from './vpnManager.mjs';
 import { checkRate } from './rateLimiter.mjs';
@@ -235,6 +235,14 @@ export function startProxy(getHealthInfo) {
     if (!valid) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'Unauthorized. Provide API key via X-API-Key header or ?apiKey= query param.' }));
+    }
+
+    // Current user info
+    if (path === '/me' && req.method === 'GET') {
+      const rawKey = req.headers['x-api-key'] || url.searchParams.get('apiKey');
+      const info = getKeyInfo(rawKey);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ tenantId, label: info?.label || tenantId, keyPrefix: info?.keyPrefix || '' }));
     }
 
     // VNC viewer page — serves a self-contained noVNC page that connects via /vnc/ws

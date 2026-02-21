@@ -81,6 +81,26 @@ export async function runScript(code, timeoutMs = 30000, sessionId = 'default', 
       getContent,
       setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, timeoutMs)),
       clearTimeout,
+      URL,
+      JSON,
+      Object,
+      Array,
+      Map,
+      Set,
+      Date,
+      Math,
+      RegExp,
+      Promise,
+      parseInt,
+      parseFloat,
+      isNaN,
+      isFinite,
+      encodeURIComponent,
+      decodeURIComponent,
+      encodeURI,
+      decodeURI,
+      btoa,
+      atob,
     };
     const vmContext = vm.createContext(sandbox, {
       codeGeneration: { strings: false, wasm: false },
@@ -224,5 +244,93 @@ await page.keyboard.press('Enter');
 await page.waitForTimeout(2000);
 console.log('Search results page:', await page.title());
 console.log('Check the VNC viewer to see the results!');`,
+  },
+  {
+    name: 'Read Article',
+    description: 'Extract a news article as clean markdown using page.getContent()',
+    code: `await page.goto('https://en.wikipedia.org/wiki/Web_scraping');
+await page.waitForTimeout(1000);
+const { title, content, url } = await page.getContent({ format: 'markdown', scope: 'article' });
+console.log('Title:', title);
+console.log('URL:', url);
+console.log('');
+console.log(content.substring(0, 1500));
+console.log('...');
+console.log('');
+console.log('Total length:', content.length, 'chars');`,
+  },
+  {
+    name: 'Compare Formats',
+    description: 'Show the same page in markdown, HTML, and JSON formats',
+    code: `await page.goto('https://example.com');
+await page.waitForTimeout(500);
+
+const md = await page.getContent({ format: 'markdown' });
+console.log('=== MARKDOWN (' + md.content.length + ' chars) ===');
+console.log(md.content);
+console.log('');
+
+const html = await page.getContent({ format: 'html' });
+console.log('=== HTML (' + html.content.length + ' chars) ===');
+console.log(html.content.substring(0, 500));
+console.log('...');
+console.log('');
+
+const json = await page.getContent({ format: 'json' });
+const parsed = JSON.parse(json.content);
+console.log('=== JSON keys ===');
+console.log(Object.keys(parsed).join(', '));
+console.log('Title:', parsed.title);
+console.log('Excerpt:', parsed.excerpt);`,
+  },
+  {
+    name: 'Link Discovery',
+    description: 'Extract and categorize all links from a page',
+    code: `await page.goto('https://news.ycombinator.com');
+await page.waitForTimeout(1000);
+const { content } = await page.getContent({ format: 'links' });
+const links = JSON.parse(content);
+console.log('Page:', links.title);
+console.log('Found', links.links.length, 'unique links');
+console.log('');
+
+// Group by domain
+const domains = {};
+for (const link of links.links) {
+  try {
+    const host = new URL(link.url).hostname;
+    domains[host] = (domains[host] || 0) + 1;
+  } catch {}
+}
+const sorted = Object.entries(domains).sort((a, b) => b[1] - a[1]).slice(0, 10);
+console.log('Top 10 domains:');
+sorted.forEach(([domain, count]) => {
+  console.log('  ' + count + 'x ' + domain);
+});
+
+console.log('');
+console.log('External links:');
+links.links
+  .filter(l => !l.url.includes('ycombinator.com'))
+  .slice(0, 15)
+  .forEach((l, i) => {
+    const label = l.title || '(no title)';
+    console.log((i + 1) + '. ' + label.substring(0, 60));
+    console.log('   ' + l.url);
+  });`,
+  },
+  {
+    name: 'Search & Extract',
+    description: 'Search DuckDuckGo and extract results as markdown',
+    code: `await page.goto('https://duckduckgo.com');
+await page.waitForTimeout(1000);
+await page.fill('[name="q"]', 'latest javascript frameworks 2025');
+await page.keyboard.press('Enter');
+await page.waitForTimeout(3000);
+console.log('Search:', await page.title());
+console.log('');
+
+const { content } = await page.getContent({ format: 'markdown', scope: 'full' });
+console.log(content.substring(0, 2000));`,
   },
 ];

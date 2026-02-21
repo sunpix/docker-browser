@@ -12,6 +12,28 @@ import { applyToContext as applyCookieConsent } from './cookieConsent.mjs';
 import { saveSessionState, loadSessionState, deleteSessionState, deleteExpiredSessions } from './sessionStore.mjs';
 
 /**
+ * Stealth init script — injected into every new BrowserContext before any page JS.
+ * Only includes patches that cannot be detected by fingerprinting tools.
+ *
+ * NOTE: chrome.runtime patching is intentionally NOT done here — CreepJS detects
+ * any JS-level function patching (plain functions, Proxy-wrapped toString, etc.)
+ * through side-channel analysis. A missing chrome.runtime is less suspicious
+ * than a detected stealth patch. The proper fix would be a browser extension
+ * that provides a real native chrome.runtime to page contexts.
+ */
+const STEALTH_INIT_SCRIPT = `
+(function() {
+  // Prevent CDP-injected properties from leaking on document
+  const keys = Object.keys(document);
+  for (const key of keys) {
+    if (/^cdc_|^\\$cdc_|^\\$chrome_/.test(key)) {
+      try { delete document[key]; } catch {}
+    }
+  }
+})();
+`;
+
+/**
  * Per-tenant raw CDP WebSocket connections for NTP interception.
  * Playwright's CDPSession doesn't expose session multiplexing, so we
  * use a direct WebSocket to intercept new targets before they load.
@@ -281,6 +303,7 @@ export async function getOrCreateContext(tenantId, sessionId = 'default', opts =
   }
 
   const context = await browser.newContext(contextOpts);
+  await context.addInitScript(STEALTH_INIT_SCRIPT);
   await applyCookieConsent(context);
   const browserContextId = extractBrowserContextId(context);
 
