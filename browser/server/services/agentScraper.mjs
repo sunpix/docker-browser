@@ -558,7 +558,8 @@ async function executeAgentAction(page, toolName, args, refMap, browser, task) {
 
     case 'spawn': {
       if (!browser) throw new Error('No browser available for sub-agent spawning');
-      const results = await runSubAgents(browser, args.urls, args.schema, args.prompt, MAX_SUB_AGENTS, task);
+      const parentContext = page.context();
+      const results = await runSubAgents(parentContext, args.urls, args.schema, args.prompt, MAX_SUB_AGENTS, task);
       return { result: results };
     }
 
@@ -618,7 +619,7 @@ async function askAgentLlm(snapshot, systemPrompt, history, tools) {
  * Run a single sub-agent on a URL.
  * Creates its own page, navigates, runs the extraction loop, returns result.
  */
-async function runSubAgent(browser, url, schema, prompt, parentTask, agentId) {
+async function runSubAgent(context, url, schema, prompt, parentTask, agentId) {
   const events = parentTask?.events || [];
   const startTime = Date.now();
 
@@ -640,7 +641,6 @@ async function runSubAgent(browser, url, schema, prompt, parentTask, agentId) {
 
   emit({ type: 'sub_start', url });
 
-  const context = browser.contexts()[0];
   if (!context) throw new Error('No browser context available');
 
   let page = null;
@@ -755,7 +755,7 @@ async function runSubAgent(browser, url, schema, prompt, parentTask, agentId) {
 /**
  * Run multiple sub-agents in parallel with concurrency limit.
  */
-async function runSubAgents(browser, urls, schema, prompt, concurrency = MAX_SUB_AGENTS, parentTask = null) {
+async function runSubAgents(context, urls, schema, prompt, concurrency = MAX_SUB_AGENTS, parentTask = null) {
   const results = new Array(urls.length).fill(null);
   let index = 0;
 
@@ -765,7 +765,7 @@ async function runSubAgents(browser, urls, schema, prompt, concurrency = MAX_SUB
       const i = index++;
       const agentId = `sub:${i}`;
       console.log(`[Agent/Sub] Starting sub-agent ${i + 1}/${urls.length}: ${urls[i]}`);
-      results[i] = await runSubAgent(browser, urls[i], schema, prompt, parentTask, agentId);
+      results[i] = await runSubAgent(context, urls[i], schema, prompt, parentTask, agentId);
       console.log(`[Agent/Sub] Finished sub-agent ${i + 1}/${urls.length}: ${results[i].error ? 'ERROR' : 'OK'}`);
     }
   }

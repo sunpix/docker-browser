@@ -13,9 +13,10 @@ import { getOrCreateContext } from './sessionManager.mjs';
  * @param {string} code - JavaScript code to execute
  * @param {number} timeoutMs - Max execution time (default 30s)
  * @param {string} [sessionId='default'] - Session to run in
+ * @param {string} tenantId - Tenant identifier
  * @returns {{ output: string[], error: string|null, duration: number }}
  */
-export async function runScript(code, timeoutMs = 30000, sessionId = 'default') {
+export async function runScript(code, timeoutMs = 30000, sessionId = 'default', tenantId) {
   const output = [];
   const startTime = Date.now();
   let page = null;
@@ -26,7 +27,7 @@ export async function runScript(code, timeoutMs = 30000, sessionId = 'default') 
   };
 
   try {
-    const { context } = await getOrCreateContext(sessionId);
+    const { context } = await getOrCreateContext(tenantId, sessionId);
 
     // Create a new page for this script execution
     page = await context.newPage();

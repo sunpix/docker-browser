@@ -2,23 +2,25 @@
  * CDP WebSocket Interceptor
  * Sits between the client WebSocket and the browser's CDP WebSocket.
  * Intercepts "FrontBrowser.*" methods, handles them server-side,
+ * filters CDP Target domain events/responses per tenant,
  * and forwards all standard CDP traffic transparently.
  */
 
 import { WebSocket, WebSocketServer } from 'ws';
 import { getContent } from './contentExtractor.mjs';
+import { getTenantContextIds, isTenantContext, registerContext } from './sessionManager.mjs';
 
 const INTERNAL_TIMEOUT_MS = 15000;
 
 /**
  * Create a CDP interceptor that handles WebSocket upgrades.
  * @param {() => string} getBrowserWsBase - returns the browser's CDP base URL (e.g. ws://127.0.0.1:9222)
- * @returns {{ handleUpgrade: (req, socket, head) => void }}
+ * @returns {{ handleUpgrade: (req, socket, head, tenantId) => void }}
  */
 export function createInterceptor(getBrowserWsBase) {
   const wss = new WebSocketServer({ noServer: true });
 
-  function handleUpgrade(req, socket, head) {
+  function handleUpgrade(req, socket, head, tenantId) {
     const base = getBrowserWsBase();
     // Forward the client's request path to the browser (e.g. /devtools/browser/UUID)
     const reqPath = req.url.replace(/\?.*$/, ''); // strip query params (apiKey etc.)
@@ -39,7 +41,7 @@ export function createInterceptor(getBrowserWsBase) {
       browserWs.removeListener('error', onBrowserError);
       // Browser connected — complete the client upgrade handshake
       wss.handleUpgrade(req, socket, head, (clientWs) => {
-        wireUp(clientWs, browserWs);
+        wireUp(clientWs, browserWs, tenantId);
       });
     });
   }
@@ -48,9 +50,10 @@ export function createInterceptor(getBrowserWsBase) {
 }
 
 /**
- * Wire up bidirectional message forwarding with FrontBrowser.* interception.
+ * Wire up bidirectional message forwarding with FrontBrowser.* interception
+ * and per-tenant Target domain filtering.
  */
-function wireUp(clientWs, browserWs) {
+function wireUp(clientWs, browserWs, tenantId) {
   // Track pending internal CDP requests (sent by us to browser on behalf of FrontBrowser.* handlers)
   const pendingInternal = new Map(); // id → { resolve, reject, timer }
   let nextInternalId = -1;
@@ -58,7 +61,13 @@ function wireUp(clientWs, browserWs) {
   const send = (method, params, sessionId) =>
     sendCdpCommand(browserWs, method, params, sessionId, pendingInternal, nextId);
 
-  // Client → Browser (with interception)
+  // Per-connection state for tenant filtering
+  /** @type {Map<string, string>} targetId → browserContextId */
+  const targetOwnership = new Map();
+  /** @type {Map<number, string>} requestId → methodName — requests needing response filtering */
+  const pendingTargetRequests = new Map();
+
+  // Client → Browser (with interception + tenant filtering)
   clientWs.on('message', async (data, isBinary) => {
     const str = isBinary ? data : data.toString();
     let msg;
@@ -70,6 +79,7 @@ function wireUp(clientWs, browserWs) {
       return;
     }
 
+    // FrontBrowser.* custom methods
     if (msg.method && msg.method.startsWith('FrontBrowser.')) {
       try {
         const result = await handleCustomMethod(msg, send);
@@ -81,20 +91,21 @@ function wireUp(clientWs, browserWs) {
         if (msg.sessionId) resp.sessionId = msg.sessionId;
         clientWs.send(JSON.stringify(resp));
       }
-    } else {
-      // Standard CDP — forward to browser preserving frame type
-      if (browserWs.readyState === WebSocket.OPEN) browserWs.send(data, { binary: isBinary });
-    }
-  });
-
-  // Browser → Client (filter out internal responses)
-  browserWs.on('message', (data, isBinary) => {
-    // Fast path: no pending internal requests → forward raw without parsing
-    if (pendingInternal.size === 0) {
-      if (clientWs.readyState === WebSocket.OPEN) clientWs.send(data, { binary: isBinary });
       return;
     }
 
+    // Tenant-aware Target domain filtering on outgoing requests
+    if (tenantId && msg.method) {
+      const filtered = filterOutgoingMessage(msg, tenantId, pendingTargetRequests, clientWs);
+      if (filtered === false) return; // message was blocked or handled
+    }
+
+    // Standard CDP — forward to browser preserving frame type
+    if (browserWs.readyState === WebSocket.OPEN) browserWs.send(data, { binary: isBinary });
+  });
+
+  // Browser → Client (filter out internal responses + tenant filtering)
+  browserWs.on('message', (data, isBinary) => {
     const str = isBinary ? data : data.toString();
     let msg;
     try {
@@ -104,6 +115,7 @@ function wireUp(clientWs, browserWs) {
       return;
     }
 
+    // Handle internal responses
     if (msg.id !== undefined && pendingInternal.has(msg.id)) {
       const pending = pendingInternal.get(msg.id);
       pendingInternal.delete(msg.id);
@@ -113,9 +125,25 @@ function wireUp(clientWs, browserWs) {
       } else {
         pending.resolve(msg.result);
       }
-    } else {
-      if (clientWs.readyState === WebSocket.OPEN) clientWs.send(data, { binary: isBinary });
+      return;
     }
+
+    // Filter responses to pending Target domain requests
+    if (tenantId && msg.id !== undefined && pendingTargetRequests.has(msg.id)) {
+      const method = pendingTargetRequests.get(msg.id);
+      pendingTargetRequests.delete(msg.id);
+      const filtered = filterResponse(msg, method, tenantId, targetOwnership);
+      if (clientWs.readyState === WebSocket.OPEN) clientWs.send(JSON.stringify(filtered));
+      return;
+    }
+
+    // Filter Target domain events
+    if (tenantId && msg.method) {
+      const shouldForward = filterIncomingEvent(msg, tenantId, targetOwnership);
+      if (!shouldForward) return;
+    }
+
+    if (clientWs.readyState === WebSocket.OPEN) clientWs.send(data, { binary: isBinary });
   });
 
   // Cleanup on close
@@ -126,6 +154,8 @@ function wireUp(clientWs, browserWs) {
       p.reject(new Error('Client disconnected'));
     }
     pendingInternal.clear();
+    targetOwnership.clear();
+    pendingTargetRequests.clear();
   });
 
   browserWs.on('close', () => {
@@ -134,6 +164,142 @@ function wireUp(clientWs, browserWs) {
 
   clientWs.on('error', () => browserWs.close());
   browserWs.on('error', () => clientWs.close());
+}
+
+/**
+ * Filter outgoing (client → browser) Target domain messages.
+ * Returns false if the message was blocked/handled, true to forward normally.
+ */
+function filterOutgoingMessage(msg, tenantId, pendingTargetRequests, clientWs) {
+  switch (msg.method) {
+    case 'Target.getTargets':
+    case 'Target.getBrowserContexts':
+      // Mark for response filtering
+      if (msg.id !== undefined) pendingTargetRequests.set(msg.id, msg.method);
+      return true;
+
+    case 'Target.createBrowserContext':
+      // Mark for response filtering (we need to register the new context)
+      if (msg.id !== undefined) pendingTargetRequests.set(msg.id, msg.method);
+      return true;
+
+    case 'Target.disposeBrowserContext': {
+      // Validate ownership
+      const ctxId = msg.params?.browserContextId;
+      if (ctxId && !isTenantContext(tenantId, ctxId)) {
+        // Reject — not this tenant's context
+        if (msg.id !== undefined) {
+          clientWs.send(JSON.stringify({
+            id: msg.id,
+            error: { code: -32000, message: 'Access denied: browser context does not belong to this tenant' },
+          }));
+        }
+        return false;
+      }
+      return true;
+    }
+
+    case 'Target.attachToTarget': {
+      // We could validate targetId ownership here, but target discovery
+      // is already filtered, so this is defense-in-depth.
+      // Let it through — the browser will handle invalid targetIds.
+      return true;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Filter responses to Target domain requests.
+ */
+function filterResponse(msg, method, tenantId, targetOwnership) {
+  if (msg.error) return msg; // pass through errors
+
+  switch (method) {
+    case 'Target.getTargets': {
+      if (msg.result?.targetInfos) {
+        const tenantCtxIds = getTenantContextIds(tenantId);
+        msg.result.targetInfos = msg.result.targetInfos.filter(info => {
+          // Always include the browser target itself
+          if (info.type === 'browser') return true;
+          // Include targets whose browserContextId belongs to this tenant
+          if (info.browserContextId && tenantCtxIds.has(info.browserContextId)) {
+            targetOwnership.set(info.targetId, info.browserContextId);
+            return true;
+          }
+          return false;
+        });
+      }
+      break;
+    }
+
+    case 'Target.getBrowserContexts': {
+      if (msg.result?.browserContextIds) {
+        const tenantCtxIds = getTenantContextIds(tenantId);
+        msg.result.browserContextIds = msg.result.browserContextIds.filter(id =>
+          tenantCtxIds.has(id)
+        );
+      }
+      break;
+    }
+
+    case 'Target.createBrowserContext': {
+      // Register the newly created context for this tenant
+      const newCtxId = msg.result?.browserContextId;
+      if (newCtxId) {
+        registerContext(tenantId, newCtxId);
+      }
+      break;
+    }
+  }
+
+  return msg;
+}
+
+/**
+ * Filter incoming (browser → client) Target domain events.
+ * Returns true if the event should be forwarded, false to suppress.
+ */
+function filterIncomingEvent(msg, tenantId, targetOwnership) {
+  switch (msg.method) {
+    case 'Target.targetCreated':
+    case 'Target.targetInfoChanged': {
+      const info = msg.params?.targetInfo;
+      if (!info) return true;
+      // Always forward browser-type targets
+      if (info.type === 'browser') return true;
+      // Check if target's context belongs to this tenant
+      if (info.browserContextId && isTenantContext(tenantId, info.browserContextId)) {
+        targetOwnership.set(info.targetId, info.browserContextId);
+        return true;
+      }
+      return false;
+    }
+
+    case 'Target.targetDestroyed': {
+      const targetId = msg.params?.targetId;
+      if (!targetId) return true;
+      // Only forward if this target was in our ownership cache
+      if (targetOwnership.has(targetId)) {
+        targetOwnership.delete(targetId);
+        return true;
+      }
+      return false;
+    }
+
+    case 'Target.targetCrashed': {
+      const targetId = msg.params?.targetId;
+      if (!targetId) return true;
+      if (targetOwnership.has(targetId)) {
+        targetOwnership.delete(targetId);
+        return true;
+      }
+      return false;
+    }
+  }
+
+  return true;
 }
 
 /**

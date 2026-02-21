@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FrontBrowser — Admin</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .spinner { animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body class="bg-zinc-950 text-zinc-100 font-sans antialiased min-h-screen">
+
+  <!-- Login screen -->
+  <div id="login-screen" class="flex items-center justify-center min-h-screen">
+    <div class="w-full max-w-sm px-6">
+      <div class="text-center mb-8">
+        <h1 class="text-lg font-semibold tracking-tight">FrontBrowser <span class="text-zinc-500 font-normal">Admin</span></h1>
+        <p class="text-sm text-zinc-500 mt-1">Enter admin key to manage API keys</p>
+      </div>
+      <div class="space-y-3">
+        <input id="admin-key-input" type="password" placeholder="Admin key"
+          class="w-full bg-zinc-900 border border-zinc-800 text-zinc-200 text-sm rounded-lg px-4 py-2.5 focus:outline-none focus:ring-1 focus:ring-zinc-600"
+          onkeydown="if(event.key==='Enter') login()">
+        <button onclick="login()" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium py-2.5 rounded-lg transition-colors">
+          Sign in
+        </button>
+        <p id="login-error" class="text-red-400 text-xs text-center hidden">Invalid admin key</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin panel (hidden until login) -->
+  <div id="admin-panel" class="hidden max-w-3xl mx-auto px-6 py-8">
+    <!-- Header -->
+    <div class="flex items-center justify-between mb-8">
+      <div>
+        <h1 class="text-lg font-semibold tracking-tight">FrontBrowser <span class="text-zinc-500 font-normal">Admin</span></h1>
+        <p class="text-sm text-zinc-500 mt-0.5">Manage tenant API keys</p>
+      </div>
+      <button onclick="logout()" class="text-xs text-zinc-500 hover:text-zinc-300 transition-colors">Sign out</button>
+    </div>
+
+    <!-- Create key -->
+    <div class="mb-6 flex gap-2">
+      <input id="new-key-label" type="text" placeholder="Key label (e.g. production, staging, acme-corp)"
+        class="flex-1 bg-zinc-900 border border-zinc-800 text-zinc-200 text-sm rounded-lg px-4 py-2 focus:outline-none focus:ring-1 focus:ring-zinc-600"
+        onkeydown="if(event.key==='Enter') createKey()">
+      <button onclick="createKey()" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors whitespace-nowrap">
+        Create key
+      </button>
+    </div>
+
+    <!-- New key reveal -->
+    <div id="new-key-reveal" class="hidden mb-6 bg-emerald-500/5 border border-emerald-500/20 rounded-lg p-4">
+      <div class="flex items-center justify-between mb-2">
+        <span class="text-xs font-medium text-emerald-400">New API key created — copy it now, it won't be shown again</span>
+        <button onclick="hideKeyReveal()" class="text-zinc-500 hover:text-zinc-300 transition-colors">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="flex items-center gap-2">
+        <code id="new-key-value" class="flex-1 bg-zinc-950 text-emerald-300 text-sm font-mono px-3 py-2 rounded border border-zinc-800 select-all break-all"></code>
+        <button onclick="copyKey(this)" class="bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-medium px-3 py-2 rounded-lg transition-colors whitespace-nowrap">
+          Copy
+        </button>
+      </div>
+    </div>
+
+    <!-- Key list -->
+    <div id="key-list-loading" class="text-center py-12">
+      <svg class="spinner inline w-5 h-5 text-zinc-600" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+    </div>
+
+    <div id="key-list-empty" class="hidden text-center py-12">
+      <div class="text-zinc-600 text-sm">No API keys yet</div>
+      <div class="text-zinc-700 text-xs mt-1">Create your first API key to get started</div>
+    </div>
+
+    <table id="key-table" class="hidden w-full">
+      <thead>
+        <tr class="border-b border-zinc-800 text-xs text-zinc-500 uppercase tracking-wider">
+          <th class="text-left py-2 pr-4 font-medium">Label</th>
+          <th class="text-left py-2 pr-4 font-medium">Key</th>
+          <th class="text-left py-2 pr-4 font-medium">Status</th>
+          <th class="text-left py-2 pr-4 font-medium">Created</th>
+          <th class="text-right py-2 font-medium">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="key-table-body">
+      </tbody>
+    </table>
+  </div>
+
+  <script>
+    let adminKey = sessionStorage.getItem('fb-admin-key') || '';
+    let keys = [];
+    let refreshInterval = null;
+
+    function authHeaders() {
+      return { 'X-API-Key': adminKey, 'Content-Type': 'application/json' };
+    }
+
+    // --- Login / Logout ---
+    async function login() {
+      const input = document.getElementById('admin-key-input');
+      const key = input.value.trim();
+      if (!key) return;
+
+      // Test the key
+      try {
+        const res = await fetch('/admin/keys', { headers: { 'X-API-Key': key } });
+        if (!res.ok) throw new Error();
+        adminKey = key;
+        sessionStorage.setItem('fb-admin-key', key);
+        showAdmin();
+      } catch {
+        document.getElementById('login-error').classList.remove('hidden');
+        input.select();
+      }
+    }
+
+    function logout() {
+      adminKey = '';
+      sessionStorage.removeItem('fb-admin-key');
+      if (refreshInterval) { clearInterval(refreshInterval); refreshInterval = null; }
+      document.getElementById('admin-panel').classList.add('hidden');
+      document.getElementById('login-screen').classList.remove('hidden');
+      document.getElementById('admin-key-input').value = '';
+      document.getElementById('login-error').classList.add('hidden');
+    }
+
+    async function showAdmin() {
+      document.getElementById('login-screen').classList.add('hidden');
+      document.getElementById('admin-panel').classList.remove('hidden');
+      await fetchKeys();
+      refreshInterval = setInterval(fetchKeys, 5000);
+    }
+
+    // --- Key CRUD ---
+    async function fetchKeys() {
+      try {
+        const res = await fetch('/admin/keys', { headers: authHeaders() });
+        if (res.status === 401) { logout(); return; }
+        if (!res.ok) return;
+        keys = await res.json();
+        renderKeys();
+      } catch {}
+    }
+
+    function renderKeys() {
+      const loading = document.getElementById('key-list-loading');
+      const empty = document.getElementById('key-list-empty');
+      const table = document.getElementById('key-table');
+      const tbody = document.getElementById('key-table-body');
+
+      loading.classList.add('hidden');
+
+      if (keys.length === 0) {
+        empty.classList.remove('hidden');
+        table.classList.add('hidden');
+        return;
+      }
+
+      empty.classList.add('hidden');
+      table.classList.remove('hidden');
+
+      tbody.innerHTML = keys.map(k => `
+        <tr class="border-b border-zinc-800/50 hover:bg-zinc-900/50 transition-colors">
+          <td class="py-2.5 pr-4 text-sm text-zinc-200">${esc(k.label)}</td>
+          <td class="py-2.5 pr-4 text-sm font-mono text-zinc-500">
+            <span class="inline-flex items-center gap-1.5">
+              ${esc(k.keyPrefix)}
+              <button onclick="copyFullKey(this, '${esc(k.key)}')" class="text-zinc-600 hover:text-zinc-300 transition-colors" title="Copy full key"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg></button>
+            </span>
+          </td>
+          <td class="py-2.5 pr-4">
+            ${k.active
+              ? '<span class="inline-flex items-center gap-1 text-xs text-emerald-400"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Active</span>'
+              : '<span class="inline-flex items-center gap-1 text-xs text-zinc-500"><span class="w-1.5 h-1.5 rounded-full bg-zinc-600"></span>Revoked</span>'
+            }
+          </td>
+          <td class="py-2.5 pr-4 text-xs text-zinc-500">${formatDate(k.created_at)}</td>
+          <td class="py-2.5 text-right">
+            <div class="flex items-center justify-end gap-1">
+              ${k.active
+                ? `<button onclick="revokeKey('${esc(k.id)}')" class="text-xs text-zinc-500 hover:text-amber-400 transition-colors px-2 py-1 rounded hover:bg-zinc-800">Revoke</button>`
+                : ''
+              }
+              <button onclick="deleteKey('${esc(k.id)}', '${esc(k.label)}')" class="text-xs text-zinc-600 hover:text-red-400 transition-colors px-2 py-1 rounded hover:bg-zinc-800">Delete</button>
+            </div>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    async function createKey() {
+      const input = document.getElementById('new-key-label');
+      const label = input.value.trim();
+      if (!label) { input.focus(); return; }
+
+      try {
+        const res = await fetch('/admin/keys', {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({ label }),
+        });
+        if (!res.ok) {
+          const err = await res.json();
+          alert(err.error || 'Failed to create key');
+          return;
+        }
+        const data = await res.json();
+        input.value = '';
+
+        // Show the full key
+        document.getElementById('new-key-value').textContent = data.key;
+        document.getElementById('new-key-reveal').classList.remove('hidden');
+
+        await fetchKeys();
+      } catch (err) {
+        alert('Failed to create key: ' + err.message);
+      }
+    }
+
+    function hideKeyReveal() {
+      document.getElementById('new-key-reveal').classList.add('hidden');
+    }
+
+    function copyKey(btn) {
+      const key = document.getElementById('new-key-value').textContent;
+      navigator.clipboard.writeText(key).then(() => {
+        const orig = btn.textContent;
+        btn.textContent = 'Copied!';
+        setTimeout(() => btn.textContent = orig, 1500);
+      });
+    }
+
+    function copyFullKey(btn, key) {
+      navigator.clipboard.writeText(key).then(() => {
+        const svg = btn.innerHTML;
+        btn.innerHTML = '<span class="text-xs text-emerald-400">Copied!</span>';
+        setTimeout(() => btn.innerHTML = svg, 1500);
+      });
+    }
+
+    async function revokeKey(id) {
+      if (!confirm('Revoke this key? It will stop working immediately.')) return;
+      try {
+        await fetch('/admin/keys/' + encodeURIComponent(id), {
+          method: 'DELETE',
+          headers: authHeaders(),
+        });
+        await fetchKeys();
+      } catch {}
+    }
+
+    async function deleteKey(id, label) {
+      if (!confirm('Permanently delete key "' + label + '"? This cannot be undone.')) return;
+      try {
+        await fetch('/admin/keys/' + encodeURIComponent(id) + '?permanent=true', {
+          method: 'DELETE',
+          headers: authHeaders(),
+        });
+        await fetchKeys();
+      } catch {}
+    }
+
+    // --- Helpers ---
+    function esc(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function formatDate(ts) {
+      if (!ts) return '-';
+      const d = new Date(ts);
+      return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    }
+
+    // --- Init ---
+    if (adminKey) {
+      showAdmin();
+    }
+  </script>
+</body>
+</html>

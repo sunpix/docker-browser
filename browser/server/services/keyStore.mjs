@@ -36,16 +36,11 @@ export function initKeyStore() {
     )
   `);
 
-  // Seed from API_KEY env var if table is empty (backward compat)
-  const count = db.prepare('SELECT COUNT(*) AS cnt FROM api_keys').get().cnt;
-  if (count === 0 && process.env.API_KEY) {
-    const id = generateId();
-    db.prepare('INSERT INTO api_keys (id, key, label, created_at, active) VALUES (?, ?, ?, ?, 1)')
-      .run(id, process.env.API_KEY, 'default', Date.now());
-    console.log('[KeyStore] Seeded default key from API_KEY env var');
-  }
-
   rebuildCache();
+
+  if (cache.size === 0) {
+    console.log('[KeyStore] No API keys found. Create keys via the /admin page.');
+  }
   console.log(`[KeyStore] Initialized (${cache.size} active key(s))`);
 }
 
@@ -85,6 +80,7 @@ export function listKeys() {
   const rows = db.prepare('SELECT id, key, label, created_at, active FROM api_keys ORDER BY created_at').all();
   return rows.map(row => ({
     id: row.id,
+    key: row.key,
     label: row.label,
     keyPrefix: row.key.slice(0, 8) + '...',
     created_at: row.created_at,

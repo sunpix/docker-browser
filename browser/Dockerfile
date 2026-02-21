@@ -17,6 +17,7 @@ RUN apt update && apt install -y \
     x11vnc xvfb openbox \
     websockify novnc autocutsel \
     xdotool xautomation wmctrl \
+    python3 make g++ \
     && apt clean && rm -rf /var/lib/apt/lists/*
 
 RUN curl -fsS https://dl.brave.com/install.sh | sh

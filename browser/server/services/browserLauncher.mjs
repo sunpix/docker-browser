@@ -5,7 +5,7 @@
  */
 
 import { spawn } from 'child_process';
-import { readdirSync, existsSync, rmSync } from 'fs';
+import { readdirSync, existsSync, rmSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { join } from 'path';
 
 const BRAVE_PATH = '/usr/bin/brave-browser';
@@ -64,8 +64,20 @@ function getBrowserArgs() {
     // Anti-detection
     '--exclude-switches=enable-automation',
 
-    // Disable noisy features
-    '--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,CalculateNativeWinOcclusion,InterestFeedContentSuggestions,CertificateTransparencyComponentUpdater,AutofillServerCommunication,PrivacySandboxSettings4,VizDisplayCompositor',
+    // Disable Brave bloat
+    '--disable-brave-rewards',
+    '--disable-brave-wallet',
+    '--disable-brave-news',
+    '--disable-ai-chat',          // Leo AI
+    '--disable-brave-vpn',
+    '--disable-brave-wayback-machine',
+    '--disable-ntp-sponsored-images',
+
+    // Clean start page (about:blank)
+    '--homepage=about:blank',
+
+    // Disable noisy Chromium features
+    '--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,CalculateNativeWinOcclusion,InterestFeedContentSuggestions,CertificateTransparencyComponentUpdater,AutofillServerCommunication,PrivacySandboxSettings4,VizDisplayCompositor,BraveRewards,BraveWallet,BraveVPN,BraveAIChat,BraveNews,BraveNTPSponsoredImages',
     // Note: --disable-component-extensions-with-background-pages is intentionally
     // NOT used here as it disables Brave Shields (ad blocker).
     '--disable-background-networking',
@@ -100,6 +112,82 @@ function cleanStaleLocks() {
 }
 
 /**
+ * Patch Brave preferences to disable bloat features before launch.
+ */
+function patchPreferences() {
+  const prefsPath = join(USER_DATA_DIR, 'Default', 'Preferences');
+  const localStatePath = join(USER_DATA_DIR, 'Local State');
+
+  // Ensure Default profile dir exists
+  mkdirSync(join(USER_DATA_DIR, 'Default'), { recursive: true });
+
+  // Patch Default/Preferences
+  let prefs = {};
+  try { prefs = JSON.parse(readFileSync(prefsPath, 'utf8')); } catch { /* fresh profile */ }
+
+  // Disable Brave Rewards
+  prefs.brave = prefs.brave || {};
+  prefs.brave.rewards = prefs.brave.rewards || {};
+  prefs.brave.rewards.show_brave_rewards_button_in_location_bar = false;
+  prefs.brave.rewards.inline_tip_buttons_enabled = false;
+  prefs.brave.enable_rewards = false;
+
+  // Disable Brave Wallet
+  prefs.brave.wallet = prefs.brave.wallet || {};
+  prefs.brave.wallet.default_wallet2 = 0; // 0 = None
+  prefs.brave.wallet.show_wallet_icon_on_toolbar = false;
+
+  // Disable Brave News
+  prefs.brave.today = prefs.brave.today || {};
+  prefs.brave.today.opted_in = false;
+  prefs.brave.today.show_on_ntp = false;
+
+  // Disable Leo AI chat
+  prefs.brave.ai_chat = { enabled: false, show_toolbar_button: false };
+
+  // Disable Brave VPN
+  prefs.brave.brave_vpn = { show_button: false };
+
+  // Clean new tab page: no sponsored images, no stats, no rewards widget
+  prefs.brave.new_tab_page = {
+    hide_all_widgets: true,
+    show_background_image: false,
+    show_branded_background_image: false,
+    show_clock: true,
+    show_stats: false,
+    show_rewards: false,
+    show_together: false,
+    show_brave_talk: false,
+    show_gemini: false,
+    show_binance: false,
+    show_cryptodotcom: false,
+    show_ftx: false,
+  };
+
+  // Set homepage to about:blank
+  prefs.homepage = 'about:blank';
+  prefs.homepage_is_newtabpage = false;
+  prefs.session = prefs.session || {};
+  prefs.session.restore_on_startup = 4; // 4 = open URLs
+  prefs.session.startup_urls = ['about:blank'];
+
+  // Disable Brave wayback machine
+  prefs.brave.wayback_machine_enabled = false;
+
+  writeFileSync(prefsPath, JSON.stringify(prefs));
+  console.log('Patched Brave preferences (disabled rewards, wallet, news, leo, vpn, ntp bloat)');
+
+  // Patch Local State for features that live there
+  let localState = {};
+  try { localState = JSON.parse(readFileSync(localStatePath, 'utf8')); } catch { /* fresh */ }
+
+  localState.browser = localState.browser || {};
+  localState.browser.enabled_labs_experiments = localState.browser.enabled_labs_experiments || [];
+
+  writeFileSync(localStatePath, JSON.stringify(localState));
+}
+
+/**
  * Launch the browser and return a promise that resolves when CDP is ready.
  */
 export async function launchBrowser() {
@@ -109,6 +197,7 @@ export async function launchBrowser() {
   }
 
   cleanStaleLocks();
+  patchPreferences();
 
   const args = getBrowserArgs();
   console.log(`Launching Brave browser with CDP on port ${CDP_PORT}...`);

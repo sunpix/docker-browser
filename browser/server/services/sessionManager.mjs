@@ -7,6 +7,7 @@
 
 import { chromium } from 'playwright-core';
 import { getCdpPort } from './browserLauncher.mjs';
+import { applyToContext as applyCookieConsent } from './cookieConsent.mjs';
 
 /**
  * Sessions map key: `${tenantId}:${sessionId}`
@@ -159,10 +160,8 @@ export async function getOrCreateContext(tenantId, sessionId = 'default') {
   }
 
   const browser = await ensureConnection();
-
-  // Always create a new isolated context for tenant isolation
-  // viewport: null disables Playwright's viewport emulation so pages use the full browser window
   const context = await browser.newContext({ viewport: null });
+  await applyCookieConsent(context);
   const browserContextId = extractBrowserContextId(context);
 
   const session = {
@@ -223,7 +222,6 @@ export async function focusSession(tenantId, sessionId) {
  * @returns {Promise<boolean>}
  */
 export async function destroySession(tenantId, sessionId) {
-  if (sessionId === 'default') return false;
   const key = internalKey(tenantId, sessionId);
   const session = sessions.get(key);
   if (!session) return false;
@@ -276,7 +274,6 @@ export function startCleanup(ttlMs) {
   cleanupInterval = setInterval(async () => {
     const now = Date.now();
     for (const [key, session] of sessions) {
-      if (session.id === 'default') continue;
       if (now - session.lastAccess > ttl) {
         console.log(`[Session] Expiring idle session "${key}"`);
         await destroySession(session.tenantId, session.id);
@@ -302,7 +299,6 @@ export function stopCleanup() {
 export async function disconnectAll() {
   stopCleanup();
   for (const [key, session] of sessions) {
-    if (session.id === 'default') continue;
     try { await session.context.close(); } catch {}
   }
   sessions.clear();

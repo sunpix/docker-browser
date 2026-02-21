@@ -2,6 +2,7 @@
  * CDP Auth Proxy
  * HTTP + WebSocket proxy that validates API key before forwarding to the browser's CDP endpoint.
  * Also serves dashboard, VNC viewer, and script execution.
+ * Supports multi-tenant API key isolation via keyStore.
  */
 
 import http from 'http';
@@ -14,23 +15,40 @@ import { getEnrichedSnapshot } from './agentScraper.mjs';
 import { runAgentTask, createAgentTask, getAgentTask, cancelAgentTask } from './agentScraper.mjs';
 import { getContent } from './contentExtractor.mjs';
 import { getPage, getOrCreateContext, listSessions, destroySession, focusSession } from './sessionManager.mjs';
+import { initKeyStore, resolveKey, createKey, listKeys, revokeKey, deleteKey } from './keyStore.mjs';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const API_KEY = process.env.API_KEY;
 const PROXY_PORT = parseInt(process.env.API_PORT) || 3000;
+const ADMIN_KEY = process.env.ADMIN_KEY;
 
 let server = null;
 let activeConnections = 0;
 
-function validateApiKey(req) {
-  if (!API_KEY) return true;
+/**
+ * Resolve API key from request, returning tenant info.
+ * @param {http.IncomingMessage} req
+ * @returns {{ valid: boolean, tenantId: string | null }}
+ */
+function resolveApiKey(req) {
   const apiKeyFromHeader = req.headers['x-api-key'];
   const url = new URL(req.url, `http://${req.headers.host}`);
   const apiKeyFromQuery = url.searchParams.get('apiKey');
-  return apiKeyFromHeader === API_KEY || apiKeyFromQuery === API_KEY;
+  const rawKey = apiKeyFromHeader || apiKeyFromQuery;
+  return resolveKey(rawKey);
+}
+
+/**
+ * Validate admin key from request.
+ * @param {http.IncomingMessage} req
+ * @returns {boolean}
+ */
+function validateAdminKey(req) {
+  if (!ADMIN_KEY) return false;
+  const key = req.headers['x-api-key'];
+  return key === ADMIN_KEY;
 }
 
 function getCdpTarget() {
@@ -52,6 +70,17 @@ function serveDashboard(req, res) {
   } catch {
     res.writeHead(500, { 'Content-Type': 'text/plain' });
     res.end('Dashboard not available');
+  }
+}
+
+function serveAdminPage(req, res) {
+  try {
+    const html = readFileSync(join(__dirname, '..', 'public', 'admin.html'), 'utf-8');
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(html);
+  } catch {
+    res.writeHead(500, { 'Content-Type': 'text/plain' });
+    res.end('Admin page not available');
   }
 }
 
@@ -126,6 +155,9 @@ function readBody(req) {
  * @param {Function} getHealthInfo - callback returning health/status data
  */
 export function startProxy(getHealthInfo) {
+  // Initialize the key store (SQLite)
+  initKeyStore();
+
   const proxy = httpProxy.createProxyServer({ ws: true, changeOrigin: true });
 
   proxy.on('error', (err, req, res) => {
@@ -157,15 +189,30 @@ export function startProxy(getHealthInfo) {
       return res.end(JSON.stringify(info, null, 2));
     }
 
-    // Everything else requires auth
-    if (!validateApiKey(req)) {
-      res.writeHead(401, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ error: 'Unauthorized. Provide API key via X-API-Key header or ?apiKey= query param.' }));
+    // Admin page — served without auth (JS handles auth via ADMIN_KEY)
+    if (path === '/admin' || path === '/admin/') {
+      return serveAdminPage(req, res);
     }
 
-    // Dashboard
+    // --- Admin API endpoints (protected by ADMIN_KEY) ---
+    if (path.startsWith('/admin/')) {
+      if (!validateAdminKey(req)) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'Unauthorized. Provide admin key via X-API-Key header.' }));
+      }
+      return handleAdminRequest(req, res, url, path);
+    }
+
+    // Dashboard — served without auth (JS handles auth via stored API key)
     if (path === '/' || path === '/index.html') {
       return serveDashboard(req, res);
+    }
+
+    // Everything else requires a tenant API key
+    const { valid, tenantId } = resolveApiKey(req);
+    if (!valid) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'Unauthorized. Provide API key via X-API-Key header or ?apiKey= query param.' }));
     }
 
     // VNC viewer
@@ -175,10 +222,10 @@ export function startProxy(getHealthInfo) {
 
     // --- Session management endpoints ---
 
-    // List sessions
+    // List sessions (filtered by tenant)
     if (path === '/sessions' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify(listSessions()));
+      return res.end(JSON.stringify(listSessions(tenantId)));
     }
 
     // Session actions: focus or destroy
@@ -189,14 +236,14 @@ export function startProxy(getHealthInfo) {
 
       // POST /sessions/:id/focus
       if (action === 'focus' && req.method === 'POST') {
-        const ok = await focusSession(sessionId);
+        const ok = await focusSession(tenantId, sessionId);
         res.writeHead(ok ? 200 : 404, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ ok }));
       }
 
       // DELETE /sessions/:id
       if (!action && req.method === 'DELETE') {
-        const ok = await destroySession(sessionId);
+        const ok = await destroySession(tenantId, sessionId);
         res.writeHead(ok ? 200 : 400, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ ok }));
       }
@@ -208,8 +255,8 @@ export function startProxy(getHealthInfo) {
         const body = await readBody(req);
         const timeout = body.timeout || 30000;
         const sessionId = getSessionId(url, body);
-        console.log(`Running script (${body.code?.length || 0} chars, timeout: ${timeout}ms, session: ${sessionId})...`);
-        const result = await runScript(body.code, timeout, sessionId);
+        console.log(`Running script (${body.code?.length || 0} chars, timeout: ${timeout}ms, session: ${sessionId}, tenant: ${tenantId})...`);
+        const result = await runScript(body.code, timeout, sessionId, tenantId);
         console.log(`Script finished in ${result.duration}ms${result.error ? ' (with error)' : ''}`);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify(result));
@@ -231,7 +278,7 @@ export function startProxy(getHealthInfo) {
         const targetUrl = url.searchParams.get('url');
         const sessionId = getSessionId(url);
 
-        const page = await getPage(sessionId);
+        const page = await getPage(tenantId, sessionId);
 
         // Navigate to URL if provided
         if (targetUrl) {
@@ -284,13 +331,13 @@ export function startProxy(getHealthInfo) {
         const timeout = body.timeout || 60000;
         const sessionId = getSessionId(url, body);
         const task = createAgentTask(body.prompt, body.schema, body.url);
-        console.log(`[Agent] Task ${task.id}: "${body.prompt}" (timeout: ${timeout}ms, session: ${sessionId})`);
+        console.log(`[Agent] Task ${task.id}: "${body.prompt}" (timeout: ${timeout}ms, session: ${sessionId}, tenant: ${tenantId})`);
 
         // Run in background — don't await
         (async () => {
           let page, browser;
           try {
-            const { context } = await getOrCreateContext(sessionId);
+            const { context } = await getOrCreateContext(tenantId, sessionId);
             // Agent needs browser reference for spawning sub-agents
             const { ensureConnection } = await import('./sessionManager.mjs');
             browser = await ensureConnection();
@@ -401,7 +448,8 @@ export function startProxy(getHealthInfo) {
   const interceptor = createInterceptor(() => `ws://127.0.0.1:${getCdpPort()}`);
 
   server.on('upgrade', (req, socket, head) => {
-    if (!validateApiKey(req)) {
+    const { valid, tenantId } = resolveApiKey(req);
+    if (!valid) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
       socket.destroy();
       return;
@@ -414,19 +462,60 @@ export function startProxy(getHealthInfo) {
     }
 
     activeConnections++;
-    console.log(`WebSocket connection opened (active: ${activeConnections})`);
+    console.log(`WebSocket connection opened (active: ${activeConnections}, tenant: ${tenantId})`);
 
     socket.on('close', () => {
       activeConnections = Math.max(0, activeConnections - 1);
       console.log(`WebSocket connection closed (active: ${activeConnections})`);
     });
 
-    interceptor.handleUpgrade(req, socket, head);
+    interceptor.handleUpgrade(req, socket, head, tenantId);
   });
 
   server.listen(PROXY_PORT, () => {
     console.log(`CDP Proxy listening on port ${PROXY_PORT}`);
   });
+}
+
+/**
+ * Handle admin API requests.
+ */
+async function handleAdminRequest(req, res, url, path) {
+  // GET /admin/keys — list all keys
+  if (path === '/admin/keys' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify(listKeys()));
+  }
+
+  // POST /admin/keys — create a new key
+  if (path === '/admin/keys' && req.method === 'POST') {
+    try {
+      const body = await readBody(req);
+      if (!body.label) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'Missing "label" field' }));
+      }
+      const key = createKey(body.label);
+      res.writeHead(201, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify(key));
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: err.message }));
+    }
+  }
+
+  // DELETE /admin/keys/:id — revoke a key (or permanently delete with ?permanent=true)
+  const keyMatch = path.match(/^\/admin\/keys\/([^/]+)$/);
+  if (keyMatch && req.method === 'DELETE') {
+    const id = decodeURIComponent(keyMatch[1]);
+    const permanent = url.searchParams.get('permanent') === 'true';
+    const ok = permanent ? deleteKey(id) : revokeKey(id);
+    res.writeHead(ok ? 200 : 404, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok }));
+  }
+
+  res.writeHead(404, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ error: 'Not found' }));
 }
 
 export function getActiveConnections() {

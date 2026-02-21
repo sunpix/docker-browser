@@ -81,7 +81,29 @@
     }
   </style>
 </head>
-<body class="bg-zinc-950 text-zinc-100 font-sans antialiased h-screen overflow-hidden flex flex-col">
+<body class="bg-zinc-950 text-zinc-100 font-sans antialiased h-screen overflow-hidden">
+
+  <!-- Login screen -->
+  <div id="login-screen" class="hidden flex items-center justify-center h-screen">
+    <div class="w-full max-w-sm px-6">
+      <div class="text-center mb-8">
+        <h1 class="text-lg font-semibold tracking-tight">FrontBrowser <span class="text-zinc-500 font-normal">v3</span></h1>
+        <p class="text-sm text-zinc-500 mt-1">Enter your API key to continue</p>
+      </div>
+      <div class="space-y-3">
+        <input id="api-key-input" type="password" placeholder="API key"
+          class="w-full bg-zinc-900 border border-zinc-800 text-zinc-200 text-sm rounded-lg px-4 py-2.5 focus:outline-none focus:ring-1 focus:ring-zinc-600"
+          onkeydown="if(event.key==='Enter') submitApiKey()">
+        <button onclick="submitApiKey()" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium py-2.5 rounded-lg transition-colors">
+          Sign in
+        </button>
+        <p id="login-error" class="text-red-400 text-xs text-center hidden">Invalid API key</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- App (hidden until authenticated) -->
+  <div id="app" class="hidden flex flex-col h-full">
 
   <!-- Header -->
   <header class="h-10 flex-shrink-0 border-b border-zinc-800 bg-zinc-900 flex items-center justify-between px-4">
@@ -441,22 +463,48 @@ const page = await browser.newPage();</code></pre>
     </div><!-- /content-area -->
   </main>
 
+  </div><!-- /app -->
+
   <script>
-    const API_KEY = new URLSearchParams(location.search).get('apiKey') || '';
-    const authParam = API_KEY ? '?apiKey=' + API_KEY : '';
-    const authHeader = API_KEY ? { 'X-API-Key': API_KEY } : {};
+    let API_KEY = new URLSearchParams(location.search).get('apiKey') || sessionStorage.getItem('fb-api-key') || '';
+    let authParam = API_KEY ? '?apiKey=' + API_KEY : '';
+    let authHeader = API_KEY ? { 'X-API-Key': API_KEY } : {};
+
+    function setApiKey(key) {
+      API_KEY = key;
+      authParam = '?apiKey=' + key;
+      authHeader = { 'X-API-Key': key };
+      sessionStorage.setItem('fb-api-key', key);
+    }
+
+    async function submitApiKey() {
+      const input = document.getElementById('api-key-input');
+      const key = input.value.trim();
+      if (!key) return;
+      // Validate the key against a lightweight endpoint
+      try {
+        const res = await fetch('/sessions', { headers: { 'X-API-Key': key } });
+        if (!res.ok) throw new Error();
+        setApiKey(key);
+        document.getElementById('login-screen').classList.add('hidden');
+        initApp();
+      } catch {
+        document.getElementById('login-error').classList.remove('hidden');
+        input.select();
+      }
+    }
 
     // --- Session state ---
-    let currentSession = 'default';
+    let currentSession = null;
     let sessionList = [];
     let sessionPollInterval = null;
 
     function sessionParam() {
-      return currentSession !== 'default' ? '&session=' + encodeURIComponent(currentSession) : '';
+      return currentSession ? '&session=' + encodeURIComponent(currentSession) : '';
     }
 
     function sessionBodyField() {
-      return currentSession !== 'default' ? currentSession : undefined;
+      return currentSession || undefined;
     }
 
     // --- Sidebar ---
@@ -504,7 +552,11 @@ const page = await browser.newPage();</code></pre>
           headers: authHeader,
         });
       } catch {}
-      if (currentSession === id) currentSession = 'default';
+      if (currentSession === id) {
+        // Select another session, or null if none left
+        const remaining = sessionList.filter(s => s.id !== id);
+        currentSession = remaining.length > 0 ? remaining[0].id : null;
+      }
       await fetchSessions();
     }
 
@@ -527,6 +579,21 @@ const page = await browser.newPage();</code></pre>
           sessionList = await res.json();
         }
       } catch {}
+
+      // Auto-create a 'default' session if none exist
+      if (sessionList.length === 0) {
+        try {
+          await fetch('/sessions/default/focus', { method: 'POST', headers: authHeader });
+          const res = await fetch('/sessions' + (API_KEY ? '?apiKey=' + API_KEY : ''), { headers: authHeader });
+          if (res.ok) sessionList = await res.json();
+        } catch {}
+      }
+
+      // Auto-select first session if nothing selected
+      if (!currentSession && sessionList.length > 0) {
+        currentSession = sessionList[0].id;
+      }
+
       renderSessions();
     }
 
@@ -534,31 +601,9 @@ const page = await browser.newPage();</code></pre>
       const container = document.getElementById('session-list');
       if (!container) return;
 
-      // Ensure current session appears even if not in list yet
-      const ids = sessionList.map(s => s.id);
-      if (!ids.includes(currentSession) && currentSession !== 'default') {
-        // It may not have been created yet
-      }
-
       let html = '';
-      // Always show "default" first, even if not yet in the list
-      const defaultSession = sessionList.find(s => s.id === 'default');
-      const others = sessionList.filter(s => s.id !== 'default');
-
-      // Default session
-      const isDefaultActive = currentSession === 'default';
-      const defPages = defaultSession ? defaultSession.pageCount : 0;
-      html += `<div class="session-item ${isDefaultActive ? 'active' : ''} px-3 py-2 cursor-pointer flex items-center justify-between" onclick="selectSession('default')">
-        <div class="min-w-0">
-          <div class="text-xs font-medium ${isDefaultActive ? 'text-zinc-200' : 'text-zinc-400'} truncate">default</div>
-          <div class="text-xs text-zinc-600">${defPages} page${defPages !== 1 ? 's' : ''}</div>
-        </div>
-      </div>`;
-
-      // Other sessions
-      for (const s of others) {
+      for (const s of sessionList) {
         const isActive = currentSession === s.id;
-        const ago = formatTimeAgo(s.lastAccess);
         const pageUrl = s.pages?.[s.pages.length - 1]?.url || '';
         const shortUrl = pageUrl ? truncateUrl(pageUrl) : '';
         html += `<div class="session-item ${isActive ? 'active' : ''} px-3 py-2 cursor-pointer flex items-center justify-between group" onclick="selectSession('${escapeAttr(s.id)}')">
@@ -570,6 +615,10 @@ const page = await browser.newPage();</code></pre>
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
           </button>
         </div>`;
+      }
+
+      if (sessionList.length === 0) {
+        html = '<div class="px-3 py-4 text-xs text-zinc-600 text-center">No sessions</div>';
       }
 
       container.innerHTML = html;
@@ -1194,22 +1243,40 @@ const page = await browser.newPage();</code></pre>
     })();
 
     // --- Init ---
-    const vncUrl = '/vnc' + authParam;
-    document.getElementById('vnc-frame').src = vncUrl;
+    function initApp() {
+      document.getElementById('app').classList.remove('hidden');
 
-    // Restore sidebar state
-    if (localStorage.getItem('fb-sidebar') === 'collapsed') {
-      document.getElementById('sidebar').classList.add('collapsed');
+      document.getElementById('vnc-frame').src = '/vnc' + authParam;
+
+      if (localStorage.getItem('fb-sidebar') === 'collapsed') {
+        document.getElementById('sidebar').classList.add('collapsed');
+      }
+
+      fetchHealth();
+      setInterval(fetchHealth, 5000);
+      loadDemos();
+      initSplitter();
+
+      fetchSessions();
+      sessionPollInterval = setInterval(fetchSessions, 3000);
     }
 
-    fetchHealth();
-    setInterval(fetchHealth, 5000);
-    loadDemos();
-    initSplitter();
-
-    // Session polling
-    fetchSessions();
-    sessionPollInterval = setInterval(fetchSessions, 3000);
+    // Check if we already have a valid key
+    if (API_KEY) {
+      fetch('/sessions', { headers: authHeader }).then(res => {
+        if (res.ok) {
+          initApp();
+        } else {
+          sessionStorage.removeItem('fb-api-key');
+          API_KEY = ''; authParam = ''; authHeader = {};
+          document.getElementById('login-screen').classList.remove('hidden');
+        }
+      }).catch(() => {
+        document.getElementById('login-screen').classList.remove('hidden');
+      });
+    } else {
+      document.getElementById('login-screen').classList.remove('hidden');
+    }
   </script>
 </body>
 </html>
