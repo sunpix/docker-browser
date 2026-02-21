@@ -267,13 +267,19 @@
           </td>
           <td class="py-2.5 pr-4 text-xs text-zinc-500">${formatDate(k.created_at)}</td>
           <td class="py-2.5 text-right">
-            <div class="flex items-center justify-end gap-1">
+            <div class="flex items-center justify-end gap-0.5">
               ${k.active
-                ? `<button onclick="openTenant('${esc(k.key)}')" class="text-xs text-zinc-500 hover:text-emerald-400 transition-colors px-2 py-1 rounded hover:bg-zinc-800" title="Open dashboard as this tenant">Open</button>
-                   <button onclick="revokeKey('${esc(k.id)}')" class="text-xs text-zinc-500 hover:text-amber-400 transition-colors px-2 py-1 rounded hover:bg-zinc-800">Revoke</button>`
+                ? `<button onclick="openTenant('${esc(k.key)}')" class="text-zinc-600 hover:text-emerald-400 transition-colors p-1.5 rounded hover:bg-zinc-800" title="Open dashboard">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25"/></svg>
+                  </button>
+                   <button onclick="revokeKey('${esc(k.id)}')" class="text-zinc-600 hover:text-amber-400 transition-colors p-1.5 rounded hover:bg-zinc-800" title="Revoke key">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/></svg>
+                  </button>`
                 : ''
               }
-              <button onclick="deleteKey('${esc(k.id)}', '${esc(k.label)}')" class="text-xs text-zinc-600 hover:text-red-400 transition-colors px-2 py-1 rounded hover:bg-zinc-800">Delete</button>
+              <button onclick="deleteKey('${esc(k.id)}', '${esc(k.label)}')" class="text-zinc-600 hover:text-red-400 transition-colors p-1.5 rounded hover:bg-zinc-800" title="Delete key">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0"/></svg>
+              </button>
             </div>
           </td>
         </tr>
@@ -415,9 +421,13 @@
             <td class="py-2.5 pr-4 text-xs text-zinc-400 font-mono">${vpn}</td>
             <td class="py-2.5 pr-4 text-xs text-zinc-500">${idle}</td>
             <td class="py-2.5 text-right">
-              <div class="flex items-center justify-end gap-1">
-                <button onclick="killTenant('${esc(t.tenantId)}', '${esc(label)}')" class="text-xs text-zinc-600 hover:text-amber-400 transition-colors px-2 py-1 rounded hover:bg-zinc-800">Kill</button>
-                <button onclick="purgeTenant('${esc(t.tenantId)}', '${esc(label)}')" class="text-xs text-zinc-600 hover:text-red-400 transition-colors px-2 py-1 rounded hover:bg-zinc-800">Purge</button>
+              <div class="flex items-center justify-end gap-0.5">
+                <button onclick="killTenant('${esc(t.tenantId)}', '${esc(label)}')" class="text-zinc-600 hover:text-amber-400 transition-colors p-1.5 rounded hover:bg-zinc-800" title="Kill browser">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5.636 5.636a9 9 0 1012.728 0M12 3v9"/></svg>
+                </button>
+                <button onclick="purgeTenant('${esc(t.tenantId)}', '${esc(label)}')" class="text-zinc-600 hover:text-red-400 transition-colors p-1.5 rounded hover:bg-zinc-800" title="Purge browser + data">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0"/></svg>
+                </button>
               </div>
             </td>
           </tr>
@@ -551,9 +561,16 @@
             <td class="py-2.5 pr-4 text-xs text-zinc-400">${transferHtml}</td>
             <td class="py-2.5 pr-4 text-xs text-zinc-400">${tenantLabel}</td>
             <td class="py-2.5 text-right">
-              <div class="flex items-center justify-end gap-1">
-                <button onclick="reconnectVpnSlot(${s.slotId})" class="text-xs text-zinc-600 hover:text-amber-400 transition-colors px-2 py-1 rounded hover:bg-zinc-800" title="Reconnect (destroy + recreate with same config)">Reconnect</button>
-                <button onclick="openVpnSwitchModal(${s.slotId}, '${esc(s.config)}')" class="text-xs text-zinc-600 hover:text-blue-400 transition-colors px-2 py-1 rounded hover:bg-zinc-800" title="Switch to a different WireGuard endpoint">Switch</button>
+              <div class="flex items-center justify-end gap-0.5">
+                <button onclick="reconnectVpnSlot(${s.slotId})" class="text-zinc-600 hover:text-amber-400 transition-colors p-1.5 rounded hover:bg-zinc-800" title="Reconnect tunnel">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182"/></svg>
+                </button>
+                <button onclick="openVpnSwitchModal(${s.slotId}, '${esc(s.config)}')" class="text-zinc-600 hover:text-blue-400 transition-colors p-1.5 rounded hover:bg-zinc-800" title="Switch VPN config">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5"/></svg>
+                </button>
+                <button onclick="disconnectVpnSlot(${s.slotId})" class="text-zinc-600 hover:text-red-400 transition-colors p-1.5 rounded hover:bg-zinc-800" title="Disconnect VPN slot">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
               </div>
             </td>
           </tr>
@@ -582,6 +599,24 @@
         await fetchVpnSlots();
       } catch (err) {
         alert('Failed to reconnect: ' + err.message);
+      }
+    }
+
+    async function disconnectVpnSlot(slotId) {
+      if (!confirm('Disconnect VPN slot #' + slotId + '? The tunnel will be destroyed and the slot freed. The tenant\'s browser will continue without VPN.')) return;
+      try {
+        const res = await fetch('/admin/vpn/slots/' + slotId, {
+          method: 'DELETE',
+          headers: authHeaders(),
+        });
+        if (!res.ok) {
+          const err = await res.json();
+          alert(err.error || 'Failed to disconnect');
+          return;
+        }
+        await fetchVpnSlots();
+      } catch (err) {
+        alert('Failed to disconnect: ' + err.message);
       }
     }
 

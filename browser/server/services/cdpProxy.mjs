@@ -16,7 +16,7 @@ import { getContent, getEnrichedSnapshot } from './contentExtractor.mjs';
 import { getPage, getOrCreateContext, listSessions, destroySession, focusSession, ensureConnection } from './sessionManager.mjs';
 import { initKeyStore, resolveKey, getKeyInfo, createKey, listKeys, revokeKey, deleteKey } from './keyStore.mjs';
 import { getOrCreateTenant, getTenant, isTenantRunning, getTenantsHealth, switchTenantVpn, destroyTenant, purgeTenant } from './tenantBrowser.mjs';
-import { listConfigs as listVpnConfigs, listSlots as listVpnSlots, listSlotsWithTenants, reconnectSlot, reconfigSlot, findTenantBySlot } from './vpnManager.mjs';
+import { listConfigs as listVpnConfigs, listSlots as listVpnSlots, listSlotsWithTenants, reconnectSlot, reconfigSlot, findTenantBySlot, releaseSlot } from './vpnManager.mjs';
 import { checkRate } from './rateLimiter.mjs';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
@@ -568,14 +568,30 @@ async function serveVncPage(req, res, url) {
     rfb.qualityLevel = 6;
     rfb.compressionLevel = 2;
     rfb.background = '#18181b';
+    const MAX_RECONNECT = 10;
+    let reconnectAttempts = parseInt(sessionStorage.getItem('vnc-reconn') || '0');
     rfb.addEventListener('connect', () => {
+      reconnectAttempts = 0;
+      sessionStorage.removeItem('vnc-reconn');
       status.className = 'connected';
       status.textContent = 'Connected';
       setTimeout(() => status.style.display = 'none', 2000);
     });
     rfb.addEventListener('disconnect', () => {
+      if (reconnectAttempts >= MAX_RECONNECT) {
+        sessionStorage.removeItem('vnc-reconn');
+        status.className = 'disconnected';
+        status.textContent = 'Disconnected — click to retry';
+        status.style.cursor = 'pointer';
+        status.onclick = () => { sessionStorage.removeItem('vnc-reconn'); location.reload(); };
+        return;
+      }
+      reconnectAttempts++;
+      sessionStorage.setItem('vnc-reconn', String(reconnectAttempts));
+      const delay = Math.min(2000 * reconnectAttempts, 10000);
       status.className = 'disconnected';
-      status.textContent = 'Disconnected';
+      status.textContent = 'Reconnecting (' + reconnectAttempts + '/' + MAX_RECONNECT + ')...';
+      setTimeout(() => location.reload(), delay);
     });
 
     // --- Clipboard sync ---
@@ -734,6 +750,34 @@ async function handleAdminRequest(req, res, url, path) {
       await reconfigSlot(tenantId, config);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: true, config }));
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: err.message }));
+    }
+  }
+
+  // DELETE /admin/vpn/slots/:id — disconnect/destroy a VPN slot
+  const vpnDeleteMatch = path.match(/^\/admin\/vpn\/slots\/(\d+)$/);
+  if (vpnDeleteMatch && req.method === 'DELETE') {
+    const slotId = parseInt(vpnDeleteMatch[1]);
+    try {
+      const tenantId = findTenantBySlot(slotId);
+      if (tenantId) {
+        await releaseSlot(tenantId);
+      } else {
+        // Orphaned slot — call VPN API directly
+        await new Promise((resolve, reject) => {
+          const vpnReq = http.request(`http://127.0.0.1:${process.env.VPN_API_PORT || 9980}/slots/${slotId}`, { method: 'DELETE' }, (vpnRes) => {
+            let body = '';
+            vpnRes.on('data', d => body += d);
+            vpnRes.on('end', () => vpnRes.statusCode < 400 ? resolve(body) : reject(new Error(body)));
+          });
+          vpnReq.on('error', reject);
+          vpnReq.end();
+        });
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true }));
     } catch (err) {
       res.writeHead(500, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: err.message }));

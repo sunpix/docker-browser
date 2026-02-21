@@ -237,6 +237,25 @@ export async function ensureConnection(tenantId, opts = {}) {
     // Must use raw WebSocket because Playwright's CDPSession doesn't support session routing.
     await setupNtpInterceptor(tenantId, slot.cdpPort);
 
+    // Close stale pages in the browser's default context (context 0) — these are
+    // leftover tabs from Brave's profile/session restore that aren't managed by us.
+    // Use raw CDP Target.closeTarget for instant closure (Playwright's page.close()
+    // is slow and causes each page to flash visually before closing).
+    try {
+      const res = await fetch(`http://127.0.0.1:${slot.cdpPort}/json`);
+      const targets = await res.json();
+      const defaultContextId = '';  // default context has empty browserContextId
+      const staleTargets = targets.filter(t =>
+        t.type === 'page' && (!t.browserContextId || t.browserContextId === defaultContextId)
+      );
+      if (staleTargets.length > 0) {
+        console.log(`[Session] Closing ${staleTargets.length} stale default-context page(s) for tenant "${tenantId}"`);
+        await Promise.all(staleTargets.map(t =>
+          fetch(`http://127.0.0.1:${slot.cdpPort}/json/close/${t.id}`).catch(() => {})
+        ));
+      }
+    } catch {}
+
     tenantBrowsers.set(tenantId, browser);
     console.log(`[Session] CDP connection established for tenant "${tenantId}"`);
     return browser;
@@ -388,6 +407,11 @@ export async function destroySession(tenantId, sessionId, { purge = false } = {}
   if (session.browserContextId) {
     unregisterContext(tenantId, session.browserContextId);
   }
+  // Close all pages in the context before closing it to avoid visual flashing
+  try {
+    const pages = session.context.pages();
+    await Promise.all(pages.map(p => p.close().catch(() => {})));
+  } catch {}
   try {
     await session.context.close();
   } catch {}

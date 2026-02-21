@@ -126,8 +126,7 @@ function cleanStaleLocks(userDataDir) {
     try { rmSync(p, { force: true }); } catch { /* ignore */ }
   }
   // Remove session restore files to prevent crash recovery from reopening old tabs
-  const sessionFiles = ['Current Session', 'Current Tabs', 'Last Session', 'Last Tabs'];
-  for (const file of sessionFiles) {
+  for (const file of ['Current Session', 'Current Tabs', 'Last Session', 'Last Tabs']) {
     const p = join(userDataDir, 'Default', file);
     try { rmSync(p, { force: true }); } catch { /* ignore */ }
   }

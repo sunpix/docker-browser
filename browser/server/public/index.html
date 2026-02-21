@@ -5,17 +5,29 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FrontBrowser v3</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/codemirror.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/theme/material-darker.min.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/codemirror.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/mode/javascript/javascript.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/addon/edit/matchbrackets.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/addon/edit/closebrackets.min.js"></script>
   <style>
     :root { --top-panel-height: 50%; }
-    #script-editor {
+    .CodeMirror {
+      height: 100% !important;
+      background: #09090b !important;
       font-family: 'SF Mono', 'Fira Code', 'Fira Mono', Menlo, Consolas, monospace;
       font-size: 13px;
       line-height: 1.5;
-      tab-size: 2;
-      resize: none;
+      border-right: 1px solid #27272a;
     }
-    #script-editor:focus { outline: none; border-color: #3f3f46; }
+    .CodeMirror-gutters {
+      background: #09090b !important;
+      border-right: 1px solid #1c1c1e !important;
+    }
+    .CodeMirror-linenumber { color: #3f3f46 !important; }
     #output pre { white-space: pre-wrap; word-break: break-word; }
+    #output:focus { outline: none; }
     .spinner { animation: spin 1s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
     @keyframes pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
@@ -264,22 +276,13 @@
 
           <!-- Editor column -->
           <div class="flex-1 min-w-0 overflow-hidden flex flex-col">
-            <div class="flex-1 min-h-0">
-              <textarea id="script-editor" class="w-full h-full bg-zinc-950 text-zinc-200 p-3 border-0 border-r border-zinc-800"
-                placeholder="// Write your Playwright script here...
-// Available: page, console.log(), getContent()
-//
-// Example:
-// await page.goto('https://example.com');
-// console.log(await page.title());"
-                  spellcheck="false"></textarea>
-            </div>
+            <div id="editor-container" class="flex-1 min-h-0"></div>
           </div>
 
           <!-- Output column -->
           <div class="flex-1 min-w-0 border-l border-zinc-800 flex flex-col overflow-hidden">
             <!-- Output -->
-            <div id="output" class="flex-1 bg-zinc-950 p-3 overflow-y-auto text-xs font-mono">
+            <div id="output" class="flex-1 bg-zinc-950 p-3 overflow-y-auto text-xs font-mono" tabindex="0">
               <pre class="text-zinc-500">Output will appear here...</pre>
             </div>
           </div>
@@ -622,7 +625,7 @@ const page = await browser.newPage();</code></pre>
         });
         select.addEventListener('change', () => {
           if (select.value !== '') {
-            document.getElementById('script-editor').value = demos[select.value].code;
+            editor.setValue(demos[select.value].code);
             select.value = '';
           }
         });
@@ -634,7 +637,7 @@ const page = await browser.newPage();</code></pre>
 
     async function runScript() {
       if (running) return;
-      const code = document.getElementById('script-editor').value.trim();
+      const code = editor.getValue().trim();
       if (!code) return;
 
       setRunning(true, 'Executing...');
@@ -717,18 +720,33 @@ const page = await browser.newPage();</code></pre>
       return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     }
 
-    // Ctrl+Enter to run (code editor)
-    document.getElementById('script-editor').addEventListener('keydown', (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+    // --- CodeMirror editor ---
+    const editor = CodeMirror(document.getElementById('editor-container'), {
+      value: '// Write your Playwright script here...\n// Available: page, console.log(), getContent()\n//\n// Example:\n// await page.goto(\'https://example.com\');\n// console.log(await page.title());',
+      mode: 'javascript',
+      theme: 'material-darker',
+      lineNumbers: true,
+      tabSize: 2,
+      indentWithTabs: false,
+      lineWrapping: false,
+      matchBrackets: true,
+      autoCloseBrackets: true,
+      extraKeys: {
+        'Cmd-Enter': () => runScript(),
+        'Ctrl-Enter': () => runScript(),
+      },
+    });
+
+    // Scoped Cmd+A / Ctrl+A for output box
+    document.getElementById('output').addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'a') {
         e.preventDefault();
-        runScript();
-      }
-      if (e.key === 'Tab') {
-        e.preventDefault();
-        const ta = e.target;
-        const start = ta.selectionStart;
-        ta.value = ta.value.substring(0, start) + '  ' + ta.value.substring(ta.selectionEnd);
-        ta.selectionStart = ta.selectionEnd = start + 2;
+        e.stopPropagation();
+        const range = document.createRange();
+        range.selectNodeContents(e.currentTarget);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
       }
     });
 
