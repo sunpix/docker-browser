@@ -105,7 +105,7 @@ export function getBrowserArgs({ cdpPort, userDataDir }) {
  * Clean stale lock files from a user data directory.
  * @param {string} userDataDir
  */
-export function cleanStaleLocks(userDataDir) {
+function cleanStaleLocks(userDataDir) {
   const lockFiles = ['SingletonLock', 'SingletonCookie', 'SingletonSocket'];
   for (const file of lockFiles) {
     const p = join(userDataDir, file);
@@ -117,7 +117,7 @@ export function cleanStaleLocks(userDataDir) {
  * Patch Brave preferences to disable bloat features before launch.
  * @param {string} userDataDir
  */
-export function patchPreferences(userDataDir) {
+function patchPreferences(userDataDir) {
   const prefsPath = join(userDataDir, 'Default', 'Preferences');
   const localStatePath = join(userDataDir, 'Local State');
 
@@ -220,17 +220,6 @@ export async function isPortRunning(cdpPort) {
   } catch {
     return false;
   }
-}
-
-/**
- * Get the CDP WebSocket debugger URL from a browser.
- * @param {number} cdpPort
- * @returns {Promise<string>}
- */
-export async function getCdpEndpoint(cdpPort) {
-  const res = await fetch(`http://127.0.0.1:${cdpPort}/json/version`);
-  const data = await res.json();
-  return data.webSocketDebuggerUrl;
 }
 
 /**

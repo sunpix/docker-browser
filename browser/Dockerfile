@@ -43,11 +43,8 @@ USER root
 # Copy startup scripts
 COPY entrypoint.sh /home/user/browser/entrypoint.sh
 COPY startup.sh /home/user/browser/startup.sh
-COPY resize-display.sh /home/user/browser/resize-display.sh
-
 RUN chmod +x /home/user/browser/entrypoint.sh
 RUN chmod +x /home/user/browser/startup.sh
-RUN chmod +x /home/user/browser/resize-display.sh
 
 # Expose API port (VNC is tunneled through the API proxy)
 EXPOSE $API_PORT
