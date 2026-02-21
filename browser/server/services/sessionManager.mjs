@@ -88,6 +88,25 @@ async function setupNtpInterceptor(tenantId, cdpPort) {
   ws.on('message', (raw) => {
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
+
+    // Log all target lifecycle events for diagnostics
+    if (msg.method === 'Target.targetCreated') {
+      const info = msg.params?.targetInfo;
+      if (info) {
+        console.log(`[Target:${tenantId}] CREATED ${info.type} id=${info.targetId} url="${info.url}" opener=${info.openerId || 'none'} ctx=${info.browserContextId || 'default'}`);
+      }
+    } else if (msg.method === 'Target.targetDestroyed') {
+      console.log(`[Target:${tenantId}] DESTROYED id=${msg.params?.targetId}`);
+    } else if (msg.method === 'Target.targetInfoChanged') {
+      const info = msg.params?.targetInfo;
+      if (info?.type === 'page') {
+        console.log(`[Target:${tenantId}] CHANGED ${info.type} id=${info.targetId} url="${info.url}" ctx=${info.browserContextId || 'default'}`);
+      }
+    } else if (msg.method === 'Target.targetCrashed') {
+      console.log(`[Target:${tenantId}] CRASHED id=${msg.params?.targetId}`);
+    }
+
+    // Existing NTP interception logic (attachedToTarget)
     if (msg.method !== 'Target.attachedToTarget') return;
 
     const { sessionId, targetInfo } = msg.params;
@@ -135,7 +154,10 @@ async function cleanDefaultContextPages(tenantId, cdpPort) {
       t.type === 'page' && (!t.browserContextId || t.browserContextId === '')
     );
     if (staleTargets.length > 0) {
-      console.log(`[Session] Closing ${staleTargets.length} stale default-context page(s) for tenant "${tenantId}"`);
+      console.log(`[Session] Closing ${staleTargets.length} stale default-context page(s) for tenant "${tenantId}":`);
+      for (const t of staleTargets) {
+        console.log(`[Session]   → id=${t.id} url="${t.url}" type=${t.type}`);
+      }
       await Promise.all(staleTargets.map(t =>
         fetch(`http://127.0.0.1:${cdpPort}/json/close/${t.id}`, {
           signal: AbortSignal.timeout(3000),
@@ -369,18 +391,28 @@ export async function getOrCreateContext(tenantId, sessionId = 'default', opts =
 async function createContextInternal(tenantId, sessionId, key, opts) {
   const browser = await ensureConnection(tenantId, opts);
 
-  // Try to restore persisted storage state (cookies + localStorage)
+  // Try to restore persisted storage state (cookies only — origins/localStorage
+  // is stripped because Playwright restores it by navigating a temporary page to
+  // each origin, which causes visible flashing of previously visited sites)
   const savedState = loadSessionState(tenantId, sessionId);
   const contextOpts = { viewport: null };
   if (savedState) {
-    contextOpts.storageState = savedState;
-    console.log(`[Session] Restoring persisted state for "${key}"`);
+    contextOpts.storageState = { ...savedState, origins: [] };
+    console.log(`[Session] Restoring persisted cookies for "${key}" (${savedState.cookies?.length || 0} cookies, skipped ${savedState.origins?.length || 0} origins)`);
   }
 
   const context = await browser.newContext(contextOpts);
   await context.addInitScript(STEALTH_INIT_SCRIPT);
   await applyCookieConsent(context);
   const browserContextId = extractBrowserContextId(context);
+
+  // Log page lifecycle within this context for diagnostics
+  context.on('page', (page) => {
+    console.log(`[Context:${tenantId}:${sessionId}] Page opened: ${page.url()}`);
+    page.on('close', () => {
+      console.log(`[Context:${tenantId}:${sessionId}] Page closed: ${page.url()}`);
+    });
+  });
 
   const session = {
     id: sessionId,
