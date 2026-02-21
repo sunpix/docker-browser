@@ -28,15 +28,24 @@ selected_config="${configs[$RANDOM % ${#configs[@]}]}"
 echo "Found ${#configs[@]} WireGuard configuration(s)"
 echo "Selected default tunnel: $(basename "$selected_config")"
 
-# Copy config — keep DNS line so wg-quick routes DNS through the tunnel
-cp "$selected_config" /etc/wireguard/wg0.conf
+# Copy config and patch for stability:
+# 1. Strip DNS line — prevents wg-quick from overriding Docker's DNS (1.1.1.1/8.8.8.8)
+#    with Mullvad's tunnel-only DNS (10.64.0.1) which fails when tunnel hiccups
+# 2. Add PersistentKeepalive — keeps UDP NAT mapping alive behind Docker's NAT
+#    (without this, NAT mapping expires after ~30-120s of inactivity, causing stale tunnel)
+sed '/^DNS\s*=/d' "$selected_config" > /etc/wireguard/wg0.conf
+# Strip IPv6 address from Address line (e.g. ",fc00:bbbb::.../128") and IPv6 from AllowedIPs
+sed -i 's/,[[:space:]]*[a-fA-F0-9:]*::[^,/]*\/[0-9]*//g' /etc/wireguard/wg0.conf
+sed -i 's/,\s*::0\/0//g' /etc/wireguard/wg0.conf
+sed -i '/^\[Peer\]/a PersistentKeepalive = 25' /etc/wireguard/wg0.conf
 chmod 600 /etc/wireguard/wg0.conf
 
 # Create a wrapper for sysctl that always succeeds
 # This is needed because docker-compose already sets the sysctls
+# The wrapper calls the real binary (saved as .orig) so it doesn't recurse
 cat > /usr/local/bin/sysctl_wrapper << 'EOF'
 #!/bin/bash
-/sbin/sysctl "$@" 2>/dev/null || true
+/sbin/sysctl.orig "$@" 2>/dev/null || true
 EOF
 chmod +x /usr/local/bin/sysctl_wrapper
 
@@ -52,6 +61,13 @@ wg-quick up wg0
 rm /sbin/sysctl
 mv /sbin/sysctl.orig /sbin/sysctl
 
+# Restore DNS — ensure public resolvers are primary (wg-quick may have overwritten resolv.conf)
+cat > /etc/resolv.conf <<'DNSEOF'
+nameserver 10.64.0.1
+nameserver 1.1.1.1
+nameserver 8.8.8.8
+DNSEOF
+
 # Check if connection is established
 if ip link show wg0 &>/dev/null; then
     echo "WireGuard default tunnel established"
@@ -63,6 +79,11 @@ fi
 
 # Enable IP forwarding (needed for veth<->namespace routing)
 sysctl -w net.ipv4.ip_forward=1 2>/dev/null || true
+
+# MSS clamping — prevent TCP packets exceeding the WireGuard MTU (1420)
+# Without this, TCP can try to send packets that get silently dropped or fragmented
+iptables -t mangle -A POSTROUTING -o wg0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+iptables -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
 
 # Initialize VPN slot state directory
 mkdir -p "$STATE_DIR"

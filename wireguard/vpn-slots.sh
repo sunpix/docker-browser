@@ -148,9 +148,9 @@ create_slot() {
     return 1
   }
 
-  # Set up DNS inside namespace
+  # Set up DNS inside namespace — use public resolvers (independent of tunnel health)
   mkdir -p "/etc/netns/${ns}"
-  echo "nameserver 10.64.0.1" > "/etc/netns/${ns}/resolv.conf"
+  printf 'nameserver 10.64.0.1\nnameserver 1.1.1.1\nnameserver 8.8.8.8\n' > "/etc/netns/${ns}/resolv.conf"
 
   # Bring up loopback in namespace
   ip netns exec "$ns" ip link set lo up
@@ -188,7 +188,7 @@ create_slot() {
     private-key "$keyfile" \
     peer "$WG_PEER_PUBLIC_KEY" \
     endpoint "$WG_PEER_ENDPOINT" \
-    allowed-ips "0.0.0.0/0,::0/0" \
+    allowed-ips "0.0.0.0/0" \
     persistent-keepalive 25
 
   rm -f "$keyfile"
@@ -218,6 +218,9 @@ create_slot() {
   iptables -I FORWARD -i "$veth_br" -j ACCEPT 2>/dev/null || true
   iptables -I FORWARD -o "$veth_br" -m state --state RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || true
   iptables -t nat -A POSTROUTING -s "${ip_ns}/32" -j MASQUERADE 2>/dev/null || true
+
+  # MSS clamping inside namespace — match TCP MSS to WireGuard MTU
+  ip netns exec "$ns" iptables -t mangle -A POSTROUTING -o "$wg_iface" -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || true
 
   # Start microsocks SOCKS5 proxy inside namespace
   # Redirect stdout/stderr to prevent blocking command substitution in callers
