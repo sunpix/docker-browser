@@ -12,9 +12,7 @@ import { URL } from 'url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { createInterceptor } from './cdpInterceptor.mjs';
 import { runScript, DEMO_SCRIPTS } from './scriptRunner.mjs';
-import { getEnrichedSnapshot } from './agentScraper.mjs';
-import { runAgentTask, createAgentTask, getAgentTask, cancelAgentTask } from './agentScraper.mjs';
-import { getContent } from './contentExtractor.mjs';
+import { getContent, getEnrichedSnapshot } from './contentExtractor.mjs';
 import { getPage, getOrCreateContext, listSessions, destroySession, focusSession, ensureConnection } from './sessionManager.mjs';
 import { initKeyStore, resolveKey, createKey, listKeys, revokeKey, deleteKey } from './keyStore.mjs';
 import { getOrCreateTenant, getTenant, isTenantRunning, getTenantsHealth } from './tenantBrowser.mjs';
@@ -314,6 +312,7 @@ export function startProxy(getHealthInfo) {
         const contentTypes = {
           html: 'text/html; charset=utf-8',
           json: 'application/json',
+          links: 'application/json',
           markdown: 'text/markdown; charset=utf-8',
         };
         res.writeHead(200, { 'Content-Type': contentTypes[format] || contentTypes.markdown });
@@ -328,95 +327,6 @@ export function startProxy(getHealthInfo) {
     if (path === '/demos') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify(DEMO_SCRIPTS));
-    }
-
-    // Agent Scraper: Start async task
-    if (path === '/agent' && req.method === 'POST') {
-      if (applyRateLimit(res, `${tenantId}:/agent`, { windowMs: 60000, max: 10 })) return;
-      try {
-        const body = await readBody(req);
-        if (!body.prompt) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          return res.end(JSON.stringify({ error: 'Missing "prompt" field' }));
-        }
-        if (!body.schema) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          return res.end(JSON.stringify({ error: 'Missing "schema" field' }));
-        }
-        const timeout = body.timeout || 60000;
-        const sessionId = getSessionId(url, body);
-        const task = createAgentTask(body.prompt, body.schema, body.url);
-        console.log(`[Agent] Task ${task.id}: "${body.prompt}" (timeout: ${timeout}ms, session: ${sessionId}, tenant: ${tenantId})`);
-
-        // Run in background — don't await
-        (async () => {
-          let page, browser;
-          try {
-            const { context } = await getOrCreateContext(tenantId, sessionId);
-            browser = await ensureConnection(tenantId);
-            page = await context.newPage();
-            if (body.url) {
-              await page.goto(body.url, { waitUntil: 'domcontentloaded', timeout: 15000 });
-            }
-            await runAgentTask(page, browser, body.prompt, body.schema, { timeout, taskId: task.id, tenantId });
-            console.log(`[Agent] Task ${task.id} finished in ${task.duration}ms${task.error ? ' (with error)' : ''}`);
-          } catch (err) {
-            task.status = 'failed';
-            task.error = err.message;
-            task.duration = Date.now() - task.startedAt;
-            console.error(`[Agent] Task ${task.id} error: ${err.message}`);
-          } finally {
-            try { if (page) await page.close(); } catch {}
-          }
-        })();
-
-        res.writeHead(202, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ id: task.id }));
-      } catch (err) {
-        const status = err.message === 'Request body too large' ? 413 : 500;
-        res.writeHead(status, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ error: err.message }));
-      }
-    }
-
-    // Agent Scraper: Poll task status / Cancel task
-    const agentTaskMatch = path.match(/^\/agent\/(agent_[a-f0-9]+)$/);
-    if (agentTaskMatch && req.method === 'GET') {
-      const task = getAgentTask(agentTaskMatch[1]);
-      if (!task) {
-        res.writeHead(404, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ error: 'Task not found' }));
-      }
-      // Cursor-based event polling: ?after=N returns events[N..] only
-      const after = parseInt(url.searchParams.get('after'));
-      const events = (!isNaN(after) && after > 0)
-        ? task.events.slice(after)
-        : task.events;
-
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({
-        id: task.id,
-        status: task.status,
-        prompt: task.prompt,
-        url: task.url,
-        events,
-        eventCount: task.events.length,
-        result: task.result,
-        error: task.error,
-        totalTokens: task.totalTokens || 0,
-        duration: task.duration,
-        startedAt: task.startedAt,
-      }));
-    }
-
-    if (agentTaskMatch && req.method === 'DELETE') {
-      const ok = cancelAgentTask(agentTaskMatch[1]);
-      if (!ok) {
-        res.writeHead(404, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ error: 'Task not found or not running' }));
-      }
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ ok: true }));
     }
 
     // CDP JSON endpoints — route to tenant's browser for discovery

@@ -77,6 +77,245 @@ function htmlTablesToText(text) {
  * @param {{ scope?: 'article'|'full', format?: 'markdown'|'html'|'json' }} options
  * @returns {Promise<string|object>} - markdown/html string, or JSON object
  */
+
+/**
+ * Extract links from an HTML string using regex.
+ * Returns deduplicated array of { title, url } with absolute URLs.
+ */
+function extractLinksFromHtml(html, baseUrl) {
+  const seen = new Set();
+  const links = [];
+  const re = /<a\s[^>]*href\s*=\s*["']([^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = re.exec(html)) !== null) {
+    const rawHref = m[1].trim();
+    const title = m[2].replace(/<[^>]*>/g, '').trim();
+    if (!rawHref || rawHref === '#' || rawHref.startsWith('javascript:') || rawHref.startsWith('data:')) continue;
+    try {
+      const abs = new URL(rawHref, baseUrl).href;
+      if (!seen.has(abs)) {
+        seen.add(abs);
+        links.push({ title, url: abs });
+      }
+    } catch {}
+  }
+  return links;
+}
+// --- Enriched Accessibility Snapshot ---
+
+// Roles to keep
+const KEEP_ROLES = new Set([
+  'link', 'heading', 'button', 'textbox', 'searchbox',
+  'row', 'cell', 'columnheader', 'rowheader',
+  'StaticText', 'image', 'img',
+  'combobox', 'checkbox', 'radio',
+  'tab', 'tablist',
+  'list', 'listitem',
+  'option', 'switch', 'slider', 'spinbutton',
+  'menu', 'menuitem',
+  'navigation', 'main', 'form', 'search',
+  'dialog', 'alertdialog', 'alert',
+  'tree', 'treeitem', 'grid',
+]);
+
+// Roles that are interactive and get ref IDs
+const INTERACTIVE_ROLES = new Set([
+  'link', 'button', 'textbox', 'searchbox',
+  'combobox', 'checkbox', 'radio',
+  'tab', 'option', 'switch', 'slider', 'spinbutton',
+  'menuitem', 'treeitem',
+]);
+
+// Roles to skip entirely
+const SKIP_ROLES = new Set([
+  'none', 'generic', 'InlineTextBox',
+  'LayoutTable', 'LayoutTableCell', 'LayoutTableRow',
+]);
+
+/**
+ * Get enriched accessibility snapshot with tree structure and URLs.
+ * Returns { snapshot: string, refMap: Map }
+ */
+export async function getEnrichedSnapshot(page) {
+  const cdpSession = await page.context().newCDPSession(page);
+  try {
+    const { nodes } = await cdpSession.send('Accessibility.getFullAXTree');
+
+    if (!nodes || nodes.length === 0) {
+      return { snapshot: '(empty page — no accessible elements)', refMap: new Map() };
+    }
+
+    // Get current page origin for relative URLs
+    let pageOrigin = '';
+    try {
+      const currentUrl = page.url();
+      if (currentUrl && currentUrl !== 'about:blank') {
+        pageOrigin = new URL(currentUrl).origin;
+      }
+    } catch {}
+
+    // Build node map and parent-child relationships
+    const nodeMap = new Map();
+    const childrenMap = new Map(); // nodeId -> children nodeIds
+    const parentMap = new Map();   // nodeId -> parent nodeId
+
+    for (const node of nodes) {
+      nodeMap.set(node.nodeId, node);
+      if (node.childIds) {
+        childrenMap.set(node.nodeId, node.childIds);
+        for (const childId of node.childIds) {
+          parentMap.set(childId, node.nodeId);
+        }
+      }
+    }
+
+    const refMap = new Map();
+    let refCounter = 0;
+
+    // Extract URL from node properties
+    function getNodeUrl(node) {
+      if (!node.properties) return null;
+      for (const prop of node.properties) {
+        if (prop.name === 'url' && prop.value?.value) {
+          return prop.value.value;
+        }
+      }
+      return null;
+    }
+
+    // Make URL relative if same origin
+    function compactUrl(url) {
+      if (!url || !pageOrigin) return url;
+      try {
+        if (url.startsWith(pageOrigin)) {
+          return url.slice(pageOrigin.length) || '/';
+        }
+      } catch {}
+      return url;
+    }
+
+    // Get node state flags
+    function getStateFlags(node) {
+      const flags = [];
+      if (!node.properties) return flags;
+      for (const prop of node.properties) {
+        if (prop.name === 'checked' && prop.value?.value === 'true') flags.push('checked');
+        if (prop.name === 'disabled' && prop.value?.value === true) flags.push('disabled');
+        if (prop.name === 'expanded') flags.push(prop.value?.value ? 'expanded' : 'collapsed');
+        if (prop.name === 'pressed' && prop.value?.value === 'true') flags.push('pressed');
+        if (prop.name === 'required' && prop.value?.value === true) flags.push('required');
+      }
+      return flags;
+    }
+
+    // Recursively build the tree
+    const lines = [];
+
+    function renderNode(nodeId, depth) {
+      const node = nodeMap.get(nodeId);
+      if (!node) return;
+
+      const role = node.role?.value;
+      if (!role) return;
+
+      // Skip filtered roles
+      if (SKIP_ROLES.has(role)) {
+        // Still process children of skipped nodes
+        const children = childrenMap.get(nodeId) || [];
+        for (const childId of children) {
+          renderNode(childId, depth);
+        }
+        return;
+      }
+
+      const name = node.name?.value;
+      const value = node.value?.value;
+
+      // Check if this role is interesting
+      const isKeep = KEEP_ROLES.has(role);
+      const isSubstantialText = role === 'StaticText' && name && name.length > 2;
+
+      if (!isKeep && !isSubstantialText) {
+        // Process children at same depth
+        const children = childrenMap.get(nodeId) || [];
+        for (const childId of children) {
+          renderNode(childId, depth);
+        }
+        return;
+      }
+
+      const indent = '  '.repeat(depth);
+      const isInteractive = INTERACTIVE_ROLES.has(role);
+
+      // Assign ref ID only to interactive elements
+      let ref = '';
+      if (isInteractive) {
+        ref = `e${++refCounter}`;
+        refMap.set(ref, {
+          role,
+          name,
+          value,
+          nodeId: node.nodeId,
+          backendDOMNodeId: node.backendDOMNodeId,
+        });
+      }
+
+      // Build the line
+      const displayRole = role === 'StaticText' ? 'text' : role;
+      const parts = [];
+
+      if (ref) {
+        parts.push(`[${displayRole} ${ref}]`);
+      } else {
+        parts.push(`[${displayRole}]`);
+      }
+
+      if (name) parts.push(`"${name}"`);
+      if (value && value !== name) parts.push(`value="${value}"`);
+
+      // URL for links
+      const url = getNodeUrl(node);
+      if (url) {
+        parts.push(`→ ${compactUrl(url)}`);
+      }
+
+      // State flags
+      const flags = getStateFlags(node);
+      if (flags.length > 0) {
+        parts.push(`(${flags.join(', ')})`);
+      }
+
+      lines.push(`${indent}${parts.join(' ')}`);
+
+      // Process children
+      const children = childrenMap.get(nodeId) || [];
+      for (const childId of children) {
+        renderNode(childId, depth + 1);
+      }
+    }
+
+    // Find root node(s) — nodes without parents
+    const rootIds = [];
+    for (const node of nodes) {
+      if (!parentMap.has(node.nodeId)) {
+        rootIds.push(node.nodeId);
+      }
+    }
+
+    for (const rootId of rootIds) {
+      renderNode(rootId, 0);
+    }
+
+    if (lines.length === 0) {
+      return { snapshot: '(no interesting accessible elements found)', refMap: new Map() };
+    }
+
+    return { snapshot: lines.join('\n'), refMap };
+  } finally {
+    await cdpSession.detach().catch(() => {});
+  }
+}
+
 export async function getContent(page, { scope = 'article', format = 'markdown' } = {}) {
   if (scope === 'article') {
     // Strip scripts, styles, SVGs, and other non-content elements in-browser
@@ -120,6 +359,12 @@ export async function getContent(page, { scope = 'article', format = 'markdown' 
         const result = await Defuddle(html, pageUrl, { separateMarkdown: true });
         return result;
       }
+      case 'links': {
+        const result = await Defuddle(html, pageUrl);
+        const title = await page.title();
+        const links = extractLinksFromHtml(result.content || '', pageUrl);
+        return { url: pageUrl, title, links };
+      }
       case 'markdown':
       default: {
         const result = await Defuddle(html, pageUrl, { markdown: true });
@@ -149,6 +394,23 @@ export async function getContent(page, { scope = 'article', format = 'markdown' 
         const title = await page.title();
         const markdown = htmlToMarkdown(html);
         return { url: pageUrl, title, html, markdown };
+      }
+      case 'links': {
+        const pageUrl = page.url();
+        const title = await page.title();
+        const links = await page.evaluate(() => {
+          const seen = new Set();
+          const result = [];
+          for (const a of document.querySelectorAll('a[href]')) {
+            const url = a.href;
+            if (!url || url === '#' || url.startsWith('javascript:') || url.startsWith('data:')) continue;
+            if (seen.has(url)) continue;
+            seen.add(url);
+            result.push({ title: (a.textContent || '').trim(), url });
+          }
+          return result;
+        });
+        return { url: pageUrl, title, links };
       }
       case 'markdown':
       default: {
