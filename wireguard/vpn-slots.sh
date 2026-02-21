@@ -12,7 +12,7 @@
 # State is stored in /var/run/vpn-slots/ (file-based, shared across processes).
 #
 
-VPN_CONFIG_DIR="/vpn"
+VPN_CONFIG_DIR="/vpn/active"
 MAX_VPN_SLOTS="${MAX_VPN_SLOTS:-5}"
 STATE_DIR="/var/run/vpn-slots"
 LOCK_FILE="/var/run/vpn-slots.lock"
@@ -197,11 +197,31 @@ create_slot() {
   ip netns exec "$ns" ip addr add "$WG_ADDRESS_V4" dev "$wg_iface"
   ip netns exec "$ns" ip link set "$wg_iface" up
 
-  # Route all traffic through WireGuard (veth route is implicit via subnet)
+  # Extract endpoint IP (strip port)
+  local endpoint_ip="${WG_PEER_ENDPOINT%%:*}"
+
+  # Route WireGuard endpoint through veth to default namespace (avoids circular routing)
+  ip netns exec "$ns" ip route add "${endpoint_ip}/32" via "$ip_br" dev "$veth_ns"
+
+  # Route all other traffic through WireGuard tunnel
   ip netns exec "$ns" ip route add default dev "$wg_iface"
 
+  # In default NS: add explicit /32 route for this endpoint through Docker gateway (eth0)
+  # This bypasses wg-quick's policy routing (suppress_prefixlength 0 allows /32 from main table)
+  local docker_gw
+  docker_gw=$(ip route show default dev eth0 2>/dev/null | awk '{print $3}' | head -1)
+  if [ -n "$docker_gw" ]; then
+    ip route add "${endpoint_ip}/32" via "$docker_gw" dev eth0 2>/dev/null || true
+  fi
+
+  # Allow forwarding and NAT for slot traffic
+  iptables -I FORWARD -i "$veth_br" -j ACCEPT 2>/dev/null || true
+  iptables -I FORWARD -o "$veth_br" -m state --state RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || true
+  iptables -t nat -A POSTROUTING -s "${ip_ns}/32" -j MASQUERADE 2>/dev/null || true
+
   # Start microsocks SOCKS5 proxy inside namespace
-  ip netns exec "$ns" microsocks -i "$ip_ns" -p 1080 &
+  # Redirect stdout/stderr to prevent blocking command substitution in callers
+  ip netns exec "$ns" microsocks -i "$ip_ns" -p 1080 </dev/null >/dev/null 2>&1 &
   local socks_pid=$!
   sleep 0.5
 
@@ -239,6 +259,22 @@ destroy_slot() {
     if [ -n "$pid" ]; then
       kill "$pid" 2>/dev/null
       wait "$pid" 2>/dev/null
+    fi
+  fi
+
+  # Remove iptables rules
+  local ip_ns="10.200.${idx}.2"
+  iptables -D FORWARD -i "$veth_br" -j ACCEPT 2>/dev/null || true
+  iptables -D FORWARD -o "$veth_br" -m state --state RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || true
+  iptables -t nat -D POSTROUTING -s "${ip_ns}/32" -j MASQUERADE 2>/dev/null || true
+
+  # Remove endpoint route from default NS
+  if [ -f "${STATE_DIR}/slot-${idx}.json" ]; then
+    local endpoint
+    endpoint=$(jq -r '.endpoint // empty' "${STATE_DIR}/slot-${idx}.json" 2>/dev/null)
+    if [ -n "$endpoint" ]; then
+      local endpoint_ip="${endpoint%%:*}"
+      ip route del "${endpoint_ip}/32" 2>/dev/null || true
     fi
   fi
 

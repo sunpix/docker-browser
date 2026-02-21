@@ -1,21 +1,28 @@
 #!/bin/bash
-# mullvad-fetch.sh — Fetch Mullvad WireGuard configs from the public API
+# mullvad-fetch.sh — Fetch and manage Mullvad WireGuard configs
 #
-# Reads your PrivateKey and Address from an existing .conf file,
-# then generates configs for any available Mullvad server location.
+# Configs are organized into two directories:
+#   mullvad/all/     — All fetched configs (from Mullvad API)
+#   mullvad/active/  — Symlinks to configs that WireGuard will use
 #
 # Usage:
-#   ./mullvad-fetch.sh list                     List all available locations
+#   ./mullvad-fetch.sh list                     List all Mullvad locations
 #   ./mullvad-fetch.sh servers <location>       List servers in a location
-#   ./mullvad-fetch.sh fetch <location>         Generate configs for a location
-#   ./mullvad-fetch.sh fetch-all                Generate configs for ALL locations
-#   ./mullvad-fetch.sh clean [<location>]       Remove generated configs (keeps originals)
+#   ./mullvad-fetch.sh fetch <location>         Fetch configs for a location
+#   ./mullvad-fetch.sh fetch-all                Fetch configs for ALL locations
+#   ./mullvad-fetch.sh activate <location>      Activate a location (add to active/)
+#   ./mullvad-fetch.sh deactivate <location>    Deactivate a location (remove from active/)
+#   ./mullvad-fetch.sh status                   Show active vs available configs
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-MULLVAD_DIR="$SCRIPT_DIR/mullvad"
+AVAILABLE_DIR="$SCRIPT_DIR/mullvad/all"
+ACTIVE_DIR="$SCRIPT_DIR/mullvad/active"
 RELAY_API="https://api.mullvad.net/app/v1/relays"
+
+# Ensure directories exist
+mkdir -p "$AVAILABLE_DIR" "$ACTIVE_DIR"
 
 # Check dependencies
 for cmd in curl jq; do
@@ -46,13 +53,15 @@ fetch_relays() {
 get_interface_config() {
     if [ "$INTERFACE_LOADED" = true ]; then return; fi
 
+    # Look for an existing config in available/ or active/
     local existing_conf
-    existing_conf=$(find "$MULLVAD_DIR" -maxdepth 1 -name "*.conf" -type f 2>/dev/null | head -1)
+    existing_conf=$(find "$AVAILABLE_DIR" "$ACTIVE_DIR" -maxdepth 1 -name "*.conf" -type f 2>/dev/null | head -1)
 
     if [ -z "$existing_conf" ]; then
-        echo "ERROR: No existing .conf files found in $MULLVAD_DIR"
-        echo "Need at least one existing config to extract PrivateKey and Address."
+        echo "ERROR: No existing .conf files found."
+        echo "Need at least one config to extract PrivateKey and Address."
         echo "Download one from https://mullvad.net/en/account/#/wireguard-config/"
+        echo "and place it in mullvad/all/"
         exit 1
     fi
 
@@ -74,11 +83,23 @@ get_interface_config() {
 cmd_list() {
     fetch_relays
 
+    # Collect active locations for marking
+    local active_locations=""
+    for f in "$ACTIVE_DIR"/*.conf; do
+        [ -e "$f" ] || continue
+        local name
+        name=$(basename "$f" .conf)
+        # Extract location: everything before the last -wg-NNN
+        local loc
+        loc=$(echo "$name" | sed 's/-wg-[0-9]*$//')
+        active_locations="$active_locations $loc "
+    done
+
     echo "Available Mullvad WireGuard locations"
     echo "====================================="
     echo ""
-    printf "  %-14s %-35s %s\n" "LOCATION" "CITY, COUNTRY" "SERVERS"
-    printf "  %-14s %-35s %s\n" "--------" "-------------" "-------"
+    printf "  %-14s %-35s %-8s %s\n" "LOCATION" "CITY, COUNTRY" "SERVERS" "STATUS"
+    printf "  %-14s %-35s %-8s %s\n" "--------" "-------------" "-------" "------"
 
     echo "$RELAY_DATA" | jq -r '
         .locations as $locs |
@@ -93,17 +114,20 @@ cmd_list() {
         | .[]
         | .location as $loc
         | ($locs[$loc] // {country: "Unknown", city: "Unknown"}) as $info
-        | "  \($loc)  \($info.city), \($info.country)  \(.count)"
-    ' | while IFS= read -r line; do
-        # Parse and re-format with proper alignment
-        loc=$(echo "$line" | awk '{print $1}')
-        count=$(echo "$line" | awk '{print $NF}')
-        city=$(echo "$line" | sed "s/^  $loc  //" | sed "s/  $count$//")
-        printf "  %-14s %-35s %s\n" "$loc" "$city" "$count"
+        | "\(. location)|\($info.city), \($info.country)|\(.count)"
+    ' | while IFS='|' read -r loc city count; do
+        local status=""
+        if [[ "$active_locations" == *" $loc "* ]]; then
+            status="ACTIVE"
+        fi
+        printf "  %-14s %-35s %-8s %s\n" "$loc" "$city" "$count" "$status"
     done
 
     echo ""
-    echo "Usage: $0 fetch <location>  (e.g., $0 fetch us-nyc)"
+    echo "Commands:"
+    echo "  $0 fetch <location>       Fetch configs to available/"
+    echo "  $0 activate <location>    Add to active/"
+    echo "  $0 deactivate <location>  Remove from active/"
 }
 
 cmd_servers() {
@@ -172,7 +196,7 @@ generate_configs() {
         hostname=$(echo "$server" | jq -r '.hostname')
         pubkey=$(echo "$server" | jq -r '.public_key')
         ipv4=$(echo "$server" | jq -r '.ipv4_addr_in')
-        conf_file="$MULLVAD_DIR/${hostname}.conf"
+        conf_file="$AVAILABLE_DIR/${hostname}.conf"
 
         cat > "$conf_file" <<EOF
 [Interface]
@@ -189,7 +213,7 @@ EOF
         generated=$((generated + 1))
     done < <(echo "$servers" | jq -c '.[]')
 
-    echo "    -> $generated config(s) written"
+    echo "    -> $generated config(s) written to all/"
 }
 
 cmd_fetch() {
@@ -198,10 +222,12 @@ cmd_fetch() {
     fetch_relays
 
     echo ""
-    echo "Generating configs for: $location"
+    echo "Fetching configs for: $location"
     generate_configs "$location"
     echo ""
-    echo "Done! Configs saved to $MULLVAD_DIR/"
+    echo "Done! Configs saved to mullvad/all/"
+    echo ""
+    echo "To activate: $0 activate $location"
 }
 
 cmd_fetch_all() {
@@ -221,52 +247,113 @@ cmd_fetch_all() {
     loc_count=$(echo "$locations" | wc -l)
 
     echo ""
-    echo "Generating configs for all $loc_count locations..."
+    echo "Fetching configs for all $loc_count locations..."
     echo ""
 
-    local total=0
     while IFS= read -r location; do
         generate_configs "$location"
-        total=$((total + 1))
     done <<< "$locations"
 
     local conf_count
-    conf_count=$(find "$MULLVAD_DIR" -name "*.conf" -type f | wc -l)
+    conf_count=$(find "$AVAILABLE_DIR" -name "*.conf" -type f | wc -l)
 
     echo ""
-    echo "Done! $conf_count total config(s) in $MULLVAD_DIR/"
+    echo "Done! $conf_count total config(s) in mullvad/all/"
 }
 
-cmd_clean() {
-    local pattern="${1:-}"
+cmd_activate() {
+    local location="$1"
 
-    if [ -z "$pattern" ]; then
-        echo "This will remove ALL .conf files except nl-ams-* (your originals)."
-        read -rp "Continue? [y/N] " confirm
-        if [[ ! "$confirm" =~ ^[Yy]$ ]]; then
-            echo "Aborted."
-            exit 0
-        fi
+    # Find matching configs in available/
+    local configs
+    configs=$(find "$AVAILABLE_DIR" -maxdepth 1 -name "${location}-*.conf" -type f 2>/dev/null | sort)
 
-        local count=0
-        while IFS= read -r f; do
-            local basename
-            basename=$(basename "$f")
-            if [[ ! "$basename" =~ ^nl-ams- ]]; then
-                rm "$f"
-                count=$((count + 1))
-            fi
-        done < <(find "$MULLVAD_DIR" -maxdepth 1 -name "*.conf" -type f)
+    if [ -z "$configs" ]; then
+        echo "No configs found for '$location' in all/."
+        echo ""
+        echo "Fetch them first: $0 fetch $location"
+        exit 1
+    fi
 
-        echo "Removed $count config(s). Original nl-ams-* configs preserved."
-    else
-        local count=0
-        while IFS= read -r f; do
-            rm "$f"
+    local count=0
+    while IFS= read -r conf; do
+        local name
+        name=$(basename "$conf")
+        if [ ! -e "$ACTIVE_DIR/$name" ]; then
+            cp "$conf" "$ACTIVE_DIR/$name"
             count=$((count + 1))
-        done < <(find "$MULLVAD_DIR" -maxdepth 1 -name "${pattern}-*.conf" -type f)
+        fi
+    done <<< "$configs"
 
-        echo "Removed $count config(s) matching '${pattern}-*'."
+    local total
+    total=$(find "$ACTIVE_DIR" -name "${location}-*.conf" | wc -l)
+
+    echo "Activated $count new config(s) for $location ($total total active)"
+}
+
+cmd_deactivate() {
+    local location="$1"
+
+    local count=0
+    while IFS= read -r f; do
+        [ -e "$f" ] || continue
+        rm "$f"
+        count=$((count + 1))
+    done < <(find "$ACTIVE_DIR" -maxdepth 1 -name "${location}-*.conf" 2>/dev/null)
+
+    if [ "$count" -eq 0 ]; then
+        echo "No active configs found for '$location'."
+    else
+        echo "Deactivated $count config(s) for $location"
+    fi
+}
+
+cmd_status() {
+    echo "VPN Config Status"
+    echo "================="
+    echo ""
+
+    local available_count
+    local all_count
+    all_count=$(find "$AVAILABLE_DIR" -name "*.conf" -type f 2>/dev/null | wc -l)
+
+    local active_count
+    active_count=$(find "$ACTIVE_DIR" -name "*.conf" 2>/dev/null | wc -l)
+
+    echo "  All:    $all_count configs in mullvad/all/"
+    echo "  Active: $active_count configs in mullvad/active/"
+    echo ""
+
+    if [ "$active_count" -gt 0 ]; then
+        echo "  Active locations:"
+
+        local locations=""
+        for f in "$ACTIVE_DIR"/*.conf; do
+            [ -e "$f" ] || continue
+            local name
+            name=$(basename "$f" .conf)
+            local loc
+            loc=$(echo "$name" | sed 's/-wg-[0-9]*$//')
+            locations="$locations$loc"$'\n'
+        done
+
+        echo "$locations" | sort -u | while IFS= read -r loc; do
+            [ -z "$loc" ] && continue
+            local loc_count
+            loc_count=$(find "$ACTIVE_DIR" -name "${loc}-*.conf" 2>/dev/null | wc -l)
+            printf "    %-14s %s config(s)\n" "$loc" "$loc_count"
+        done
+    else
+        echo "  No active configs! Activate with: $0 activate <location>"
+    fi
+
+    echo ""
+
+    if [ "$all_count" -gt 0 ]; then
+        local avail_locations
+        avail_locations=$(find "$AVAILABLE_DIR" -name "*.conf" -type f -exec basename {} .conf \; | sed 's/-wg-[0-9]*$//' | sort -u | wc -l)
+        echo "  Available locations: $avail_locations"
+        echo "  Run '$0 list' to see all locations with details"
     fi
 }
 
@@ -297,29 +384,49 @@ case "${1:-}" in
     fetch-all)
         cmd_fetch_all
         ;;
-    clean)
-        cmd_clean "${2:-}"
+    activate)
+        if [ -z "${2:-}" ]; then
+            echo "Usage: $0 activate <location>"
+            echo "Example: $0 activate us-nyc"
+            exit 1
+        fi
+        cmd_activate "$2"
+        ;;
+    deactivate)
+        if [ -z "${2:-}" ]; then
+            echo "Usage: $0 deactivate <location>"
+            echo "Example: $0 deactivate us-nyc"
+            exit 1
+        fi
+        cmd_deactivate "$2"
+        ;;
+    status)
+        cmd_status
         ;;
     *)
-        echo "Mullvad WireGuard Config Fetcher"
+        echo "Mullvad WireGuard Config Manager"
         echo "================================"
         echo ""
-        echo "Fetches server configs from the Mullvad API and generates"
-        echo "WireGuard .conf files using your existing credentials."
+        echo "Fetches server configs from the Mullvad API and manages"
+        echo "which VPN endpoints are active for WireGuard to use."
+        echo ""
+        echo "  mullvad/all/     All fetched configs"
+        echo "  mullvad/active/  Configs WireGuard will use"
         echo ""
         echo "Commands:"
-        echo "  $0 list                  List all available locations"
-        echo "  $0 servers <location>    Show servers in a location"
-        echo "  $0 fetch <location>      Generate configs for a location"
-        echo "  $0 fetch-all             Generate configs for ALL locations"
-        echo "  $0 clean [<location>]    Remove generated configs"
+        echo "  $0 list                    List all Mullvad locations"
+        echo "  $0 servers <location>      Show servers in a location"
+        echo "  $0 fetch <location>        Fetch configs to all/"
+        echo "  $0 fetch-all               Fetch ALL locations to all/"
+        echo "  $0 activate <location>     Activate a location"
+        echo "  $0 deactivate <location>   Deactivate a location"
+        echo "  $0 status                  Show active vs available"
         echo ""
         echo "Examples:"
-        echo "  $0 list"
-        echo "  $0 fetch se-got          Gothenburg, Sweden"
-        echo "  $0 fetch us-nyc          New York, USA"
-        echo "  $0 fetch-all             Every available location"
-        echo "  $0 clean us-nyc          Remove only us-nyc configs"
-        echo "  $0 clean                 Remove all except nl-ams originals"
+        echo "  $0 fetch-all               Fetch every Mullvad location"
+        echo "  $0 activate us-nyc         Activate New York servers"
+        echo "  $0 activate se-sto         Activate Stockholm servers"
+        echo "  $0 deactivate nl-ams       Deactivate Amsterdam servers"
+        echo "  $0 status                  See what's active"
         ;;
 esac

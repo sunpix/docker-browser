@@ -13,13 +13,13 @@ cleanup() {
 }
 trap cleanup SIGTERM SIGINT
 
-# Find all .conf files in /vpn directory
-configs=(/vpn/*.conf)
+# Find all .conf files in /vpn/active directory
+configs=(/vpn/active/*.conf)
 
 # Check if any config files exist
 if [ ! -e "${configs[0]}" ]; then
-    echo "ERROR: No WireGuard configuration files found in /vpn/"
-    echo "Please download your Mullvad WireGuard configs and place them in the wireguard/mullvad/ directory"
+    echo "ERROR: No WireGuard configuration files found in /vpn/active/"
+    echo "Activate configs with: ./mullvad-fetch.sh activate <location>"
     exit 1
 fi
 
