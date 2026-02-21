@@ -37,7 +37,7 @@ function validateCode(code) {
  * @param {string} tenantId - Tenant identifier
  * @returns {{ output: string[], error: string|null, duration: number }}
  */
-export async function runScript(code, timeoutMs = 30000, sessionId = 'default', tenantId) {
+export async function runScript(code, timeoutMs = 30000, sessionId = 'default', tenantId, opts = {}) {
   const output = [];
   const startTime = Date.now();
   let page = null;
@@ -48,7 +48,7 @@ export async function runScript(code, timeoutMs = 30000, sessionId = 'default', 
   };
 
   try {
-    const { context } = await getOrCreateContext(tenantId, sessionId);
+    const { context } = await getOrCreateContext(tenantId, sessionId, opts);
 
     // Create a new page for this script execution
     page = await context.newPage();

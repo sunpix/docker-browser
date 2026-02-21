@@ -1,0 +1,390 @@
+#!/bin/bash
+#
+# VPN Slot Manager — Network namespace-based WireGuard tunnels with SOCKS5 proxies.
+#
+# Each slot creates:
+#   - Network namespace: vpn-{i}
+#   - Veth pair: veth-br{i} (default ns, 10.200.{i}.1/30) <-> veth-ns{i} (vpn ns, 10.200.{i}.2/30)
+#   - WireGuard interface inside namespace with selected Mullvad config
+#   - microsocks SOCKS5 proxy listening on 10.200.{i}.2:1080
+#   - DNS resolution via Mullvad DNS (10.64.0.1)
+#
+# State is stored in /var/run/vpn-slots/ (file-based, shared across processes).
+#
+
+VPN_CONFIG_DIR="/vpn"
+MAX_VPN_SLOTS="${MAX_VPN_SLOTS:-5}"
+STATE_DIR="/var/run/vpn-slots"
+LOCK_FILE="/var/run/vpn-slots.lock"
+
+# Ensure state directory exists
+mkdir -p "$STATE_DIR"
+
+##
+# Acquire an exclusive lock for slot operations.
+##
+acquire_lock() {
+  exec 9>"$LOCK_FILE"
+  flock -w 10 9 || {
+    echo "[VPN Slot] ERROR: Failed to acquire lock" >&2
+    return 1
+  }
+}
+
+##
+# Release lock.
+##
+release_lock() {
+  flock -u 9 2>/dev/null
+  exec 9>&- 2>/dev/null
+}
+
+##
+# Get the list of available config names (without .conf extension).
+##
+list_configs() {
+  local configs=()
+  for f in "$VPN_CONFIG_DIR"/*.conf; do
+    [ -f "$f" ] || continue
+    configs+=("$(basename "$f" .conf)")
+  done
+  printf '%s\n' "${configs[@]}"
+}
+
+##
+# Count active slots.
+##
+count_slots() {
+  local count=0
+  for f in "$STATE_DIR"/slot-*.json; do
+    [ -f "$f" ] && ((count++))
+  done
+  echo "$count"
+}
+
+##
+# Parse a WireGuard config file and extract fields.
+# Sets: WG_PRIVATE_KEY, WG_ADDRESS_V4, WG_ADDRESS_V6, WG_PEER_PUBLIC_KEY, WG_PEER_ENDPOINT, WG_PEER_ALLOWED_IPS
+##
+parse_wg_config() {
+  local config_path="$1"
+  WG_PRIVATE_KEY=""
+  WG_ADDRESS_V4=""
+  WG_ADDRESS_V6=""
+  WG_PEER_PUBLIC_KEY=""
+  WG_PEER_ENDPOINT=""
+  WG_PEER_ALLOWED_IPS=""
+
+  local section=""
+  while IFS= read -r line; do
+    line="${line%%#*}"       # strip comments
+    line="${line// /}"       # strip spaces
+    [ -z "$line" ] && continue
+
+    case "$line" in
+      \[Interface\]) section="interface" ;;
+      \[Peer\])      section="peer" ;;
+      *)
+        local key="${line%%=*}"
+        local val="${line#*=}"
+        case "$section" in
+          interface)
+            case "$key" in
+              PrivateKey) WG_PRIVATE_KEY="$val" ;;
+              Address)
+                IFS=',' read -ra addrs <<< "$val"
+                for addr in "${addrs[@]}"; do
+                  addr="${addr// /}"
+                  if [[ "$addr" == *:* ]]; then
+                    WG_ADDRESS_V6="$addr"
+                  else
+                    WG_ADDRESS_V4="$addr"
+                  fi
+                done
+                ;;
+            esac
+            ;;
+          peer)
+            case "$key" in
+              PublicKey)   WG_PEER_PUBLIC_KEY="$val" ;;
+              Endpoint)    WG_PEER_ENDPOINT="$val" ;;
+              AllowedIPs)  WG_PEER_ALLOWED_IPS="$val" ;;
+            esac
+            ;;
+        esac
+        ;;
+    esac
+  done < "$config_path"
+}
+
+##
+# Create a VPN slot.
+# Usage: create_slot <slot_index> <config_path>
+##
+create_slot() {
+  local idx="$1"
+  local config_path="$2"
+  local config_name
+  config_name="$(basename "$config_path" .conf)"
+  local ns="vpn-${idx}"
+  local veth_br="veth-br${idx}"
+  local veth_ns="veth-ns${idx}"
+  local ip_br="10.200.${idx}.1"
+  local ip_ns="10.200.${idx}.2"
+  local wg_iface="wg0"
+
+  echo "[VPN Slot] Creating slot ${idx} with config ${config_name}..." >&2
+
+  # Parse config
+  parse_wg_config "$config_path"
+  if [ -z "$WG_PRIVATE_KEY" ] || [ -z "$WG_PEER_PUBLIC_KEY" ] || [ -z "$WG_PEER_ENDPOINT" ]; then
+    echo "[VPN Slot] ERROR: Failed to parse config ${config_path}" >&2
+    return 1
+  fi
+
+  # Create network namespace
+  ip netns add "$ns" 2>/dev/null || {
+    echo "[VPN Slot] ERROR: Failed to create namespace ${ns}" >&2
+    return 1
+  }
+
+  # Set up DNS inside namespace
+  mkdir -p "/etc/netns/${ns}"
+  echo "nameserver 10.64.0.1" > "/etc/netns/${ns}/resolv.conf"
+
+  # Bring up loopback in namespace
+  ip netns exec "$ns" ip link set lo up
+
+  # Create veth pair
+  ip link add "$veth_br" type veth peer name "$veth_ns" || {
+    echo "[VPN Slot] ERROR: Failed to create veth pair" >&2
+    ip netns delete "$ns"
+    return 1
+  }
+
+  # Move one end into namespace
+  ip link set "$veth_ns" netns "$ns"
+
+  # Configure addresses
+  ip addr add "${ip_br}/30" dev "$veth_br"
+  ip link set "$veth_br" up
+  ip netns exec "$ns" ip addr add "${ip_ns}/30" dev "$veth_ns"
+  ip netns exec "$ns" ip link set "$veth_ns" up
+
+  # Create WireGuard interface inside namespace
+  ip netns exec "$ns" ip link add "$wg_iface" type wireguard || {
+    echo "[VPN Slot] ERROR: Failed to create WireGuard interface in ${ns}" >&2
+    destroy_slot "$idx"
+    return 1
+  }
+
+  # Write WireGuard private key to temp file
+  local keyfile="/tmp/wg-key-${idx}"
+  echo "$WG_PRIVATE_KEY" > "$keyfile"
+  chmod 600 "$keyfile"
+
+  # Configure WireGuard
+  ip netns exec "$ns" wg set "$wg_iface" \
+    private-key "$keyfile" \
+    peer "$WG_PEER_PUBLIC_KEY" \
+    endpoint "$WG_PEER_ENDPOINT" \
+    allowed-ips "0.0.0.0/0,::0/0" \
+    persistent-keepalive 25
+
+  rm -f "$keyfile"
+
+  # Assign the Mullvad tunnel IP
+  ip netns exec "$ns" ip addr add "$WG_ADDRESS_V4" dev "$wg_iface"
+  ip netns exec "$ns" ip link set "$wg_iface" up
+
+  # Route all traffic through WireGuard (veth route is implicit via subnet)
+  ip netns exec "$ns" ip route add default dev "$wg_iface"
+
+  # Start microsocks SOCKS5 proxy inside namespace
+  ip netns exec "$ns" microsocks -i "$ip_ns" -p 1080 &
+  local socks_pid=$!
+  sleep 0.5
+
+  # Verify microsocks is running
+  if ! kill -0 "$socks_pid" 2>/dev/null; then
+    echo "[VPN Slot] ERROR: microsocks failed to start in ${ns}" >&2
+    destroy_slot "$idx"
+    return 1
+  fi
+
+  # Write state file
+  cat > "${STATE_DIR}/slot-${idx}.json" <<EOF
+{"slotId":${idx},"config":"${config_name}","socksProxy":"${ip_ns}:1080","socksPid":${socks_pid},"endpoint":"${WG_PEER_ENDPOINT}"}
+EOF
+
+  echo "[VPN Slot] Slot ${idx} ready: ${config_name} -> socks5://${ip_ns}:1080" >&2
+  return 0
+}
+
+##
+# Destroy a VPN slot.
+# Usage: destroy_slot <slot_index>
+##
+destroy_slot() {
+  local idx="$1"
+  local ns="vpn-${idx}"
+  local veth_br="veth-br${idx}"
+
+  echo "[VPN Slot] Destroying slot ${idx}..." >&2
+
+  # Kill microsocks via state file
+  if [ -f "${STATE_DIR}/slot-${idx}.json" ]; then
+    local pid
+    pid=$(jq -r '.socksPid // empty' "${STATE_DIR}/slot-${idx}.json" 2>/dev/null)
+    if [ -n "$pid" ]; then
+      kill "$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null
+    fi
+  fi
+
+  # Remove veth from default namespace (removes both ends)
+  ip link delete "$veth_br" 2>/dev/null || true
+
+  # Delete namespace (kills remaining processes, removes interfaces)
+  ip netns delete "$ns" 2>/dev/null || true
+
+  # Clean DNS config
+  rm -rf "/etc/netns/${ns}" 2>/dev/null || true
+
+  # Clean temp key
+  rm -f "/tmp/wg-key-${idx}" 2>/dev/null || true
+
+  # Remove state file
+  rm -f "${STATE_DIR}/slot-${idx}.json" 2>/dev/null || true
+
+  echo "[VPN Slot] Slot ${idx} destroyed" >&2
+}
+
+##
+# List active slots as JSON.
+##
+list_slots() {
+  echo "["
+  local first=true
+  for f in "$STATE_DIR"/slot-*.json; do
+    [ -f "$f" ] || continue
+    local data
+    data=$(cat "$f")
+    local pid
+    pid=$(echo "$data" | jq -r '.socksPid // empty')
+    local running=false
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      running=true
+    fi
+    if [ "$first" = true ]; then
+      first=false
+    else
+      echo ","
+    fi
+    echo "$data" | jq -c ". + {\"running\": $running} | del(.socksPid)"
+  done
+  echo "]"
+}
+
+##
+# Find the next available slot index.
+##
+next_available_slot() {
+  for ((i=0; i<100; i++)); do
+    if [ ! -f "${STATE_DIR}/slot-${i}.json" ]; then
+      echo "$i"
+      return 0
+    fi
+  done
+  return 1
+}
+
+##
+# Pick the next config using round-robin (stored in state file).
+##
+next_config_rr() {
+  local configs
+  mapfile -t configs < <(list_configs)
+  local count=${#configs[@]}
+  if [ "$count" -eq 0 ]; then
+    return 1
+  fi
+
+  local rr_file="${STATE_DIR}/.rr_index"
+  local rr_index=0
+  if [ -f "$rr_file" ]; then
+    rr_index=$(cat "$rr_file" 2>/dev/null || echo 0)
+  fi
+
+  local config="${configs[$((rr_index % count))]}"
+  echo $(( (rr_index + 1) % count )) > "$rr_file"
+  echo "$config"
+}
+
+##
+# Assign a slot: auto-select or use specified config.
+# Usage: assign_slot [config_name]
+# Outputs JSON result.
+##
+assign_slot() {
+  local requested_config="$1"
+
+  acquire_lock || return 1
+
+  local current_count
+  current_count=$(count_slots)
+
+  if [ "$current_count" -ge "$MAX_VPN_SLOTS" ]; then
+    release_lock
+    echo "{\"error\":\"Max VPN slots reached (${MAX_VPN_SLOTS})\"}"
+    return 1
+  fi
+
+  local config_name
+  if [ -n "$requested_config" ]; then
+    config_name="$requested_config"
+  else
+    config_name=$(next_config_rr) || {
+      release_lock
+      echo '{"error":"No VPN configs available"}'
+      return 1
+    }
+  fi
+
+  local config_path="${VPN_CONFIG_DIR}/${config_name}.conf"
+  if [ ! -f "$config_path" ]; then
+    release_lock
+    echo "{\"error\":\"Config not found: ${config_name}\"}"
+    return 1
+  fi
+
+  local slot_idx
+  slot_idx=$(next_available_slot) || {
+    release_lock
+    echo '{"error":"No slot index available"}'
+    return 1
+  }
+
+  if create_slot "$slot_idx" "$config_path"; then
+    release_lock
+    local ip_ns="10.200.${slot_idx}.2"
+    echo "{\"slotId\":${slot_idx},\"config\":\"${config_name}\",\"socksProxy\":\"${ip_ns}:1080\"}"
+    return 0
+  else
+    release_lock
+    echo '{"error":"Failed to create VPN slot"}'
+    return 1
+  fi
+}
+
+##
+# Destroy all active slots (cleanup).
+##
+destroy_all_slots() {
+  for f in "$STATE_DIR"/slot-*.json; do
+    [ -f "$f" ] || continue
+    local idx
+    idx=$(jq -r '.slotId' "$f" 2>/dev/null)
+    [ -n "$idx" ] && destroy_slot "$idx"
+  done
+}

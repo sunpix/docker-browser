@@ -16,6 +16,7 @@ import { getContent, getEnrichedSnapshot } from './contentExtractor.mjs';
 import { getPage, getOrCreateContext, listSessions, destroySession, focusSession, ensureConnection } from './sessionManager.mjs';
 import { initKeyStore, resolveKey, createKey, listKeys, revokeKey, deleteKey } from './keyStore.mjs';
 import { getOrCreateTenant, getTenant, isTenantRunning, getTenantsHealth } from './tenantBrowser.mjs';
+import { listConfigs as listVpnConfigs, listSlots as listVpnSlots } from './vpnManager.mjs';
 import { checkRate } from './rateLimiter.mjs';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
@@ -57,6 +58,13 @@ function validateAdminKey(req) {
  */
 function getSessionId(url, body) {
   return url.searchParams.get('session') || body?.session || 'default';
+}
+
+/**
+ * Extract VPN config name from request URL params or POST body.
+ */
+function getVpnConfig(url, body) {
+  return url.searchParams.get('vpn') || body?.vpn || null;
 }
 
 function serveDashboard(req, res) {
@@ -234,6 +242,32 @@ export function startProxy(getHealthInfo) {
       return serveVncPage(req, res, url);
     }
 
+    // --- VPN endpoints ---
+
+    // List available VPN configs
+    if (path === '/vpn/configs' && req.method === 'GET') {
+      try {
+        const configs = await listVpnConfigs();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(configs));
+      } catch (err) {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'VPN API not available', details: err.message }));
+      }
+    }
+
+    // List active VPN slots
+    if (path === '/vpn/slots' && req.method === 'GET') {
+      try {
+        const slots = await listVpnSlots();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(slots));
+      } catch (err) {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'VPN API not available', details: err.message }));
+      }
+    }
+
     // --- Session management endpoints ---
 
     // List sessions (filtered by tenant)
@@ -270,8 +304,9 @@ export function startProxy(getHealthInfo) {
         const body = await readBody(req);
         const timeout = body.timeout || 30000;
         const sessionId = getSessionId(url, body);
-        console.log(`Running script (${body.code?.length || 0} chars, timeout: ${timeout}ms, session: ${sessionId}, tenant: ${tenantId})...`);
-        const result = await runScript(body.code, timeout, sessionId, tenantId);
+        const vpnConfig = getVpnConfig(url, body);
+        console.log(`Running script (${body.code?.length || 0} chars, timeout: ${timeout}ms, session: ${sessionId}, tenant: ${tenantId}${vpnConfig ? `, vpn: ${vpnConfig}` : ''})...`);
+        const result = await runScript(body.code, timeout, sessionId, tenantId, { vpn: vpnConfig });
         console.log(`Script finished in ${result.duration}ms${result.error ? ' (with error)' : ''}`);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify(result));
@@ -289,8 +324,9 @@ export function startProxy(getHealthInfo) {
         const scope = url.searchParams.get('scope') || 'article';
         const targetUrl = url.searchParams.get('url');
         const sessionId = getSessionId(url);
+        const vpnConfig = getVpnConfig(url);
 
-        const page = await getPage(tenantId, sessionId);
+        const page = await getPage(tenantId, sessionId, { vpn: vpnConfig });
 
         // Navigate to URL if provided
         if (targetUrl) {
@@ -332,7 +368,8 @@ export function startProxy(getHealthInfo) {
     // CDP JSON endpoints — route to tenant's browser for discovery
     if (path.startsWith('/json')) {
       try {
-        const slot = await getOrCreateTenant(tenantId);
+        const vpnConfig = getVpnConfig(url);
+        const slot = await getOrCreateTenant(tenantId, { vpn: vpnConfig });
         const cdpRes = await fetch(`http://127.0.0.1:${slot.cdpPort}${path}`);
         const body = await cdpRes.text();
         // Rewrite internal WebSocket URLs to point through the proxy
@@ -389,7 +426,8 @@ export function startProxy(getHealthInfo) {
     // VNC WebSocket bridge — /vnc/ws
     if (path === '/vnc/ws') {
       try {
-        const slot = await getOrCreateTenant(tenantId);
+        const vpnConfig = urlObj.searchParams.get('vpn') || null;
+        const slot = await getOrCreateTenant(tenantId, { vpn: vpnConfig });
         vncWss.handleUpgrade(req, socket, head, (ws) => {
           console.log(`[VNC] WebSocket bridge opened for tenant "${tenantId}" → VNC port ${slot.vncPort}`);
           bridgeWsToTcp(ws, slot.vncPort);
@@ -407,7 +445,8 @@ export function startProxy(getHealthInfo) {
 
     // CDP WebSocket — ensure tenant browser exists
     try {
-      const slot = await getOrCreateTenant(tenantId);
+      const vpnConfig = urlObj.searchParams.get('vpn') || null;
+      const slot = await getOrCreateTenant(tenantId, { vpn: vpnConfig });
       if (!isTenantRunning(tenantId)) {
         socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
         socket.destroy();
@@ -453,7 +492,8 @@ async function serveVncPage(req, res, url) {
   const { tenantId } = resolveApiKey(req);
   let vncPassword = '';
   try {
-    const slot = await getOrCreateTenant(tenantId);
+    const vpnConfig = getVpnConfig(url);
+    const slot = await getOrCreateTenant(tenantId, { vpn: vpnConfig });
     vncPassword = escapeJsString(slot.vncPassword || '');
   } catch {}
 

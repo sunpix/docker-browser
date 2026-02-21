@@ -166,8 +166,9 @@ export function isTenantContext(tenantId, browserContextId) {
  * Get or establish the persistent Playwright CDP connection for a specific tenant.
  * Each tenant has its own browser process and CDP connection.
  * @param {string} tenantId
+ * @param {{ vpn?: string }} [opts]
  */
-export async function ensureConnection(tenantId) {
+export async function ensureConnection(tenantId, opts = {}) {
   const existing = tenantBrowsers.get(tenantId);
   if (existing?.isConnected()) return existing;
 
@@ -184,7 +185,7 @@ export async function ensureConnection(tenantId) {
   connecting.set(tenantId, true);
   try {
     // This triggers browser creation if tenant doesn't exist yet
-    const slot = await getOrCreateTenant(tenantId);
+    const slot = await getOrCreateTenant(tenantId, opts);
 
     console.log(`[Session] Connecting to tenant "${tenantId}" CDP on port ${slot.cdpPort}...`);
     const browser = await chromium.connectOverCDP(`http://127.0.0.1:${slot.cdpPort}`, {
@@ -250,7 +251,7 @@ function extractBrowserContextId(context) {
  * @param {string} [sessionId='default'] - Session identifier
  * @returns {Promise<{ context: import('playwright-core').BrowserContext, sessionId: string }>}
  */
-export async function getOrCreateContext(tenantId, sessionId = 'default') {
+export async function getOrCreateContext(tenantId, sessionId = 'default', opts = {}) {
   const key = internalKey(tenantId, sessionId);
   const existing = sessions.get(key);
   if (existing) {
@@ -269,7 +270,7 @@ export async function getOrCreateContext(tenantId, sessionId = 'default') {
     }
   }
 
-  const browser = await ensureConnection(tenantId);
+  const browser = await ensureConnection(tenantId, opts);
 
   // Try to restore persisted storage state (cookies + localStorage)
   const savedState = loadSessionState(tenantId, sessionId);
@@ -313,8 +314,8 @@ export async function getOrCreateContext(tenantId, sessionId = 'default') {
  * @param {string} [sessionId='default']
  * @returns {Promise<import('playwright-core').Page>}
  */
-export async function getPage(tenantId, sessionId = 'default') {
-  const { context } = await getOrCreateContext(tenantId, sessionId);
+export async function getPage(tenantId, sessionId = 'default', opts = {}) {
+  const { context } = await getOrCreateContext(tenantId, sessionId, opts);
   const pages = context.pages();
   return pages[pages.length - 1] || await context.newPage();
 }

@@ -8,6 +8,7 @@ import { spawn } from 'child_process';
 import { mkdirSync, existsSync, rmSync } from 'fs';
 import { randomBytes } from 'crypto';
 import { launchBrowser, isPortRunning } from './browserLauncher.mjs';
+import { assignSlot, releaseSlot, getTenantSlot } from './vpnManager.mjs';
 
 const TENANT_TTL_MINUTES = parseInt(process.env.TENANT_TTL_MINUTES) || 60;
 const SCREEN_WIDTH = parseInt(process.env.SCREEN_WIDTH) || 1920;
@@ -31,6 +32,8 @@ const BASE_CDP_PORT = 9223;
  * @property {import('child_process').ChildProcess | null} vncProcess
  * @property {import('child_process').ChildProcess[] | null} autocutselProcs
  * @property {{ process: import('child_process').ChildProcess, stop: Function } | null} browserHandle
+ * @property {{ slotId: number, config: string, socksProxy: string } | null} vpnSlot
+ * @property {string | null} vpnConfig - requested VPN config (for restarts)
  * @property {number} lastAccess
  * @property {boolean} starting - true while the tenant is being initialized
  * @property {boolean} stopped - true when teardown has been initiated
@@ -169,9 +172,10 @@ function spawnAutocutsel(display) {
  * Returns the tenant slot with port info.
  *
  * @param {string} tenantId
+ * @param {{ vpn?: string }} [opts] - Optional VPN config name
  * @returns {Promise<TenantSlot>}
  */
-export async function getOrCreateTenant(tenantId) {
+export async function getOrCreateTenant(tenantId, opts = {}) {
   // Return existing tenant
   const existing = tenants.get(tenantId);
   if (existing && !existing.stopped) {
@@ -184,7 +188,7 @@ export async function getOrCreateTenant(tenantId) {
     return creating.get(tenantId);
   }
 
-  const promise = createTenant(tenantId);
+  const promise = createTenant(tenantId, opts.vpn || null);
   creating.set(tenantId, promise);
   try {
     const slot = await promise;
@@ -197,15 +201,16 @@ export async function getOrCreateTenant(tenantId) {
 /**
  * Internal: create a new tenant slot.
  * @param {string} tenantId
+ * @param {string | null} vpnConfig - optional VPN config name
  * @returns {Promise<TenantSlot>}
  */
-async function createTenant(tenantId) {
+async function createTenant(tenantId, vpnConfig = null) {
   const ports = allocatePorts();
   const userDataDir = `${TENANT_DATA_BASE}/${tenantId}/chromium`;
   const vncPassword = randomBytes(12).toString('base64url');
   mkdirSync(userDataDir, { recursive: true });
 
-  console.log(`[Tenant] Creating tenant "${tenantId}" — display:${ports.display} VNC:${ports.vncPort} CDP:${ports.cdpPort}`);
+  console.log(`[Tenant] Creating tenant "${tenantId}" — display:${ports.display} VNC:${ports.vncPort} CDP:${ports.cdpPort}${vpnConfig ? ` VPN:${vpnConfig}` : ''}`);
 
   /** @type {TenantSlot} */
   const slot = {
@@ -218,6 +223,8 @@ async function createTenant(tenantId) {
     vncProcess: null,
     autocutselProcs: null,
     browserHandle: null,
+    vpnSlot: null,
+    vpnConfig,
     lastAccess: Date.now(),
     starting: true,
     stopped: false,
@@ -226,6 +233,15 @@ async function createTenant(tenantId) {
   tenants.set(tenantId, slot);
 
   try {
+    // 0. Assign VPN slot (before browser launch)
+    try {
+      slot.vpnSlot = await assignSlot(tenantId, vpnConfig);
+      console.log(`[Tenant] VPN assigned for "${tenantId}": ${slot.vpnSlot.config} → socks5://${slot.vpnSlot.socksProxy}`);
+    } catch (err) {
+      console.warn(`[Tenant] VPN assignment failed for "${tenantId}": ${err.message} — browser will use default tunnel`);
+      slot.vpnSlot = null;
+    }
+
     // 1. Start Xvfb
     slot.xvfbProcess = spawnXvfb(ports.display);
     slot.xvfbProcess.on('exit', () => {
@@ -243,11 +259,12 @@ async function createTenant(tenantId) {
     // 3. Start x11vnc (with per-tenant password)
     slot.vncProcess = spawnVnc(ports.display, ports.vncPort, vncPassword);
 
-    // 4. Launch browser
+    // 4. Launch browser (with SOCKS proxy if VPN is assigned)
     slot.browserHandle = await launchBrowser({
       display: ports.display,
       cdpPort: ports.cdpPort,
       userDataDir,
+      proxyServer: slot.vpnSlot?.socksProxy || undefined,
     });
 
     // Wire up crash auto-restart
@@ -283,6 +300,7 @@ async function restartBrowser(slot) {
       display: slot.display,
       cdpPort: slot.cdpPort,
       userDataDir: slot.userDataDir,
+      proxyServer: slot.vpnSlot?.socksProxy || undefined,
     });
 
     slot.browserHandle.onExit(() => {
@@ -320,6 +338,12 @@ async function destroyTenantSlot(slot) {
   if (slot.browserHandle) {
     try { slot.browserHandle.stop(); } catch {}
     slot.browserHandle = null;
+  }
+
+  // Release VPN slot
+  if (slot.vpnSlot) {
+    try { await releaseSlot(slot.tenantId); } catch {}
+    slot.vpnSlot = null;
   }
 
   // Kill VNC
@@ -396,6 +420,7 @@ export function getTenantsHealth() {
       starting: slot.starting,
       lastAccess: slot.lastAccess,
       idleMinutes: Math.floor((Date.now() - slot.lastAccess) / 60000),
+      vpn: slot.vpnSlot ? { config: slot.vpnSlot.config, socksProxy: slot.vpnSlot.socksProxy } : null,
     });
   }
   return result;

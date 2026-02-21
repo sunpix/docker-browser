@@ -79,6 +79,52 @@ function htmlTablesToText(text) {
  */
 
 /**
+ * Known tracking/analytics query parameters that are safe to strip from URLs.
+ */
+const TRACKING_PARAMS = new Set([
+  // Google Analytics / Ads
+  'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id', 'utm_cid',
+  '_ga', '_gl', '_gid', 'gclid', 'gclsrc', 'dclid', 'gbraid', 'wbraid',
+  // Facebook / Meta
+  'fbclid', 'fb_action_ids', 'fb_action_types', 'fb_source', 'fb_ref',
+  // Microsoft / Bing
+  'msclkid',
+  // Social / other ad platforms
+  'twclid', 'ttclid', 'yclid', 'li_fat_id',
+  // Email marketing
+  'mc_cid', 'mc_eid', '_hsenc', '_hsmi', 'vero_id', 'mkt_tok',
+  // Misc analytics / tracking
+  's_cid', 's_kwcid', 'sa_t', 'ref', 'ref_src', 'ref_url',
+  'trk', 'trkCampaign',
+  // Indeed-specific
+  'xkcb', 'camk', 'fvj', 'vjs', 'bb',
+]);
+
+/**
+ * Strip known tracking query parameters from a URL string.
+ * Returns the cleaned URL, or the original string if parsing fails.
+ */
+function cleanUrl(urlString) {
+  try {
+    const url = new URL(urlString);
+    let changed = false;
+    for (const key of [...url.searchParams.keys()]) {
+      if (TRACKING_PARAMS.has(key) || key.startsWith('trk.')) {
+        url.searchParams.delete(key);
+        changed = true;
+      }
+    }
+    if (!changed) return urlString;
+    // Remove trailing '?' when all params were stripped
+    let result = url.toString();
+    if (result.endsWith('?')) result = result.slice(0, -1);
+    return result;
+  } catch {
+    return urlString;
+  }
+}
+
+/**
  * Extract links from an HTML string using regex.
  * Returns deduplicated array of { title, url } with absolute URLs.
  */
@@ -92,7 +138,7 @@ function extractLinksFromHtml(html, baseUrl) {
     const title = m[2].replace(/<[^>]*>/g, '').trim();
     if (!rawHref || rawHref === '#' || rawHref.startsWith('javascript:') || rawHref.startsWith('data:')) continue;
     try {
-      const abs = new URL(rawHref, baseUrl).href;
+      const abs = cleanUrl(new URL(rawHref, baseUrl).href);
       if (!seen.has(abs)) {
         seen.add(abs);
         links.push({ title, url: abs });
@@ -398,7 +444,7 @@ export async function getContent(page, { scope = 'article', format = 'markdown' 
       case 'links': {
         const pageUrl = page.url();
         const title = await page.title();
-        const links = await page.evaluate(() => {
+        const rawLinks = await page.evaluate(() => {
           const seen = new Set();
           const result = [];
           for (const a of document.querySelectorAll('a[href]')) {
@@ -410,6 +456,16 @@ export async function getContent(page, { scope = 'article', format = 'markdown' 
           }
           return result;
         });
+        // Clean tracking params and re-deduplicate
+        const seen = new Set();
+        const links = [];
+        for (const link of rawLinks) {
+          const cleaned = cleanUrl(link.url);
+          if (!seen.has(cleaned)) {
+            seen.add(cleaned);
+            links.push({ title: link.title, url: cleaned });
+          }
+        }
         return { url: pageUrl, title, links };
       }
       case 'markdown':

@@ -25,9 +25,9 @@ function getExtensionPaths() {
 
 /**
  * Build browser launch arguments.
- * @param {{ cdpPort: number, userDataDir: string }} config
+ * @param {{ cdpPort: number, userDataDir: string, proxyServer?: string }} config
  */
-export function getBrowserArgs({ cdpPort, userDataDir }) {
+export function getBrowserArgs({ cdpPort, userDataDir, proxyServer }) {
   const extensions = getExtensionPaths();
 
   return [
@@ -37,6 +37,9 @@ export function getBrowserArgs({ cdpPort, userDataDir }) {
 
     // User data
     `--user-data-dir=${userDataDir}`,
+
+    // SOCKS proxy for VPN routing (if assigned)
+    ...(proxyServer ? [`--proxy-server=socks5://${proxyServer}`, '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] : []),
 
     // Window
     '--start-maximized',
@@ -225,14 +228,14 @@ export async function isPortRunning(cdpPort) {
 
 /**
  * Launch a browser and return a handle with process info and auto-restart support.
- * @param {{ display: number, cdpPort: number, userDataDir: string }} config
+ * @param {{ display: number, cdpPort: number, userDataDir: string, proxyServer?: string }} config
  * @returns {Promise<{ process: import('child_process').ChildProcess, cdpPort: number, display: number, onExit: (cb: Function) => void, stop: () => void }>}
  */
-export async function launchBrowser({ display, cdpPort, userDataDir }) {
+export async function launchBrowser({ display, cdpPort, userDataDir, proxyServer }) {
   cleanStaleLocks(userDataDir);
   patchPreferences(userDataDir);
 
-  const args = getBrowserArgs({ cdpPort, userDataDir });
+  const args = getBrowserArgs({ cdpPort, userDataDir, proxyServer });
   console.log(`[Launcher] Launching Brave on :${display} CDP:${cdpPort}...`);
 
   const browserProcess = spawn(BRAVE_PATH, args, {
