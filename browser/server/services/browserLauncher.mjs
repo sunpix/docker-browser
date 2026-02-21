@@ -45,11 +45,12 @@ export function getBrowserArgs({ cdpPort, userDataDir, proxyServer }) {
     '--start-maximized',
     '--no-startup-window',
 
-    // GPU — SwiftShader provides software WebGL that passes fingerprinting
-    '--use-gl=angle',
-    '--use-angle=swiftshader-webgl',
+    // GPU — use EGL for hardware-accelerated path (falls back gracefully without GPU)
+    // Note: SwiftShader (--use-angle=swiftshader-webgl) provides WebGL but is detected
+    // by Cloudflare Turnstile as a software renderer, causing challenge failures.
+    '--disable-software-rasterizer',
+    '--use-gl=egl',
     '--enable-webgl',
-    '--enable-webgl2',
     '--ignore-gpu-blocklist',
     '--enable-accelerated-2d-canvas',
     '--disable-dev-shm-usage',
@@ -108,6 +109,7 @@ export function getBrowserArgs({ cdpPort, userDataDir, proxyServer }) {
     '--force-fieldtrials=*BackgroundTracing/default/',
     '--disable-hang-monitor',
     '--disable-prompt-on-repost',
+    '--disable-session-crashed-bubble',
     '--disable-domain-reliability',
     '--propagate-iph-for-testing',
   ];
@@ -121,6 +123,12 @@ function cleanStaleLocks(userDataDir) {
   const lockFiles = ['SingletonLock', 'SingletonCookie', 'SingletonSocket'];
   for (const file of lockFiles) {
     const p = join(userDataDir, file);
+    try { rmSync(p, { force: true }); } catch { /* ignore */ }
+  }
+  // Remove session restore files to prevent crash recovery from reopening old tabs
+  const sessionFiles = ['Current Session', 'Current Tabs', 'Last Session', 'Last Tabs'];
+  for (const file of sessionFiles) {
+    const p = join(userDataDir, 'Default', file);
     try { rmSync(p, { force: true }); } catch { /* ignore */ }
   }
 }
@@ -186,18 +194,13 @@ function patchPreferences(userDataDir) {
   prefs.session.restore_on_startup = 4; // 4 = open URLs
   prefs.session.startup_urls = ['about:blank'];
 
+  // Mark profile as cleanly exited to prevent crash recovery restoring old tabs
+  prefs.profile = prefs.profile || {};
+  prefs.profile.exited_cleanly = true;
+  prefs.profile.exit_type = 'Normal';
+
   // Disable Brave wayback machine
   prefs.brave.wayback_machine_enabled = false;
-
-  // WebRTC IP handling — disable non-proxied UDP to prevent IP leaks
-  prefs.webrtc = prefs.webrtc || {};
-  prefs.webrtc.ip_handling_policy = 'disable_non_proxied_udp';
-  prefs.webrtc.multiple_routes_enabled = false;
-  prefs.webrtc.nonproxied_udp_enabled = false;
-
-  // Brave Shields: enable fingerprint protection but keep WebRTC restricted
-  prefs.brave.shields = prefs.brave.shields || {};
-  prefs.brave.shields.fingerprinting_v2 = 1; // Standard fingerprint protection
 
   writeFileSync(prefsPath, JSON.stringify(prefs));
 

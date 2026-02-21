@@ -376,7 +376,8 @@ export function startProxy(getHealthInfo) {
           return res.end(`# ${title}\n# ${pageUrl}\n\n${snapshot}`);
         }
 
-        const result = await getContent(page, { scope, format });
+        const element = url.searchParams.get('element') || undefined;
+        const result = await getContent(page, { scope, format, element });
 
         // Set Content-Type based on format
         const contentTypes = {

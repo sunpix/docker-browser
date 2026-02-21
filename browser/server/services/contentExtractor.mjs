@@ -362,8 +362,44 @@ export async function getEnrichedSnapshot(page) {
   }
 }
 
-export async function getContent(page, { scope = 'article', format = 'markdown' } = {}) {
+export async function getContent(page, { scope = 'article', format = 'markdown', element } = {}) {
   if (scope === 'article') {
+    // If an element selector is provided, extract that element's content directly
+    // instead of running Defuddle article detection.
+    if (element) {
+      const extracted = await page.evaluate((selector) => {
+        const el = document.querySelector(selector);
+        if (!el) return null;
+        // Clean non-content elements from a clone
+        const clone = el.cloneNode(true);
+        for (const rm of clone.querySelectorAll('script, style, svg, link[rel="stylesheet"], noscript')) {
+          rm.remove();
+        }
+        return clone.innerHTML;
+      }, element);
+
+      if (!extracted) {
+        throw new Error(`Element not found: ${element}`);
+      }
+
+      const pageUrl = page.url();
+      const title = await page.title();
+
+      switch (format) {
+        case 'html':
+          return extracted;
+        case 'json':
+          return { url: pageUrl, title, html: extracted, markdown: htmlToMarkdown(extracted) };
+        case 'links':
+          return { url: pageUrl, title, links: extractLinksFromHtml(extracted, pageUrl) };
+        case 'markdown':
+        default: {
+          const header = title ? `# ${title}\n\nURL: ${pageUrl}\n\n---\n\n` : '';
+          return header + htmlToMarkdown(extracted);
+        }
+      }
+    }
+
     // Strip scripts, styles, SVGs, and other non-content elements in-browser
     // before serializing — dramatically reduces HTML size for Defuddle parsing.
     const html = await page.evaluate(() => {

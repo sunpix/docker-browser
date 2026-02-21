@@ -293,6 +293,14 @@ reconfig_slot() {
   ip netns exec "$ns" ip link set "$wg_iface" down
   ip netns exec "$ns" ip addr flush dev "$wg_iface"
 
+  # Remove all existing peers (different servers have different public keys;
+  # without this, the old peer stays and both claim allowed-ips 0.0.0.0/0,
+  # causing traffic to route to the stale peer → "handshake: never")
+  local old_peer
+  for old_peer in $(ip netns exec "$ns" wg show "$wg_iface" peers 2>/dev/null); do
+    ip netns exec "$ns" wg set "$wg_iface" peer "$old_peer" remove 2>/dev/null || true
+  done
+
   # Write new private key
   local keyfile="/tmp/wg-key-${idx}"
   echo "$WG_PRIVATE_KEY" > "$keyfile"
@@ -324,6 +332,10 @@ reconfig_slot() {
   if [ -n "$docker_gw" ]; then
     ip route add "${new_endpoint_ip}/32" via "$docker_gw" dev eth0 2>/dev/null || true
   fi
+
+  # Force an initial WireGuard handshake by sending traffic through the tunnel.
+  # Uses curl since ping is not installed; targets Mullvad DNS to trigger a handshake.
+  ( sleep 0.3; ip netns exec "$ns" curl -so /dev/null --max-time 3 http://10.64.0.1/ 2>/dev/null ) &
 
   # Read existing socks info from state
   local socks_pid socks_proxy

@@ -45,16 +45,46 @@
     <screenEdgeWarpTime>400</screenEdgeWarpTime>
     <screenEdgeWarpMouse>false</screenEdgeWarpMouse>
 
-    <!-- Frame/Titlebar/Close/Maximize/Iconify — all disabled, no window controls -->
+    <!-- Frame — allow moving/resizing windows by dragging borders -->
     <context name="Frame">
+      <mousebind button="Left" action="Press">
+        <action name="Focus"/>
+        <action name="Raise"/>
+      </mousebind>
+      <mousebind button="Left" action="Drag">
+        <action name="Resize"/>
+      </mousebind>
     </context>
+
+    <!-- Titlebar — drag to move, double-click to maximize -->
     <context name="Titlebar">
+      <mousebind button="Left" action="Press">
+        <action name="Focus"/>
+        <action name="Raise"/>
+      </mousebind>
+      <mousebind button="Left" action="Drag">
+        <action name="Move"/>
+      </mousebind>
+      <mousebind button="Left" action="DoubleClick">
+        <action name="ToggleMaximizeFull"/>
+      </mousebind>
     </context>
+
+    <!-- Window control buttons -->
     <context name="Close">
+      <mousebind button="Left" action="Click">
+        <action name="Close"/>
+      </mousebind>
     </context>
     <context name="Maximize">
+      <mousebind button="Left" action="Click">
+        <action name="ToggleMaximizeFull"/>
+      </mousebind>
     </context>
     <context name="Iconify">
+      <mousebind button="Left" action="Click">
+        <action name="Iconify"/>
+      </mousebind>
     </context>
 
     <!-- Client area (inside windows) — just focus/raise -->
@@ -90,7 +120,7 @@
     <!-- Maximize all windows by default -->
     <application class="*">
       <maximized>yes</maximized>
-      <decor>no</decor>
+      <decor>yes</decor>
     </application>
   </applications>
 
