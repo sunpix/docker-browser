@@ -108,7 +108,36 @@ handle_request() {
       ;;
 
     *)
-      if [ "$method" = "DELETE" ] && [[ "$path_only" =~ ^/slots/([0-9]+)$ ]]; then
+      if [ "$method" = "POST" ] && [[ "$path_only" =~ ^/slots/([0-9]+)/switch$ ]]; then
+        local slot_id="${BASH_REMATCH[1]}"
+        if [ ! -f "${STATE_DIR}/slot-${slot_id}.json" ]; then
+          send 404 "Not Found" '{"error":"Slot not found"}'
+        else
+          local config
+          config=$(get_param "config")
+          if [ -z "$config" ] && [ -n "$body" ]; then
+            config=$(echo "$body" | jq -r '.config // empty' 2>/dev/null)
+          fi
+          if [ -z "$config" ]; then
+            send 400 "Bad Request" '{"error":"Missing config parameter"}'
+          else
+            local config_path="${VPN_CONFIG_DIR}/${config}.conf"
+            if [ ! -f "$config_path" ]; then
+              send 400 "Bad Request" "{\"error\":\"Config not found: ${config}\"}"
+            else
+              acquire_lock || { send 500 "Internal Server Error" '{"error":"Lock failed"}'; return; }
+              if reconfig_slot "$slot_id" "$config_path" 2>/dev/null; then
+                release_lock
+                local ip_ns="10.200.${slot_id}.2"
+                send 200 "OK" "{\"slotId\":${slot_id},\"config\":\"${config}\",\"socksProxy\":\"${ip_ns}:1080\"}"
+              else
+                release_lock
+                send 500 "Internal Server Error" '{"error":"Failed to reconfigure VPN slot"}'
+              fi
+            fi
+          fi
+        fi
+      elif [ "$method" = "DELETE" ] && [[ "$path_only" =~ ^/slots/([0-9]+)$ ]]; then
         local slot_id="${BASH_REMATCH[1]}"
         if [ -f "${STATE_DIR}/slot-${slot_id}.json" ]; then
           destroy_slot "$slot_id" 2>/dev/null
@@ -199,7 +228,33 @@ case "$method $path_only" in
     send 200 "OK" "$json"
     ;;
   *)
-    if [ "$method" = "DELETE" ] && [[ "$path_only" =~ ^/slots/([0-9]+)$ ]]; then
+    if [ "$method" = "POST" ] && [[ "$path_only" =~ ^/slots/([0-9]+)/switch$ ]]; then
+      slot_id="${BASH_REMATCH[1]}"
+      if [ ! -f "${STATE_DIR}/slot-${slot_id}.json" ]; then
+        send 404 "Not Found" '{"error":"Slot not found"}'
+      else
+        config=$(get_param "config")
+        [ -z "$config" ] && [ -n "$body" ] && config=$(echo "$body" | jq -r '.config // empty' 2>/dev/null)
+        if [ -z "$config" ]; then
+          send 400 "Bad Request" '{"error":"Missing config parameter"}'
+        else
+          config_path="${VPN_CONFIG_DIR}/${config}.conf"
+          if [ ! -f "$config_path" ]; then
+            send 400 "Bad Request" "{\"error\":\"Config not found: ${config}\"}"
+          else
+            acquire_lock || { send 500 "Internal Server Error" '{"error":"Lock failed"}'; exit 1; }
+            if reconfig_slot "$slot_id" "$config_path" 2>/dev/null; then
+              release_lock
+              ip_ns="10.200.${slot_id}.2"
+              send 200 "OK" "{\"slotId\":${slot_id},\"config\":\"${config}\",\"socksProxy\":\"${ip_ns}:1080\"}"
+            else
+              release_lock
+              send 500 "Internal Server Error" '{"error":"Failed to reconfigure VPN slot"}'
+            fi
+          fi
+        fi
+      fi
+    elif [ "$method" = "DELETE" ] && [[ "$path_only" =~ ^/slots/([0-9]+)$ ]]; then
       slot_id="${BASH_REMATCH[1]}"
       if [ -f "${STATE_DIR}/slot-${slot_id}.json" ]; then
         destroy_slot "$slot_id" 2>/dev/null

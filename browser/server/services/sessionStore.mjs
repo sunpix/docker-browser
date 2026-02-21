@@ -32,6 +32,14 @@ export function initSessionStore() {
     )
   `);
 
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS tenant_vpn_prefs (
+      tenant_id TEXT PRIMARY KEY,
+      vpn_config TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    )
+  `);
+
   const count = db.prepare('SELECT COUNT(*) as n FROM sessions').get().n;
   console.log(`[SessionStore] Initialized (${count} persisted session(s))`);
 }
@@ -101,4 +109,39 @@ export function listPersistedSessions(tenantId) {
   return db.prepare(
     'SELECT session_id as sessionId, updated_at as updatedAt FROM sessions WHERE tenant_id = ?'
   ).all(tenantId);
+}
+
+/**
+ * Save (upsert) a tenant's VPN preference.
+ * @param {string} tenantId
+ * @param {string} vpnConfig
+ */
+export function saveTenantVpnPref(tenantId, vpnConfig) {
+  db.prepare(`
+    INSERT INTO tenant_vpn_prefs (tenant_id, vpn_config, updated_at)
+    VALUES (?, ?, ?)
+    ON CONFLICT(tenant_id) DO UPDATE SET
+      vpn_config = excluded.vpn_config,
+      updated_at = excluded.updated_at
+  `).run(tenantId, vpnConfig, Date.now());
+}
+
+/**
+ * Load a tenant's saved VPN preference.
+ * @param {string} tenantId
+ * @returns {string | null}
+ */
+export function loadTenantVpnPref(tenantId) {
+  const row = db.prepare(
+    'SELECT vpn_config FROM tenant_vpn_prefs WHERE tenant_id = ?'
+  ).get(tenantId);
+  return row?.vpn_config || null;
+}
+
+/**
+ * Delete a tenant's VPN preference.
+ * @param {string} tenantId
+ */
+export function deleteTenantVpnPref(tenantId) {
+  db.prepare('DELETE FROM tenant_vpn_prefs WHERE tenant_id = ?').run(tenantId);
 }

@@ -245,6 +245,101 @@ EOF
 }
 
 ##
+# Hot-swap WireGuard config inside an existing slot (no microsocks restart).
+# Usage: reconfig_slot <slot_index> <new_config_path>
+##
+reconfig_slot() {
+  local idx="$1"
+  local config_path="$2"
+  local config_name
+  config_name="$(basename "$config_path" .conf)"
+  local ns="vpn-${idx}"
+  local wg_iface="wg0"
+  local ip_br="10.200.${idx}.1"
+  local ip_ns="10.200.${idx}.2"
+  local state_file="${STATE_DIR}/slot-${idx}.json"
+
+  if [ ! -f "$state_file" ]; then
+    echo "[VPN Slot] ERROR: Slot ${idx} does not exist" >&2
+    return 1
+  fi
+
+  echo "[VPN Slot] Reconfiguring slot ${idx} → ${config_name}..." >&2
+
+  # Parse new config
+  parse_wg_config "$config_path"
+  if [ -z "$WG_PRIVATE_KEY" ] || [ -z "$WG_PEER_PUBLIC_KEY" ] || [ -z "$WG_PEER_ENDPOINT" ]; then
+    echo "[VPN Slot] ERROR: Failed to parse config ${config_path}" >&2
+    return 1
+  fi
+
+  local new_endpoint_ip="${WG_PEER_ENDPOINT%%:*}"
+
+  # Read old endpoint from state
+  local old_endpoint
+  old_endpoint=$(jq -r '.endpoint // empty' "$state_file" 2>/dev/null)
+  local old_endpoint_ip="${old_endpoint%%:*}"
+
+  # Remove old endpoint routes
+  if [ -n "$old_endpoint_ip" ]; then
+    ip netns exec "$ns" ip route del "${old_endpoint_ip}/32" 2>/dev/null || true
+    ip route del "${old_endpoint_ip}/32" 2>/dev/null || true
+  fi
+
+  # Remove old default route through wg0
+  ip netns exec "$ns" ip route del default 2>/dev/null || true
+
+  # Bring down wg0, flush addresses
+  ip netns exec "$ns" ip link set "$wg_iface" down
+  ip netns exec "$ns" ip addr flush dev "$wg_iface"
+
+  # Write new private key
+  local keyfile="/tmp/wg-key-${idx}"
+  echo "$WG_PRIVATE_KEY" > "$keyfile"
+  chmod 600 "$keyfile"
+
+  # Reconfigure wg0 with new key, peer, endpoint
+  ip netns exec "$ns" wg set "$wg_iface" \
+    private-key "$keyfile" \
+    peer "$WG_PEER_PUBLIC_KEY" \
+    endpoint "$WG_PEER_ENDPOINT" \
+    allowed-ips "0.0.0.0/0" \
+    persistent-keepalive 25
+
+  rm -f "$keyfile"
+
+  # Assign new tunnel IP, bring wg0 up
+  ip netns exec "$ns" ip addr add "$WG_ADDRESS_V4" dev "$wg_iface"
+  ip netns exec "$ns" ip link set "$wg_iface" up
+
+  # Add new endpoint route (through veth to default ns)
+  ip netns exec "$ns" ip route add "${new_endpoint_ip}/32" via "$ip_br" dev "veth-ns${idx}"
+
+  # Add new default route through wg0
+  ip netns exec "$ns" ip route add default dev "$wg_iface"
+
+  # Add endpoint route in default ns (Docker gateway)
+  local docker_gw
+  docker_gw=$(ip route show default dev eth0 2>/dev/null | awk '{print $3}' | head -1)
+  if [ -n "$docker_gw" ]; then
+    ip route add "${new_endpoint_ip}/32" via "$docker_gw" dev eth0 2>/dev/null || true
+  fi
+
+  # Read existing socks info from state
+  local socks_pid socks_proxy
+  socks_pid=$(jq -r '.socksPid // empty' "$state_file" 2>/dev/null)
+  socks_proxy=$(jq -r '.socksProxy // empty' "$state_file" 2>/dev/null)
+
+  # Update state file (same slotId/socksProxy/socksPid, new config/endpoint)
+  cat > "$state_file" <<EOF
+{"slotId":${idx},"config":"${config_name}","socksProxy":"${socks_proxy}","socksPid":${socks_pid},"endpoint":"${WG_PEER_ENDPOINT}"}
+EOF
+
+  echo "[VPN Slot] Slot ${idx} reconfigured: ${config_name} -> socks5://${socks_proxy}" >&2
+  return 0
+}
+
+##
 # Destroy a VPN slot.
 # Usage: destroy_slot <slot_index>
 ##

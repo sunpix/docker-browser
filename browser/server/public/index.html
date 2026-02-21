@@ -63,6 +63,9 @@
     .session-item:not(.active) {
       border-left: 2px solid transparent;
     }
+    #vpn-popover .vpn-item { transition: background 0.1s; }
+    #vpn-popover .vpn-item:hover { background: #27272a; }
+    #vpn-popover .vpn-item.current { background: #27272a; color: #34d399; }
     #sidebar {
       transition: width 0.15s ease, min-width 0.15s ease, opacity 0.15s ease;
     }
@@ -110,9 +113,32 @@
         <span class="text-zinc-400">Loading...</span>
       </div>
     </div>
-    <div class="flex items-center gap-4 text-xs text-zinc-500">
-      <span id="connections-badge">0 connections</span>
-      <span>Up: <span id="uptime">-</span></span>
+    <div class="flex items-center gap-3 text-xs">
+      <!-- VPN Button -->
+      <div class="relative" id="vpn-container">
+        <button id="vpn-btn" onclick="toggleVpnPopover()" class="flex items-center gap-1.5 text-zinc-400 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-2.5 py-1 rounded-md transition-colors">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+          </svg>
+          <span id="vpn-label">No VPN</span>
+          <svg class="w-3 h-3 text-zinc-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </button>
+        <!-- VPN Popover -->
+        <div id="vpn-popover" class="hidden absolute right-0 top-full mt-1.5 w-72 bg-zinc-900 border border-zinc-700 rounded-lg shadow-xl z-50">
+          <div class="px-3 py-2 border-b border-zinc-800">
+            <div class="text-[10px] text-zinc-500 uppercase tracking-wider mb-1">Current VPN</div>
+            <div class="flex items-center justify-between">
+              <span id="vpn-current-name" class="text-sm text-zinc-500">No VPN</span>
+              <button id="vpn-disconnect-btn" onclick="disconnectVpn()" class="hidden text-[10px] text-red-400 hover:text-red-300 bg-red-400/10 hover:bg-red-400/20 px-1.5 py-0.5 rounded transition-colors">Disconnect</button>
+            </div>
+          </div>
+          <div id="vpn-loading" class="hidden px-3 py-4 text-center">
+            <svg class="spinner inline w-4 h-4 text-zinc-500" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+            <span class="text-xs text-zinc-500 ml-2">Switching VPN...</span>
+          </div>
+          <div id="vpn-config-list" class="max-h-64 overflow-y-auto py-1"></div>
+        </div>
+      </div>
       <a href="/vnc" target="_blank" class="text-zinc-400 hover:text-white transition-colors">VNC Fullscreen</a>
     </div>
   </header>
@@ -525,15 +551,10 @@ const page = await browser.newPage();</code></pre>
 
         const badge = document.getElementById('status-badge');
         if (data.browserRunning) {
-          const tenantCount = data.activeTenants || 0;
-          badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span><span class="text-emerald-400 text-xs">Running</span>' +
-            (tenantCount > 0 ? '<span class="text-zinc-500 text-xs ml-1">(' + tenantCount + ' tenant' + (tenantCount !== 1 ? 's' : '') + ')</span>' : '');
+          badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span><span class="text-emerald-400 text-xs">Running</span>';
         } else {
           badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-red-500"></span><span class="text-red-400 text-xs">Down</span>';
         }
-
-        document.getElementById('connections-badge').textContent = data.activeConnections + ' connection' + (data.activeConnections !== 1 ? 's' : '');
-        document.getElementById('uptime').textContent = formatUptime(data.uptime);
 
         const host = location.host;
         const proto = location.protocol;
@@ -545,13 +566,6 @@ const page = await browser.newPage();</code></pre>
       } catch {
         document.getElementById('status-badge').innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-red-500"></span><span class="text-red-400 text-xs">Unreachable</span>';
       }
-    }
-
-    function formatUptime(s) {
-      if (!s && s !== 0) return '-';
-      if (s < 60) return s + 's';
-      if (s < 3600) return Math.floor(s / 60) + 'm ' + (s % 60) + 's';
-      return Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm';
     }
 
     // --- Demo scripts ---
@@ -678,6 +692,148 @@ const page = await browser.newPage();</code></pre>
       }
     });
 
+    // --- VPN management ---
+    let vpnCurrentConfig = null;
+    let vpnConfigs = [];
+    let vpnSwitching = false;
+
+    function toggleVpnPopover() {
+      const popover = document.getElementById('vpn-popover');
+      if (popover.classList.contains('hidden')) {
+        popover.classList.remove('hidden');
+        loadVpnData();
+        setTimeout(() => document.addEventListener('click', closeVpnOnClickOutside), 0);
+      } else {
+        closeVpnPopover();
+      }
+    }
+
+    function closeVpnPopover() {
+      document.getElementById('vpn-popover').classList.add('hidden');
+      document.removeEventListener('click', closeVpnOnClickOutside);
+    }
+
+    function closeVpnOnClickOutside(e) {
+      if (!document.getElementById('vpn-container').contains(e.target)) closeVpnPopover();
+    }
+
+    async function loadVpnData() {
+      try {
+        const [statusRes, configsRes, slotsRes] = await Promise.all([
+          fetch('/vpn/status', { headers: authHeader }),
+          fetch('/vpn/configs', { headers: authHeader }),
+          fetch('/vpn/slots', { headers: authHeader }),
+        ]);
+        if (statusRes.ok) {
+          const s = await statusRes.json();
+          vpnCurrentConfig = s.vpn?.config || null;
+        }
+        if (configsRes.ok) vpnConfigs = await configsRes.json();
+        let activeSlots = [];
+        if (slotsRes.ok) activeSlots = await slotsRes.json();
+        renderVpnPopover(activeSlots);
+        updateVpnButton();
+      } catch {}
+    }
+
+    function renderVpnPopover(activeSlots) {
+      const nameEl = document.getElementById('vpn-current-name');
+      const discBtn = document.getElementById('vpn-disconnect-btn');
+      if (vpnCurrentConfig) {
+        nameEl.textContent = vpnCurrentConfig;
+        nameEl.className = 'text-sm text-emerald-400 font-medium';
+        discBtn.classList.remove('hidden');
+      } else {
+        nameEl.textContent = 'No VPN (default tunnel)';
+        nameEl.className = 'text-sm text-zinc-500';
+        discBtn.classList.add('hidden');
+      }
+
+      const activeSet = new Set((activeSlots || []).map(s => s.config));
+      const list = document.getElementById('vpn-config-list');
+      list.innerHTML = '';
+
+      for (const cfg of vpnConfigs) {
+        const isCurrent = cfg === vpnCurrentConfig;
+        const inUse = activeSet.has(cfg) && !isCurrent;
+        const item = document.createElement('button');
+        item.className = 'vpn-item w-full text-left px-3 py-1.5 text-xs flex items-center justify-between' + (isCurrent ? ' current' : ' text-zinc-300');
+        const name = document.createElement('span');
+        name.textContent = cfg;
+        item.appendChild(name);
+        if (isCurrent) {
+          const badge = document.createElement('span');
+          badge.className = 'text-emerald-400 text-[10px]';
+          badge.textContent = 'active';
+          item.appendChild(badge);
+        } else if (inUse) {
+          const dot = document.createElement('span');
+          dot.className = 'w-1.5 h-1.5 rounded-full bg-amber-500/60';
+          dot.title = 'In use by another tenant';
+          item.appendChild(dot);
+        }
+        if (!isCurrent) item.addEventListener('click', () => selectVpnConfig(cfg));
+        list.appendChild(item);
+      }
+    }
+
+    function updateVpnButton() {
+      const label = document.getElementById('vpn-label');
+      const btn = document.getElementById('vpn-btn');
+      if (vpnCurrentConfig) {
+        label.textContent = vpnCurrentConfig.replace('-wg-', '-');
+        btn.classList.remove('border-zinc-700');
+        btn.classList.add('border-emerald-700/50');
+      } else {
+        label.textContent = 'No VPN';
+        btn.classList.remove('border-emerald-700/50');
+        btn.classList.add('border-zinc-700');
+      }
+    }
+
+    async function selectVpnConfig(config) {
+      if (vpnSwitching) return;
+      vpnSwitching = true;
+      document.getElementById('vpn-loading').classList.remove('hidden');
+      document.getElementById('vpn-config-list').classList.add('hidden');
+      try {
+        const res = await fetch('/vpn/switch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeader },
+          body: JSON.stringify({ config }),
+        });
+        const result = await res.json();
+        if (res.ok) {
+          vpnCurrentConfig = result.vpn || null;
+          updateVpnButton();
+        } else {
+          alert('VPN switch failed: ' + (result.error || 'Unknown error'));
+        }
+      } catch (err) {
+        alert('VPN switch failed: ' + err.message);
+      } finally {
+        vpnSwitching = false;
+        document.getElementById('vpn-loading').classList.add('hidden');
+        document.getElementById('vpn-config-list').classList.remove('hidden');
+        await loadVpnData();
+      }
+    }
+
+    async function disconnectVpn() {
+      await selectVpnConfig(null);
+    }
+
+    async function fetchVpnStatus() {
+      try {
+        const res = await fetch('/vpn/status', { headers: authHeader });
+        if (res.ok) {
+          const data = await res.json();
+          vpnCurrentConfig = data.vpn?.config || null;
+          updateVpnButton();
+        }
+      } catch {}
+    }
+
     // --- VNC clipboard bridge ---
     // Receive clipboard text from VNC iframe (fallback when iframe can't access host clipboard directly)
     window.addEventListener('message', (e) => {
@@ -700,6 +856,8 @@ const page = await browser.newPage();</code></pre>
 
       fetchHealth();
       setInterval(fetchHealth, 5000);
+      fetchVpnStatus();
+      setInterval(fetchVpnStatus, 10000);
       loadDemos();
       initSplitter();
 

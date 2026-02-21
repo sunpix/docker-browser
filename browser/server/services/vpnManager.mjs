@@ -120,6 +120,36 @@ export function getTenantSlot(tenantId) {
 }
 
 /**
+ * Hot-swap a tenant's VPN config inside their existing slot (no proxy restart).
+ * @param {string} tenantId
+ * @param {string} newConfig — config name to switch to
+ * @returns {Promise<{ slotId: number, config: string, socksProxy: string }>}
+ */
+export async function reconfigSlot(tenantId, newConfig) {
+  const slotInfo = tenantSlots.get(tenantId);
+  if (!slotInfo) throw new Error('Tenant has no VPN slot');
+
+  const query = `?config=${encodeURIComponent(newConfig)}`;
+  const result = await vpnApiRequest(`/slots/${slotInfo.slotId}/switch${query}`, { method: 'POST' });
+
+  slotInfo.config = result.config;
+  console.log(`[VPN] Reconfigured slot ${slotInfo.slotId} → ${result.config} for tenant "${tenantId}"`);
+  return slotInfo;
+}
+
+/**
+ * Switch a tenant's VPN slot: release current and assign new.
+ * @param {string} tenantId
+ * @param {string | null} newConfig — config name to switch to, or null to disconnect
+ * @returns {Promise<{ slotId: number, config: string, socksProxy: string } | null>}
+ */
+export async function switchSlot(tenantId, newConfig) {
+  await releaseSlot(tenantId);
+  if (!newConfig) return null;
+  return assignSlot(tenantId, newConfig);
+}
+
+/**
  * Check if the VPN API is available.
  * @returns {Promise<boolean>}
  */

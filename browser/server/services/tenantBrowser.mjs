@@ -8,7 +8,8 @@ import { spawn } from 'child_process';
 import { mkdirSync, existsSync, rmSync } from 'fs';
 import { randomBytes } from 'crypto';
 import { launchBrowser, isPortRunning } from './browserLauncher.mjs';
-import { assignSlot, releaseSlot, getTenantSlot } from './vpnManager.mjs';
+import { assignSlot, releaseSlot, reconfigSlot, switchSlot, getTenantSlot } from './vpnManager.mjs';
+import { saveTenantVpnPref, loadTenantVpnPref, deleteTenantVpnPref } from './sessionStore.mjs';
 
 const TENANT_TTL_MINUTES = parseInt(process.env.TENANT_TTL_MINUTES) || 60;
 const SCREEN_WIDTH = parseInt(process.env.SCREEN_WIDTH) || 1920;
@@ -234,12 +235,40 @@ async function createTenant(tenantId, vpnConfig = null) {
 
   try {
     // 0. Assign VPN slot (before browser launch)
+    // If no explicit VPN config, restore saved preference
+    if (!vpnConfig) {
+      try {
+        const savedPref = loadTenantVpnPref(tenantId);
+        if (savedPref) {
+          vpnConfig = savedPref;
+          slot.vpnConfig = vpnConfig;
+          console.log(`[Tenant] Restoring VPN preference for "${tenantId}": ${vpnConfig}`);
+        }
+      } catch {}
+    }
     try {
       slot.vpnSlot = await assignSlot(tenantId, vpnConfig);
       console.log(`[Tenant] VPN assigned for "${tenantId}": ${slot.vpnSlot.config} → socks5://${slot.vpnSlot.socksProxy}`);
+      // Brief pause after VPN slot creation — network interface changes (veth pair)
+      // in the shared namespace need a moment to settle before Chrome's network
+      // monitor initializes, otherwise Chrome reports ERR_NETWORK_CHANGED.
+      await new Promise(r => setTimeout(r, 1000));
     } catch (err) {
-      console.warn(`[Tenant] VPN assignment failed for "${tenantId}": ${err.message} — browser will use default tunnel`);
-      slot.vpnSlot = null;
+      // Smart eviction: if max slots reached, evict the oldest idle tenant's VPN
+      if (vpnConfig && err.message && err.message.includes('Max')) {
+        try {
+          await evictOldestVpn(tenantId);
+          slot.vpnSlot = await assignSlot(tenantId, vpnConfig);
+          console.log(`[Tenant] VPN assigned (after eviction) for "${tenantId}": ${slot.vpnSlot.config} → socks5://${slot.vpnSlot.socksProxy}`);
+          await new Promise(r => setTimeout(r, 1000));
+        } catch (retryErr) {
+          console.warn(`[Tenant] VPN assignment failed for "${tenantId}" after eviction: ${retryErr.message} — browser will use default tunnel`);
+          slot.vpnSlot = null;
+        }
+      } else {
+        console.warn(`[Tenant] VPN assignment failed for "${tenantId}": ${err.message} — browser will use default tunnel`);
+        slot.vpnSlot = null;
+      }
     }
 
     // 1. Start Xvfb
@@ -287,6 +316,31 @@ async function createTenant(tenantId, vpnConfig = null) {
 }
 
 const RESTART_DELAY_MS = 2000;
+
+/**
+ * Stop a browser handle and wait for the process to fully exit.
+ * @param {{ process: import('child_process').ChildProcess, stop: Function } | null} handle
+ * @param {number} [timeoutMs=10000]
+ */
+function stopAndWait(handle, timeoutMs = 10000) {
+  if (!handle) return Promise.resolve();
+  return new Promise((resolve) => {
+    const proc = handle.process;
+    if (!proc || proc.killed || proc.exitCode !== null) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      try { proc.kill('SIGKILL'); } catch {}
+      resolve();
+    }, timeoutMs);
+    proc.once('exit', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    handle.stop();
+  });
+}
 
 /**
  * Restart a crashed browser on the same display/ports.
@@ -453,6 +507,164 @@ export function stopCleanup() {
     clearInterval(cleanupInterval);
     cleanupInterval = null;
   }
+}
+
+/**
+ * Switch a tenant's VPN config.
+ *
+ * Three paths:
+ *   1. Has slot + new config → hot-swap WireGuard (no browser restart)
+ *   2. No slot + new config  → assign new slot + browser restart (first connect)
+ *   3. Has slot + null config → release slot + browser restart (disconnect)
+ *
+ * @param {string} tenantId
+ * @param {string | null} newConfig — config name, or null to disconnect
+ * @returns {Promise<{ changed: boolean, vpn: string | null, socksProxy: string | null }>}
+ */
+export async function switchTenantVpn(tenantId, newConfig) {
+  const slot = tenants.get(tenantId);
+  if (!slot || slot.stopped) {
+    throw new Error(`Tenant "${tenantId}" not found or not running`);
+  }
+
+  const oldConfig = slot.vpnSlot?.config || null;
+  if (oldConfig === newConfig) {
+    return { changed: false, vpn: oldConfig, socksProxy: slot.vpnSlot?.socksProxy || null };
+  }
+
+  console.log(`[Tenant] Switching VPN for "${tenantId}": ${oldConfig || 'none'} → ${newConfig || 'none'}`);
+
+  // Path 1: Hot-swap — tenant already has a VPN slot and wants a different config
+  if (slot.vpnSlot && newConfig) {
+    try {
+      await reconfigSlot(tenantId, newConfig);
+    } catch (err) {
+      console.warn(`[Tenant] Hot-swap failed for "${tenantId}": ${err.message}, falling back to full switch`);
+      // Fall back to destroy + recreate
+      const newSlotInfo = await switchSlot(tenantId, newConfig);
+      slot.vpnSlot = newSlotInfo;
+      slot.vpnConfig = newConfig;
+      saveTenantVpnPref(tenantId, newConfig);
+      // Full switch needs browser restart since slot IP may have changed
+      await restartBrowserForVpnChange(slot, tenantId);
+      return { changed: true, vpn: newConfig, socksProxy: newSlotInfo?.socksProxy || null };
+    }
+
+    slot.vpnConfig = newConfig;
+    saveTenantVpnPref(tenantId, newConfig);
+    console.log(`[Tenant] VPN hot-swapped for "${tenantId}": ${newConfig} (no browser restart)`);
+    return { changed: true, vpn: newConfig, socksProxy: slot.vpnSlot.socksProxy };
+  }
+
+  // Path 2: First connect — no VPN slot yet, assign one and restart browser
+  if (!slot.vpnSlot && newConfig) {
+    let newSlotInfo;
+    try {
+      newSlotInfo = await assignSlot(tenantId, newConfig);
+    } catch (err) {
+      if (err.message && err.message.includes('Max')) {
+        await evictOldestVpn(tenantId);
+        newSlotInfo = await assignSlot(tenantId, newConfig);
+      } else {
+        throw err;
+      }
+    }
+
+    slot.vpnSlot = newSlotInfo;
+    slot.vpnConfig = newConfig;
+    saveTenantVpnPref(tenantId, newConfig);
+    await restartBrowserForVpnChange(slot, tenantId);
+    console.log(`[Tenant] VPN connected for "${tenantId}": ${newConfig} (browser restarted)`);
+    return { changed: true, vpn: newConfig, socksProxy: newSlotInfo.socksProxy };
+  }
+
+  // Path 3: Disconnect — release VPN slot and restart browser without proxy
+  if (slot.vpnSlot && !newConfig) {
+    await releaseSlot(tenantId);
+    slot.vpnSlot = null;
+    slot.vpnConfig = null;
+    deleteTenantVpnPref(tenantId);
+    await restartBrowserForVpnChange(slot, tenantId);
+    console.log(`[Tenant] VPN disconnected for "${tenantId}" (browser restarted)`);
+    return { changed: true, vpn: null, socksProxy: null };
+  }
+
+  // No-op (no slot, disconnect request)
+  return { changed: false, vpn: null, socksProxy: null };
+}
+
+/**
+ * Restart the browser after a VPN slot change (new proxy or proxy removed).
+ * @param {TenantSlot} slot
+ * @param {string} tenantId
+ */
+async function restartBrowserForVpnChange(slot, tenantId) {
+  await stopAndWait(slot.browserHandle);
+  slot.browserHandle = null;
+
+  // Brief pause for network to settle
+  await new Promise(r => setTimeout(r, 1000));
+
+  slot.browserHandle = await launchBrowser({
+    display: slot.display,
+    cdpPort: slot.cdpPort,
+    userDataDir: slot.userDataDir,
+    proxyServer: slot.vpnSlot?.socksProxy || undefined,
+  });
+
+  slot.browserHandle.onExit(() => {
+    if (slot.stopped) return;
+    console.log(`[Tenant] Browser for "${tenantId}" crashed, restarting in ${RESTART_DELAY_MS}ms...`);
+    setTimeout(() => restartBrowser(slot), RESTART_DELAY_MS);
+  });
+}
+
+/**
+ * Evict the oldest idle tenant's VPN slot to free up a slot.
+ * The evicted tenant's browser is restarted without a proxy.
+ * @param {string} excludeTenantId — don't evict this tenant
+ */
+async function evictOldestVpn(excludeTenantId) {
+  let oldest = null;
+  let oldestAccess = Infinity;
+
+  for (const [id, slot] of tenants) {
+    if (id === excludeTenantId) continue;
+    if (slot.stopped || slot.starting) continue;
+    if (!slot.vpnSlot) continue;
+    if (slot.lastAccess < oldestAccess) {
+      oldestAccess = slot.lastAccess;
+      oldest = slot;
+    }
+  }
+
+  if (!oldest) {
+    throw new Error('No VPN slot available for eviction');
+  }
+
+  console.log(`[Tenant] Evicting VPN from "${oldest.tenantId}" (idle ${Math.floor((Date.now() - oldest.lastAccess) / 60000)}min)`);
+
+  // Release the VPN slot
+  await releaseSlot(oldest.tenantId);
+  oldest.vpnSlot = null;
+  oldest.vpnConfig = null;
+
+  // Stop browser and wait for full exit before relaunching
+  await stopAndWait(oldest.browserHandle);
+  oldest.browserHandle = null;
+
+  await new Promise(r => setTimeout(r, 1000));
+
+  oldest.browserHandle = await launchBrowser({
+    display: oldest.display,
+    cdpPort: oldest.cdpPort,
+    userDataDir: oldest.userDataDir,
+  });
+
+  oldest.browserHandle.onExit(() => {
+    if (oldest.stopped) return;
+    setTimeout(() => restartBrowser(oldest), RESTART_DELAY_MS);
+  });
 }
 
 /**

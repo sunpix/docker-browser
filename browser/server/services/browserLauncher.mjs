@@ -39,7 +39,7 @@ export function getBrowserArgs({ cdpPort, userDataDir, proxyServer }) {
     `--user-data-dir=${userDataDir}`,
 
     // SOCKS proxy for VPN routing (if assigned)
-    ...(proxyServer ? [`--proxy-server=socks5://${proxyServer}`, '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] : []),
+    ...(proxyServer ? [`--proxy-server=socks5://${proxyServer}`] : []),
 
     // Window
     '--start-maximized',

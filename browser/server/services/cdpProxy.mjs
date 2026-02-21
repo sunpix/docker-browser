@@ -15,7 +15,7 @@ import { runScript, DEMO_SCRIPTS } from './scriptRunner.mjs';
 import { getContent, getEnrichedSnapshot } from './contentExtractor.mjs';
 import { getPage, getOrCreateContext, listSessions, destroySession, focusSession, ensureConnection } from './sessionManager.mjs';
 import { initKeyStore, resolveKey, createKey, listKeys, revokeKey, deleteKey } from './keyStore.mjs';
-import { getOrCreateTenant, getTenant, isTenantRunning, getTenantsHealth } from './tenantBrowser.mjs';
+import { getOrCreateTenant, getTenant, isTenantRunning, getTenantsHealth, switchTenantVpn } from './tenantBrowser.mjs';
 import { listConfigs as listVpnConfigs, listSlots as listVpnSlots } from './vpnManager.mjs';
 import { checkRate } from './rateLimiter.mjs';
 import { readFileSync } from 'fs';
@@ -265,6 +265,32 @@ export function startProxy(getHealthInfo) {
       } catch (err) {
         res.writeHead(503, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: 'VPN API not available', details: err.message }));
+      }
+    }
+
+    // Get VPN status for this tenant
+    if (path === '/vpn/status' && req.method === 'GET') {
+      const slot = getTenant(tenantId);
+      const vpn = slot?.vpnSlot
+        ? { config: slot.vpnSlot.config, socksProxy: slot.vpnSlot.socksProxy }
+        : null;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ vpn }));
+    }
+
+    // Switch VPN for this tenant
+    if (path === '/vpn/switch' && req.method === 'POST') {
+      if (applyRateLimit(res, `${tenantId}:/vpn/switch`, { windowMs: 60000, max: 5 })) return;
+      try {
+        const body = await readBody(req);
+        const vpnConfig = body.config !== undefined ? body.config : null;
+        const result = await switchTenantVpn(tenantId, vpnConfig);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(result));
+      } catch (err) {
+        const status = err.message.includes('not found') ? 404 : 500;
+        res.writeHead(status, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: err.message }));
       }
     }
 
