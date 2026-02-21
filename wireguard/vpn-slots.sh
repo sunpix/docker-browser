@@ -118,6 +118,44 @@ parse_wg_config() {
 }
 
 ##
+# Verify WireGuard handshake is established inside a namespace.
+# Triggers traffic to force a handshake, then polls for a recent handshake timestamp.
+# Usage: verify_handshake <namespace> <timeout_seconds>
+# Returns 0 on success, 1 on timeout (warn but don't fail).
+##
+verify_handshake() {
+  local ns="$1"
+  local timeout="${2:-8}"
+  local wg_iface="wg0"
+
+  # Trigger traffic to force a WireGuard handshake (fire-and-forget)
+  ip netns exec "$ns" curl -so /dev/null --max-time 3 http://10.64.0.1/ 2>/dev/null &
+
+  local start
+  start=$(date +%s)
+  while true; do
+    local elapsed=$(( $(date +%s) - start ))
+    if [ "$elapsed" -ge "$timeout" ]; then
+      echo "[VPN Slot] WARNING: WireGuard handshake not confirmed in ${ns} after ${timeout}s" >&2
+      return 1
+    fi
+
+    # Read latest handshake timestamp from wg dump (column 5 of peer line)
+    local latest_handshake
+    latest_handshake=$(ip netns exec "$ns" wg show "$wg_iface" dump 2>/dev/null | tail -1 | awk '{print $5}')
+    if [ -n "$latest_handshake" ] && [ "$latest_handshake" -gt 0 ] 2>/dev/null; then
+      local handshake_age=$(( $(date +%s) - latest_handshake ))
+      if [ "$handshake_age" -lt 10 ]; then
+        echo "[VPN Slot] WireGuard handshake confirmed in ${ns} (${handshake_age}s ago)" >&2
+        return 0
+      fi
+    fi
+
+    sleep 0.5
+  done
+}
+
+##
 # Create a VPN slot.
 # Usage: create_slot <slot_index> <config_path>
 ##
@@ -235,6 +273,9 @@ create_slot() {
     return 1
   fi
 
+  # Verify WireGuard handshake (warn on timeout, don't fail — tunnel may still come up)
+  verify_handshake "$ns" 8
+
   # Write state file
   cat > "${STATE_DIR}/slot-${idx}.json" <<EOF
 {"slotId":${idx},"config":"${config_name}","socksProxy":"${ip_ns}:1080","socksPid":${socks_pid},"endpoint":"${WG_PEER_ENDPOINT}"}
@@ -333,9 +374,8 @@ reconfig_slot() {
     ip route add "${new_endpoint_ip}/32" via "$docker_gw" dev eth0 2>/dev/null || true
   fi
 
-  # Force an initial WireGuard handshake by sending traffic through the tunnel.
-  # Uses curl since ping is not installed; targets Mullvad DNS to trigger a handshake.
-  ( sleep 0.3; ip netns exec "$ns" curl -so /dev/null --max-time 3 http://10.64.0.1/ 2>/dev/null ) &
+  # Verify WireGuard handshake with new config (warn on timeout, don't fail)
+  verify_handshake "$ns" 8
 
   # Read existing socks info from state
   local socks_pid socks_proxy

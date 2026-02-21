@@ -7,7 +7,7 @@
 
 import { chromium } from 'playwright-core';
 import WebSocket from 'ws';
-import { getOrCreateTenant, touchTenant } from './tenantBrowser.mjs';
+import { getOrCreateTenant, getTenant, touchTenant } from './tenantBrowser.mjs';
 import { applyToContext as applyCookieConsent } from './cookieConsent.mjs';
 import { saveSessionState, loadSessionState, deleteSessionState, deleteExpiredSessions } from './sessionStore.mjs';
 
@@ -44,7 +44,10 @@ const ntpInterceptors = new Map();
 /**
  * Set up a raw CDP WebSocket that intercepts chrome://newtab/ targets
  * and redirects them to about:blank before the NTP renderer can crash Brave.
- * Uses Target.setAutoAttach with waitForDebuggerOnStart to pause targets.
+ * Uses Target.setAutoAttach WITHOUT waitForDebuggerOnStart — targets are not
+ * paused, so a dropped WebSocket can never permanently block new tabs.
+ * The Brave managed policy (NewTabPageLocation: about:blank) handles NTP at
+ * the engine level; this interceptor is a reactive safety net.
  * @param {string} tenantId
  * @param {number} cdpPort
  */
@@ -52,7 +55,9 @@ async function setupNtpInterceptor(tenantId, cdpPort) {
   // Get the browser's debugger WebSocket URL
   let wsUrl;
   try {
-    const res = await fetch(`http://127.0.0.1:${cdpPort}/json/version`);
+    const res = await fetch(`http://127.0.0.1:${cdpPort}/json/version`, {
+      signal: AbortSignal.timeout(5000),
+    });
     const data = await res.json();
     wsUrl = data.webSocketDebuggerUrl;
   } catch (err) {
@@ -64,11 +69,18 @@ async function setupNtpInterceptor(tenantId, cdpPort) {
   let msgId = 1;
 
   ws.on('open', () => {
-    // Enable auto-attach: pause all new targets before they load
+    // Enable target discovery to receive targetCreated/targetDestroyed events
+    ws.send(JSON.stringify({
+      id: msgId++,
+      method: 'Target.setDiscoverTargets',
+      params: { discover: true },
+    }));
+    // Enable auto-attach WITHOUT pausing targets — if this WebSocket drops,
+    // new tabs still open normally (they just won't get NTP redirection).
     ws.send(JSON.stringify({
       id: msgId++,
       method: 'Target.setAutoAttach',
-      params: { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
+      params: { autoAttach: true, waitForDebuggerOnStart: false, flatten: true },
     }));
     console.log(`[NTP:${tenantId}] Interceptor connected`);
   });
@@ -87,9 +99,6 @@ async function setupNtpInterceptor(tenantId, cdpPort) {
       // Navigate to about:blank using the flattened sessionId
       ws.send(JSON.stringify({ id: msgId++, sessionId, method: 'Page.navigate', params: { url: 'about:blank' } }));
     }
-
-    // Resume the paused target
-    ws.send(JSON.stringify({ id: msgId++, sessionId, method: 'Runtime.runIfWaitingForDebugger', params: {} }));
   });
 
   ws.on('error', (err) => {
@@ -102,6 +111,38 @@ async function setupNtpInterceptor(tenantId, cdpPort) {
   });
 
   ntpInterceptors.set(tenantId, ws);
+}
+
+/**
+ * Close all pages in the browser's default context (context 0) via raw CDP.
+ * These are leftover tabs from Brave's profile/session restore or previous sessions.
+ * Uses /json + /json/close/{id} for instant closure (no visual flash).
+ * @param {string} tenantId
+ * @param {number} [cdpPort] — if omitted, resolved via getTenant()
+ */
+async function cleanDefaultContextPages(tenantId, cdpPort) {
+  if (!cdpPort) {
+    const slot = getTenant(tenantId);
+    if (!slot) return;
+    cdpPort = slot.cdpPort;
+  }
+  try {
+    const res = await fetch(`http://127.0.0.1:${cdpPort}/json`, {
+      signal: AbortSignal.timeout(5000),
+    });
+    const targets = await res.json();
+    const staleTargets = targets.filter(t =>
+      t.type === 'page' && (!t.browserContextId || t.browserContextId === '')
+    );
+    if (staleTargets.length > 0) {
+      console.log(`[Session] Closing ${staleTargets.length} stale default-context page(s) for tenant "${tenantId}"`);
+      await Promise.all(staleTargets.map(t =>
+        fetch(`http://127.0.0.1:${cdpPort}/json/close/${t.id}`, {
+          signal: AbortSignal.timeout(3000),
+        }).catch(() => {})
+      ));
+    }
+  } catch {}
 }
 
 /**
@@ -127,6 +168,13 @@ const tenantBrowsers = new Map();
  * @type {Map<string, boolean>}
  */
 const connecting = new Map();
+
+/**
+ * Per-session creation locks to prevent duplicate BrowserContext creation.
+ * Key: `${tenantId}:${sessionId}`, Value: in-flight creation promise.
+ * @type {Map<string, Promise<{ context: import('playwright-core').BrowserContext, sessionId: string }>>}
+ */
+const creatingSession = new Map();
 
 const PERSIST_TTL_DAYS = parseInt(process.env.PERSIST_TTL_DAYS) || 7;
 
@@ -239,22 +287,7 @@ export async function ensureConnection(tenantId, opts = {}) {
 
     // Close stale pages in the browser's default context (context 0) — these are
     // leftover tabs from Brave's profile/session restore that aren't managed by us.
-    // Use raw CDP Target.closeTarget for instant closure (Playwright's page.close()
-    // is slow and causes each page to flash visually before closing).
-    try {
-      const res = await fetch(`http://127.0.0.1:${slot.cdpPort}/json`);
-      const targets = await res.json();
-      const defaultContextId = '';  // default context has empty browserContextId
-      const staleTargets = targets.filter(t =>
-        t.type === 'page' && (!t.browserContextId || t.browserContextId === defaultContextId)
-      );
-      if (staleTargets.length > 0) {
-        console.log(`[Session] Closing ${staleTargets.length} stale default-context page(s) for tenant "${tenantId}"`);
-        await Promise.all(staleTargets.map(t =>
-          fetch(`http://127.0.0.1:${slot.cdpPort}/json/close/${t.id}`).catch(() => {})
-        ));
-      }
-    } catch {}
+    await cleanDefaultContextPages(tenantId, slot.cdpPort);
 
     tenantBrowsers.set(tenantId, browser);
     console.log(`[Session] CDP connection established for tenant "${tenantId}"`);
@@ -288,6 +321,7 @@ function extractBrowserContextId(context) {
 /**
  * Get or create an isolated BrowserContext for the given tenant + session.
  * Always creates a fresh BrowserContext (never reuses the browser's built-in one).
+ * Uses a per-session lock to prevent concurrent requests from creating duplicates.
  * @param {string} tenantId - Tenant identifier
  * @param {string} [sessionId='default'] - Session identifier
  * @returns {Promise<{ context: import('playwright-core').BrowserContext, sessionId: string }>}
@@ -311,6 +345,28 @@ export async function getOrCreateContext(tenantId, sessionId = 'default', opts =
     }
   }
 
+  // Deduplicate concurrent session creation for the same tenant+session
+  if (creatingSession.has(key)) {
+    return creatingSession.get(key);
+  }
+
+  const promise = createContextInternal(tenantId, sessionId, key, opts);
+  creatingSession.set(key, promise);
+  try {
+    return await promise;
+  } finally {
+    creatingSession.delete(key);
+  }
+}
+
+/**
+ * Internal: create a new BrowserContext (called under the creatingSession lock).
+ * @param {string} tenantId
+ * @param {string} sessionId
+ * @param {string} key - internal key (tenantId:sessionId)
+ * @param {object} opts
+ */
+async function createContextInternal(tenantId, sessionId, key, opts) {
   const browser = await ensureConnection(tenantId, opts);
 
   // Try to restore persisted storage state (cookies + localStorage)
@@ -342,8 +398,13 @@ export async function getOrCreateContext(tenantId, sessionId = 'default', opts =
     registerContext(tenantId, browserContextId);
   }
 
-  // Open an initial page and bring it to front so it's visible in VNC
+  // Open an initial page and bring it to front so it's visible in VNC.
+  // Explicitly navigate to about:blank BEFORE bringToFront to prevent
+  // chrome://newtab from briefly flashing with top-site thumbnails.
+  // The NTP interceptor catches it async via WebSocket, but that's too slow
+  // to prevent the visual flash — Brave renders cached top-sites without JS.
   const page = await context.newPage();
+  await page.goto('about:blank').catch(() => {});
   await page.bringToFront();
 
   console.log(`[Session] Created session "${key}" (contextId: ${browserContextId || 'unknown'}, restored: ${!!savedState}, total: ${sessions.size})`);
@@ -415,6 +476,9 @@ export async function destroySession(tenantId, sessionId, { purge = false } = {}
   try {
     await session.context.close();
   } catch {}
+  // Clean up any pages that leaked into the default context (context 0)
+  // so they don't flash in VNC when the frontend auto-recreates the session
+  await cleanDefaultContextPages(tenantId);
   console.log(`[Session] Destroyed session "${key}" (purged: ${purge}, remaining: ${sessions.size})`);
   return true;
 }
@@ -523,5 +587,6 @@ export async function disconnectAll() {
   }
   tenantBrowsers.clear();
   connecting.clear();
+  creatingSession.clear();
   console.log('[Session] All sessions disconnected');
 }

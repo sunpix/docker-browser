@@ -664,10 +664,14 @@ const page = await browser.newPage();</code></pre>
           html += '<pre class="text-red-400 mt-2">Error: ' + escapeHtml(result.error) + '</pre>';
         }
 
-        html += '<pre class="text-zinc-600 mt-2">Completed in ' + result.duration + 'ms</pre>';
+        const outputText = (result.output || []).join('\n') + (result.error || '');
+        const tokens = estimateTokens(outputText);
+
+        html += '<pre class="text-zinc-600 mt-2">Completed in ' + result.duration + 'ms \u00b7 ~' + formatTokens(tokens) + ' tokens</pre>';
         output.innerHTML = html;
 
-        document.getElementById('run-status').textContent = result.error ? 'Failed (' + result.duration + 'ms)' : 'Done (' + result.duration + 'ms)';
+        const status = (result.error ? 'Failed' : 'Done') + ' \u00b7 ' + result.duration + 'ms \u00b7 ~' + formatTokens(tokens) + ' tokens';
+        document.getElementById('run-status').textContent = status;
       } catch (err) {
         document.getElementById('output').innerHTML = '<pre class="text-red-400">Request failed: ' + escapeHtml(err.message) + '</pre>';
         document.getElementById('run-status').textContent = 'Request failed';
@@ -704,8 +708,9 @@ const page = await browser.newPage();</code></pre>
           throw new Error(err.error || 'Request failed');
         }
         const text = await res.text();
+        const tokens = estimateTokens(text);
         output.innerHTML = '<pre class="text-zinc-200 whitespace-pre-wrap break-words">' + escapeHtml(text) + '</pre>';
-        document.getElementById('run-status').textContent = label + ' (' + text.length + ' chars)';
+        document.getElementById('run-status').textContent = label + ' \u00b7 ' + text.length + ' chars \u00b7 ~' + formatTokens(tokens) + ' tokens';
       } catch (err) {
         output.innerHTML = '<pre class="text-red-400">' + escapeHtml(err.message) + '</pre>';
       }
@@ -718,6 +723,16 @@ const page = await browser.newPage();</code></pre>
 
     function escapeHtml(s) {
       return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function estimateTokens(text) {
+      if (!text) return 0;
+      return Math.ceil(text.length / 4);
+    }
+
+    function formatTokens(n) {
+      if (n >= 1000) return (n / 1000).toFixed(1) + 'k';
+      return String(n);
     }
 
     // --- CodeMirror editor ---

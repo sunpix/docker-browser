@@ -252,7 +252,7 @@ async function createTenant(tenantId, vpnConfig = null) {
       // Brief pause after VPN slot creation — network interface changes (veth pair)
       // in the shared namespace need a moment to settle before Chrome's network
       // monitor initializes, otherwise Chrome reports ERR_NETWORK_CHANGED.
-      await new Promise(r => setTimeout(r, 1000));
+      await new Promise(r => setTimeout(r, 2000));
     } catch (err) {
       // Smart eviction: if max slots reached, evict the oldest idle tenant's VPN
       if (vpnConfig && err.message && err.message.includes('Max')) {
@@ -260,7 +260,7 @@ async function createTenant(tenantId, vpnConfig = null) {
           await evictOldestVpn(tenantId);
           slot.vpnSlot = await assignSlot(tenantId, vpnConfig);
           console.log(`[Tenant] VPN assigned (after eviction) for "${tenantId}": ${slot.vpnSlot.config} → socks5://${slot.vpnSlot.socksProxy}`);
-          await new Promise(r => setTimeout(r, 1000));
+          await new Promise(r => setTimeout(r, 2000));
         } catch (retryErr) {
           console.warn(`[Tenant] VPN assignment failed for "${tenantId}" after eviction: ${retryErr.message} — browser will use default tunnel`);
           slot.vpnSlot = null;
@@ -616,7 +616,7 @@ async function restartBrowserForVpnChange(slot, tenantId) {
   slot.browserHandle = null;
 
   // Brief pause for network to settle
-  await new Promise(r => setTimeout(r, 1000));
+  await new Promise(r => setTimeout(r, 2000));
 
   slot.browserHandle = await launchBrowser({
     display: slot.display,
@@ -666,7 +666,7 @@ async function evictOldestVpn(excludeTenantId) {
   await stopAndWait(oldest.browserHandle);
   oldest.browserHandle = null;
 
-  await new Promise(r => setTimeout(r, 1000));
+  await new Promise(r => setTimeout(r, 2000));
 
   oldest.browserHandle = await launchBrowser({
     display: oldest.display,

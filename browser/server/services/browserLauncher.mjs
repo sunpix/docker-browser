@@ -39,7 +39,12 @@ export function getBrowserArgs({ cdpPort, userDataDir, proxyServer }) {
     `--user-data-dir=${userDataDir}`,
 
     // SOCKS proxy for VPN routing (if assigned)
-    ...(proxyServer ? [`--proxy-server=socks5://${proxyServer}`] : []),
+    // SOCKS5 inherently resolves DNS inside the VPN namespace — no extra flags needed.
+    ...(proxyServer ? [
+      `--proxy-server=socks5://${proxyServer}`,
+      // Local CDP connections must bypass SOCKS (they're on localhost, not through VPN)
+      '--proxy-bypass-list=127.0.0.1;localhost;<local>',
+    ] : []),
 
     // Window
     '--start-maximized',
@@ -83,12 +88,13 @@ export function getBrowserArgs({ cdpPort, userDataDir, proxyServer }) {
     '--disable-brave-vpn',
     '--disable-brave-wayback-machine',
     '--disable-ntp-sponsored-images',
+    '--disable-ntp-most-visited',
 
     // Clean start page (about:blank)
     '--homepage=about:blank',
 
     // Disable noisy Chromium features
-    '--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,CalculateNativeWinOcclusion,InterestFeedContentSuggestions,CertificateTransparencyComponentUpdater,AutofillServerCommunication,PrivacySandboxSettings4,VizDisplayCompositor,BraveRewards,BraveWallet,BraveVPN,BraveAIChat,BraveNews,BraveNTPSponsoredImages',
+    '--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,CalculateNativeWinOcclusion,InterestFeedContentSuggestions,CertificateTransparencyComponentUpdater,AutofillServerCommunication,PrivacySandboxSettings4,VizDisplayCompositor,BraveRewards,BraveWallet,BraveVPN,BraveAIChat,BraveNews,BraveNTPSponsoredImages,DnsOverHttps',
     // Note: --disable-component-extensions-with-background-pages is intentionally
     // NOT used here as it disables Brave Shields (ad blocker).
     '--disable-background-networking',

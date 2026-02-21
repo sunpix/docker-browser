@@ -11,6 +11,11 @@ mkdir -p /home/user/.config/openbox
 cp -f /opt/openbox-config/* /home/user/.config/openbox/
 chown -R user:user /home/user/.config/openbox
 
+# Brave managed policy: override new tab page to about:blank
+# Prevents chrome://newtab from flashing cached top-sites thumbnails
+mkdir -p /etc/brave/policies/managed
+echo '{"NewTabPageLocation":"about:blank"}' > /etc/brave/policies/managed/no-ntp.json
+
 echo "Switching to user 'user'..."
 
 # Trap SIGTERM and SIGINT to stop server cleanly
