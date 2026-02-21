@@ -139,6 +139,16 @@ export function loadTenantVpnPref(tenantId) {
 }
 
 /**
+ * Delete all persisted sessions for a tenant.
+ * @param {string} tenantId
+ * @returns {number} Number of deleted rows
+ */
+export function deleteTenantSessions(tenantId) {
+  const result = db.prepare('DELETE FROM sessions WHERE tenant_id = ?').run(tenantId);
+  return result.changes;
+}
+
+/**
  * Delete a tenant's VPN preference.
  * @param {string} tenantId
  */

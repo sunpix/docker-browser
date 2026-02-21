@@ -15,7 +15,7 @@ import { runScript, DEMO_SCRIPTS } from './scriptRunner.mjs';
 import { getContent, getEnrichedSnapshot } from './contentExtractor.mjs';
 import { getPage, getOrCreateContext, listSessions, destroySession, focusSession, ensureConnection } from './sessionManager.mjs';
 import { initKeyStore, resolveKey, getKeyInfo, createKey, listKeys, revokeKey, deleteKey } from './keyStore.mjs';
-import { getOrCreateTenant, getTenant, isTenantRunning, getTenantsHealth, switchTenantVpn } from './tenantBrowser.mjs';
+import { getOrCreateTenant, getTenant, isTenantRunning, getTenantsHealth, switchTenantVpn, destroyTenant, purgeTenant } from './tenantBrowser.mjs';
 import { listConfigs as listVpnConfigs, listSlots as listVpnSlots } from './vpnManager.mjs';
 import { checkRate } from './rateLimiter.mjs';
 import { readFileSync } from 'fs';
@@ -658,6 +658,34 @@ async function handleAdminRequest(req, res, url, path) {
     const ok = permanent ? deleteKey(id) : revokeKey(id);
     res.writeHead(ok ? 200 : 404, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ ok }));
+  }
+
+  // DELETE /admin/tenants/:id — destroy a tenant's browser
+  const tenantMatch = path.match(/^\/admin\/tenants\/([^/]+)$/);
+  if (tenantMatch && req.method === 'DELETE') {
+    const tenantId = decodeURIComponent(tenantMatch[1]);
+    try {
+      await destroyTenant(tenantId);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true }));
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: err.message }));
+    }
+  }
+
+  // DELETE /admin/tenants/:id/purge — destroy browser + delete all stored data
+  const purgeMatch = path.match(/^\/admin\/tenants\/([^/]+)\/purge$/);
+  if (purgeMatch && req.method === 'DELETE') {
+    const tenantId = decodeURIComponent(purgeMatch[1]);
+    try {
+      await purgeTenant(tenantId);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true }));
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: err.message }));
+    }
   }
 
   res.writeHead(404, { 'Content-Type': 'application/json' });

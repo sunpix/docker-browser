@@ -9,7 +9,7 @@ import { mkdirSync, existsSync, rmSync } from 'fs';
 import { randomBytes } from 'crypto';
 import { launchBrowser, isPortRunning } from './browserLauncher.mjs';
 import { assignSlot, releaseSlot, reconfigSlot, switchSlot, getTenantSlot } from './vpnManager.mjs';
-import { saveTenantVpnPref, loadTenantVpnPref, deleteTenantVpnPref } from './sessionStore.mjs';
+import { saveTenantVpnPref, loadTenantVpnPref, deleteTenantVpnPref, deleteTenantSessions } from './sessionStore.mjs';
 
 const TENANT_TTL_MINUTES = parseInt(process.env.TENANT_TTL_MINUTES) || 60;
 const SCREEN_WIDTH = parseInt(process.env.SCREEN_WIDTH) || 1920;
@@ -379,6 +379,19 @@ export async function destroyTenant(tenantId) {
   tenants.delete(tenantId);
   await destroyTenantSlot(slot);
   console.log(`[Tenant] Destroyed tenant "${tenantId}"`);
+}
+
+/**
+ * Purge a tenant: destroy browser + delete all stored data (user data dir, sessions, VPN prefs).
+ * @param {string} tenantId
+ */
+export async function purgeTenant(tenantId) {
+  await destroyTenant(tenantId);
+  const dataDir = `${TENANT_DATA_BASE}/${tenantId}`;
+  try { rmSync(dataDir, { recursive: true, force: true }); } catch {}
+  const sessions = deleteTenantSessions(tenantId);
+  deleteTenantVpnPref(tenantId);
+  console.log(`[Tenant] Purged tenant "${tenantId}" (${sessions} session(s), data dir removed)`);
 }
 
 /**

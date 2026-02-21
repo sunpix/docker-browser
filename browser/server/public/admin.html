@@ -112,7 +112,8 @@
             <th class="text-left py-2 pr-4 font-medium">Tenant</th>
             <th class="text-left py-2 pr-4 font-medium">Status</th>
             <th class="text-left py-2 pr-4 font-medium">VPN</th>
-            <th class="text-left py-2 font-medium">Idle</th>
+            <th class="text-left py-2 pr-4 font-medium">Idle</th>
+            <th class="text-right py-2 font-medium"></th>
           </tr>
         </thead>
         <tbody id="tenant-table-body">
@@ -363,10 +364,52 @@
               <span class="inline-flex items-center gap-1.5 text-xs">${statusDot}${statusText}</span>
             </td>
             <td class="py-2.5 pr-4 text-xs text-zinc-400 font-mono">${vpn}</td>
-            <td class="py-2.5 text-xs text-zinc-500">${idle}</td>
+            <td class="py-2.5 pr-4 text-xs text-zinc-500">${idle}</td>
+            <td class="py-2.5 text-right">
+              <div class="flex items-center justify-end gap-1">
+                <button onclick="killTenant('${esc(t.tenantId)}', '${esc(label)}')" class="text-xs text-zinc-600 hover:text-amber-400 transition-colors px-2 py-1 rounded hover:bg-zinc-800">Kill</button>
+                <button onclick="purgeTenant('${esc(t.tenantId)}', '${esc(label)}')" class="text-xs text-zinc-600 hover:text-red-400 transition-colors px-2 py-1 rounded hover:bg-zinc-800">Purge</button>
+              </div>
+            </td>
           </tr>
         `;
       }).join('');
+    }
+
+    async function killTenant(tenantId, label) {
+      if (!confirm('Kill tenant "' + label + '"? Their browser will be destroyed.')) return;
+      try {
+        const res = await fetch('/admin/tenants/' + encodeURIComponent(tenantId), {
+          method: 'DELETE',
+          headers: authHeaders(),
+        });
+        if (!res.ok) {
+          const err = await res.json();
+          alert(err.error || 'Failed to kill tenant');
+          return;
+        }
+        await fetchTenants();
+      } catch (err) {
+        alert('Failed to kill tenant: ' + err.message);
+      }
+    }
+
+    async function purgeTenant(tenantId, label) {
+      if (!confirm('Purge tenant "' + label + '"? This will destroy the browser AND delete all stored data (cookies, sessions, preferences). This cannot be undone.')) return;
+      try {
+        const res = await fetch('/admin/tenants/' + encodeURIComponent(tenantId) + '/purge', {
+          method: 'DELETE',
+          headers: authHeaders(),
+        });
+        if (!res.ok) {
+          const err = await res.json();
+          alert(err.error || 'Failed to purge tenant');
+          return;
+        }
+        await fetchTenants();
+      } catch (err) {
+        alert('Failed to purge tenant: ' + err.message);
+      }
     }
 
     function formatIdle(minutes) {
