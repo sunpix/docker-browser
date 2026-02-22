@@ -2,7 +2,7 @@
 
 ## Context
 
-Currently all tenants share a single Docker container. `tenantBrowser.mjs` spawns child processes (Xvfb, openbox, x11vnc, Brave) per tenant. This works but has no resource isolation — one runaway browser can OOM all tenants, and all processes share the same PID/filesystem namespace.
+Currently all tenants share a single Docker container. `tenantBrowser.ts` spawns child processes (Xvfb, openbox, x11vnc, Brave) per tenant. This works but has no resource isolation — one runaway browser can OOM all tenants, and all processes share the same PID/filesystem namespace.
 
 **Goal**: Each tenant gets its own Docker container with resource limits, while preserving the existing VPN slot system.
 
@@ -54,75 +54,133 @@ WireGuard container (owns network namespace, port 9941 exposed)
 
 | File | Purpose |
 |------|---------|
-| `browser/server/services/containerManager.mjs` | Replaces `tenantBrowser.mjs` — Docker container lifecycle via dockerode |
-| `browser/server/browser-mode.mjs` | Browser-mode entry — reuses `browserLauncher.mjs` + spawn functions for Xvfb/openbox/VNC/autocutsel |
+| `browser/server/services/containerManager.ts` | Replaces `tenantBrowser.ts` — Docker container lifecycle via dockerode |
+| `browser/server/services/displayStack.ts` | Extracted Xvfb/openbox/x11vnc/autocutsel spawn functions (shared by `browser-mode.ts`) |
+| `browser/server/browser-mode.ts` | Browser-mode entry — reuses `displayStack.ts` + `browserLauncher.ts` for single-container browser operation |
 
 ### Modified files
 
 | File | Change |
 |------|--------|
-| `docker-compose.yml` | Add Docker socket mount (`/var/run/docker.sock`), keep `network_mode: service:wireguard` |
-| `browser/entrypoint.sh` | Add `MODE` detection: `proxy` (current) vs `browser` (runs `browser-mode.mjs`) |
-| `browser/server/index.mjs` | Import `containerManager.mjs` instead of `tenantBrowser.mjs`, call `initContainerManager()` |
-| `browser/server/package.json` | Add `dockerode` dependency |
+| `docker-compose.yml` | Add Docker socket mount (`/var/run/docker.sock`), add `MODE: proxy` env var |
+| `browser/entrypoint.sh` | Add `MODE` detection: `proxy` (default) vs `browser` (runs `browser-mode.ts`) |
+| `browser/server/index.ts` | Import `containerManager.ts` instead of `tenantBrowser.ts`, call `initContainerManager()` at startup |
+| `browser/server/services/cdpProxy.ts` | Update import path: `tenantBrowser.js` → `containerManager.js` |
+| `browser/server/services/sessionManager.ts` | Update import path: `tenantBrowser.js` → `containerManager.js` |
+| `browser/server/routes/admin.ts` | Update import path: `tenantBrowser.js` → `containerManager.js` |
+| `browser/server/routes/vpn.ts` | Update import path: `tenantBrowser.js` → `containerManager.js` |
+| `browser/server/routes/cdp.ts` | Update import path: `tenantBrowser.js` → `containerManager.js` |
+| `browser/server/services/types.ts` | Update `TenantSlot` interface: replace process references with `containerId` |
+| `browser/server/package.json` | Add `dockerode` + `@types/dockerode` dependencies |
 | `.env` | Add `MAX_TENANTS`, `CONTAINER_MEMORY_MB`, `CONTAINER_CPUS` |
 
 ### Files that DON'T change (key insight)
 
-These stay untouched because routing remains `127.0.0.1:${port}`:
+These stay untouched because routing remains `127.0.0.1:${port}` and they don't import `tenantBrowser`:
 
-- `cdpProxy.mjs` — still connects to `127.0.0.1:${slot.vncPort}` and `127.0.0.1:${slot.cdpPort}`
-- `sessionManager.mjs` — still connects via `chromium.connectOverCDP('http://127.0.0.1:${slot.cdpPort}')`
-- `cdpInterceptor.mjs` — still uses `ws://127.0.0.1:${slot.cdpPort}`
-- `vpnManager.mjs` — still talks to `127.0.0.1:9980`
-- `browserLauncher.mjs` — reused inside browser containers, unchanged
+- `cdpInterceptor.ts` — receives `getBrowserWsBase()` callback from `cdpProxy.ts`, no direct tenant import
+- `vpnManager.ts` — still talks to `127.0.0.1:9980`, called *by* containerManager (not the reverse)
+- `browserLauncher.ts` — reused inside browser containers via `browser-mode.ts`, unchanged
+- `sessionStore.ts` — pure SQLite persistence, no tenant import
+- `scriptRunner.ts` — works through `sessionManager.ts`, no tenant import
+- `contentExtractor.ts` — pure content extraction utility, no tenant import
+- `keyStore.ts` — API key CRUD, no tenant import
+- `rateLimiter.ts` — per-endpoint limiting, no tenant import
+- `cookieConsent.ts` — cookie handling, no tenant import
+- `routes/sessions.ts` — works through `sessionManager.ts`
+- `routes/scripts.ts` — works through `scriptRunner.ts`
+- `routes/content.ts` — works through `contentExtractor.ts`
 
 ### Deleted files
 
 | File | Reason |
 |------|--------|
-| `browser/server/services/tenantBrowser.mjs` | Replaced by `containerManager.mjs` |
+| `browser/server/services/tenantBrowser.ts` | Replaced by `containerManager.ts` |
 
-## containerManager.mjs
+## Import dependency map
 
-**Same export API** as `tenantBrowser.mjs` — drop-in replacement:
+All 6 files that currently import from `tenantBrowser.ts` (verified via grep):
 
 ```
-getOrCreateTenant(tenantId, opts?)  → TenantSlot
-getTenant(tenantId)                 → TenantSlot | undefined
-isTenantRunning(tenantId)           → boolean
-touchTenant(tenantId)
-destroyTenant(tenantId)
-getTenantsHealth()                  → health array
-startCleanup()
-stopCleanup()
-destroyAll()
-initContainerManager()              → NEW: verify Docker connection, recover orphans
+index.ts              → startCleanup, stopCleanup, destroyAll, getTenantsHealth
+cdpProxy.ts           → getOrCreateTenant, getTenant, isTenantRunning
+sessionManager.ts     → getOrCreateTenant, getTenant, touchTenant
+routes/admin.ts       → destroyTenant, purgeTenant
+routes/vpn.ts         → getTenant, switchTenantVpn
+routes/cdp.ts         → getOrCreateTenant
 ```
 
-**TenantSlot** shape (compatible with current consumers):
+All these switch from `'./tenantBrowser.js'` to `'./containerManager.js'` (or `'../services/containerManager.js'` for route files). No other code changes needed — same function names, same signatures.
 
-```javascript
-{
-  tenantId,
-  display,          // same as now: 100, 101, 102, ...
-  vncPort,          // same as now: 5901, 5902, ...
-  cdpPort,          // same as now: 9223, 9224, ...
-  vncPassword,
-  containerId,      // NEW: Docker container ID
-  vpnSlot,          // same as now: { slotId, config, socksProxy }
-  vpnConfig,        // same as now
-  lastAccess,
-  starting,
-  stopped,
+## containerManager.ts
+
+**Same export API** as `tenantBrowser.ts` — drop-in replacement. All 11 exports preserved:
+
+```typescript
+// --- Existing API (same signatures as tenantBrowser.ts) ---
+getOrCreateTenant(tenantId, opts?)          → Promise<TenantSlot>
+getTenant(tenantId)                         → TenantSlot | undefined
+isTenantRunning(tenantId)                   → boolean
+touchTenant(tenantId)                       → void
+destroyTenant(tenantId)                     → Promise<void>
+purgeTenant(tenantId)                       → Promise<void>
+switchTenantVpn(tenantId, newConfig)        → Promise<VpnSwitchResult>
+getTenantsHealth()                          → TenantHealthInfo[]
+startCleanup()                              → void
+stopCleanup()                               → void
+destroyAll()                                → Promise<void>
+
+// --- New ---
+initContainerManager()                      → Promise<void>  // verify Docker, recover orphans
+```
+
+### Updated TenantSlot (types.ts)
+
+Replace process references with `containerId`:
+
+```typescript
+export interface TenantSlot {
+  tenantId: string;
+  display: number;
+  vncPort: number;
+  cdpPort: number;
+  userDataDir: string;
+  vncPassword: string;
+  containerId: string | null;      // NEW: Docker container ID (replaces process refs)
+  // REMOVED: xvfbProcess, openboxProcess, vncProcess, autocutselProcs, browserHandle
+  vpnSlot: VpnSlotInfo | null;
+  vpnConfig: string | null;
+  lastAccess: number;
+  starting: boolean;
+  stopped: boolean;
 }
 ```
 
-**Container creation flow** (replaces `createTenant()`):
+Also add `containerId` to `TenantHealthInfo`:
+
+```typescript
+export interface TenantHealthInfo {
+  tenantId: string;
+  display: number;
+  cdpPort: number;
+  vncPort: number;
+  containerId: string | null;      // NEW
+  running: boolean;
+  starting: boolean;
+  lastAccess: number;
+  idleMinutes: number;
+  vpn: { config: string; socksProxy: string } | null;
+}
+```
+
+### Container creation flow (replaces `createTenant()`)
 
 1. Check `tenants.size < MAX_TENANTS` — reject with 503 if at capacity
 2. `allocatePorts()` — same sequential logic as current (display/VNC/CDP)
-3. `assignSlot(tenantId, vpnConfig)` — same VPN slot assignment
+3. VPN assignment — same logic as current `createTenant()`:
+   - Load saved VPN preference via `loadTenantVpnPref(tenantId)`
+   - `assignSlot(tenantId, vpnConfig)` with eviction fallback via `evictOldestVpn()`
+   - Wait `VPN_SETTLE_DELAY_MS` for tunnel to stabilize
 4. Find WireGuard container ID: `docker.listContainers({ filters: { label: ['com.docker.compose.service=wireguard'] } })`
 5. Create Docker container:
    - **Image**: pre-built `frontbrowser` image (same image, `MODE=browser`)
@@ -137,71 +195,162 @@ initContainerManager()              → NEW: verify Docker connection, recover o
 6. Start container, poll `http://127.0.0.1:${cdpPort}/json/version` until ready (30s timeout)
 7. Store TenantSlot
 
-**Destroy flow** (replaces `destroyTenantSlot()`):
+### Destroy flow (replaces `destroyTenantSlot()`)
 
 1. `releaseSlot(tenantId)` — release VPN slot (same as current)
 2. `container.stop({ t: 10 })` — graceful stop
 3. `container.remove({ force: true })` — cleanup
 4. Remove from `tenants` Map
 
-**Startup recovery** (`initContainerManager()`):
+### Purge flow (same as current `purgeTenant()`)
+
+1. `destroyTenant(tenantId)` — destroy container + release VPN
+2. Remove tenant data volume `frontbrowser-data-${tenantId}`
+3. `deleteTenantSessions(tenantId)` — clean DB
+4. `deleteTenantVpnPref(tenantId)` — clean DB
+
+### VPN switch flow (replaces `switchTenantVpn()`)
+
+Must handle all 3 paths from the current implementation:
+
+**Path 1 — Hot-swap** (existing VPN → different VPN):
+1. Try `reconfigSlot(tenantId, newConfig)` — changes WireGuard config without disruption
+2. If hot-swap succeeds: update slot, save pref, no container restart
+3. If hot-swap fails: fall back to Path 2 (full switch)
+
+**Path 2 — Full switch** (no VPN → VPN, or hot-swap fallback):
+1. `switchSlot(tenantId, newConfig)` or `assignSlot(tenantId, newConfig)` with eviction fallback
+2. Stop and remove current container
+3. Create new container with updated `SOCKS_PROXY` env var
+4. Save VPN preference
+
+**Path 3 — Disconnect** (VPN → no VPN):
+1. `releaseSlot(tenantId)` — free VPN slot
+2. Stop and remove current container
+3. Create new container without `SOCKS_PROXY`
+4. Delete VPN preference
+
+### VPN eviction (same logic as current `evictOldestVpn()`)
+
+When max VPN slots reached:
+1. Find oldest idle tenant with VPN (excluding requesting tenant)
+2. `releaseSlot(oldestTenantId)` — free their VPN slot
+3. Stop and remove their container
+4. Recreate their container without `SOCKS_PROXY`
+5. Now assign the freed slot to the requesting tenant
+
+### Startup recovery (`initContainerManager()`)
 
 1. `docker.ping()` — verify Docker is available
 2. List containers with label `frontbrowser.managed=true`
 3. Running ones: re-register into `tenants` Map (inspect for ports/display from env)
 4. Dead/stopped ones: remove them
 
-**Health monitoring**: Every 30s, check each container's CDP endpoint. After 3 consecutive failures, restart container via `container.restart()`.
+### Health monitoring
 
-## browser-mode.mjs
+Every 30s, check each container's CDP endpoint via `http://127.0.0.1:${cdpPort}/json/version`. After 3 consecutive failures, restart container via `container.restart()`.
 
-Node.js script that reuses existing code — single source of truth for browser args:
+### isTenantRunning check
 
-```javascript
-// Reads display/ports/proxy from environment variables
-const DISPLAY = parseInt(process.env.DISPLAY_NUM) || 0;
-const VNC_PORT = parseInt(process.env.VNC_PORT) || 5900;
-const CDP_PORT = parseInt(process.env.CDP_PORT) || 9222;
-const VNC_PASSWORD = process.env.VNC_PASSWORD || 'changeme';
-const SOCKS_PROXY = process.env.SOCKS_PROXY || undefined;
-
-// Reuses spawn functions (extracted from tenantBrowser.mjs patterns):
-// spawnXvfb(display), spawnOpenbox(display), spawnVnc(display, port, password), spawnAutocutsel(display)
-
-// Reuses launchBrowser() from browserLauncher.mjs:
-// launchBrowser({ display, cdpPort, userDataDir: '/home/user/.config/chromium', proxyServer: SOCKS_PROXY })
-
-// Handles Brave crash auto-restart (same pattern)
-// Runs as foreground process (container PID 1 equivalent)
+```typescript
+export function isTenantRunning(tenantId: string): boolean {
+  const slot = tenants.get(tenantId);
+  if (!slot || slot.stopped || !slot.containerId) return false;
+  // Check container state via Docker API (cached, refreshed by health monitor)
+  return containerStates.get(slot.containerId) === 'running';
+}
 ```
 
-The Xvfb/openbox/VNC/autocutsel spawn functions are small (~15 lines each). Either:
-- Extract them from `tenantBrowser.mjs` into a shared `displayUtils.mjs`, or
-- Copy the patterns into `browser-mode.mjs` directly (they're simple `child_process.spawn` calls)
+## displayStack.ts
+
+Extracted from `tenantBrowser.ts` — the 4 display-stack spawn functions that `browser-mode.ts` will reuse:
+
+```typescript
+export function spawnXvfb(display: number, width: number, height: number): ChildProcess
+export function spawnOpenbox(display: number): ChildProcess
+export function spawnVnc(display: number, vncPort: number, password: string): ChildProcess
+export function spawnAutocutsel(display: number): ChildProcess[]
+export function waitForDisplay(display: number, timeoutMs?: number): Promise<void>
+```
+
+These are small (~15 lines each) `child_process.spawn` wrappers. Extracting them avoids code duplication between `containerManager.ts` (which no longer uses them) and `browser-mode.ts` (which needs them).
+
+## browser-mode.ts
+
+Node.js script run inside browser containers via `tsx`. Reuses existing code:
+
+```typescript
+import { spawnXvfb, spawnOpenbox, spawnVnc, spawnAutocutsel, waitForDisplay } from './services/displayStack.js';
+import { launchBrowser } from './services/browserLauncher.js';
+
+// Reads config from environment (set by containerManager when creating container)
+const DISPLAY = parseInt(process.env.DISPLAY_NUM!) || 0;
+const VNC_PORT = parseInt(process.env.VNC_PORT!) || 5900;
+const CDP_PORT = parseInt(process.env.CDP_PORT!) || 9222;
+const VNC_PASSWORD = process.env.VNC_PASSWORD || 'changeme';
+const SOCKS_PROXY = process.env.SOCKS_PROXY || undefined;
+const SCREEN_WIDTH = parseInt(process.env.SCREEN_WIDTH!) || 1920;
+const SCREEN_HEIGHT = parseInt(process.env.SCREEN_HEIGHT!) || 1080;
+
+// 1. Start display stack
+const xvfb = spawnXvfb(DISPLAY, SCREEN_WIDTH, SCREEN_HEIGHT);
+await waitForDisplay(DISPLAY);
+spawnOpenbox(DISPLAY);
+spawnAutocutsel(DISPLAY);
+spawnVnc(DISPLAY, VNC_PORT, VNC_PASSWORD);
+
+// 2. Launch browser with crash auto-restart
+async function startBrowser() {
+  const handle = await launchBrowser({
+    display: DISPLAY,
+    cdpPort: CDP_PORT,
+    userDataDir: '/home/user/.config/chromium',
+    proxyServer: SOCKS_PROXY,
+  });
+  handle.onExit(() => {
+    console.log('Browser crashed, restarting in 2s...');
+    setTimeout(startBrowser, 2000);
+  });
+}
+await startBrowser();
+
+// 3. Keep process alive (container PID 1)
+process.on('SIGTERM', () => process.exit(0));
+```
 
 ## docker-compose.yml changes
 
 ```yaml
 services:
   browser:
-    depends_on: [wireguard]
+    depends_on:
+      - wireguard
     network_mode: "service:wireguard"
     build:
       context: ./browser
-      args: { PUID: 1000, PGID: 1001 }
+      args:
+        PUID: 1000
+        PGID: 1001
     environment:
-      MODE: proxy                              # NEW: proxy mode
-    cap_add: [SYS_ADMIN]
+      MODE: proxy                                        # NEW: proxy mode
+    cap_add:
+      - SYS_ADMIN
     restart: unless-stopped
     volumes:
       - ./browser:/home/user/browser
+      - server-node-modules:/home/user/browser/server/node_modules
       - chrome-data:/home/user/.config
-      - /var/run/docker.sock:/var/run/docker.sock  # NEW: Docker API access
+      - /var/run/docker.sock:/var/run/docker.sock        # NEW: Docker API access
     shm_size: 2gb
-    env_file: [.env]
+    mem_limit: 8gb
+    env_file:
+      - .env
+
+  wireguard:
+    # ... unchanged (keeps Traefik labels, caps, sysctls, etc.) ...
 ```
 
-Only two additions: `MODE: proxy` env var, Docker socket mount. Everything else stays the same.
+Two additions to the browser service: `MODE: proxy` env var, Docker socket mount. Everything else stays the same including `server-node-modules` volume, `mem_limit`, and `env_file`.
 
 ## entrypoint.sh changes
 
@@ -211,12 +360,38 @@ Add mode detection at the top:
 MODE="${MODE:-proxy}"
 
 if [ "$MODE" = "browser" ]; then
-    # Fix ownership, deploy openbox config, set timezone (same as current)
-    # Then run browser-mode:
-    exec su user -c "node /home/user/browser/server/browser-mode.mjs"
+    # Same init as proxy mode: fix ownership, deploy openbox config, set timezone
+    echo "Fixing ownership of browser profile directory..."
+    mkdir -p /home/user/.config
+    chown -R user:user /home/user/.config
+    chmod -R 770 /home/user/.config
+
+    mkdir -p /home/user/.config/openbox
+    cp -f /opt/openbox-config/* /home/user/.config/openbox/
+    chown -R user:user /home/user/.config/openbox
+
+    mkdir -p /etc/brave/policies/managed
+    echo '{"NewTabPageLocation":"about:blank"}' > /etc/brave/policies/managed/no-ntp.json
+
+    echo "Setting timezone to $TZ..."
+    echo $TZ | tee /etc/timezone
+    ln -sf /usr/share/zoneinfo/$TZ /etc/localtime
+
+    # Run browser-mode (tsx for TypeScript execution)
+    exec su user -c "npx tsx /home/user/browser/server/browser-mode.ts"
 fi
 
 # ... existing proxy-mode code unchanged ...
+```
+
+## config.ts additions
+
+Add to `config.ts`:
+
+```typescript
+maxTenants: parseInt(process.env.MAX_TENANTS || '') || 10,
+containerMemoryMb: parseInt(process.env.CONTAINER_MEMORY_MB || '') || 2048,
+containerCpus: parseFloat(process.env.CONTAINER_CPUS || '') || 1.0,
 ```
 
 ## Resource defaults
@@ -230,24 +405,37 @@ fi
 
 ## Implementation sequence
 
-1. Add `dockerode` to `package.json`
-2. Create `browser-mode.mjs` — extract/reuse Xvfb/openbox/VNC spawn patterns + `launchBrowser()`
-3. Update `entrypoint.sh` — add `MODE` detection
-4. Create `containerManager.mjs` — Docker API wrapper with same export API as `tenantBrowser.mjs`
-5. Update `index.mjs` — import from `containerManager.mjs`
-6. Update `docker-compose.yml` — add Docker socket mount + `MODE: proxy`
-7. Remove `tenantBrowser.mjs`
+1. Add `dockerode` + `@types/dockerode` to `package.json`
+2. Create `displayStack.ts` — extract Xvfb/openbox/VNC/autocutsel spawn functions from `tenantBrowser.ts`
+3. Create `browser-mode.ts` — reuses `displayStack.ts` + `browserLauncher.ts`
+4. Update `entrypoint.sh` — add `MODE` detection
+5. Create `containerManager.ts` — Docker API wrapper with same 11-export API as `tenantBrowser.ts`
+6. Update `types.ts` — replace process references with `containerId` in `TenantSlot`
+7. Update `config.ts` — add `maxTenants`, `containerMemoryMb`, `containerCpus`
+8. Update all 6 import sites (import path only, no API changes):
+   - `index.ts`
+   - `cdpProxy.ts`
+   - `sessionManager.ts`
+   - `routes/admin.ts`
+   - `routes/vpn.ts`
+   - `routes/cdp.ts`
+9. Update `docker-compose.yml` — add Docker socket mount + `MODE: proxy`
+10. Remove `tenantBrowser.ts`
 
 ## Verification
 
 1. `./app.sh build` — builds the dual-mode image
-2. `./app.sh start` — proxy starts in proxy mode, no browser containers
+2. `./app.sh start` — proxy starts in proxy mode, no browser containers yet
 3. `curl http://localhost:9941/health` — proxy healthy, Docker available
 4. Authenticated request → browser container spawns (~3-5s), visible in `docker ps`
 5. VNC works at `/vnc` (bridges to container's VNC port via localhost)
 6. CDP works via `connectOverCDP('http://localhost:9941?apiKey=...')`
 7. Script execution via `/run`
-8. `docker stats` — each container shows memory/CPU with limits enforced
-9. Idle timeout → container stopped + removed + VPN slot released
-10. Kill a browser container manually → proxy detects, recreates on next request
-11. Restart proxy → running browser containers re-registered (no restart needed)
+8. Content extraction via `/get/content`
+9. `docker stats` — each container shows memory/CPU with limits enforced
+10. VPN switch via `/vpn/switch` — hot-swap works without container restart
+11. Admin tenant destroy via `DELETE /admin/tenants/:id` — container stopped + removed
+12. Admin tenant purge via `DELETE /admin/tenants/:id/purge` — container + data volume + sessions removed
+13. Idle timeout → container stopped + removed + VPN slot released
+14. Kill a browser container manually → proxy detects, recreates on next request
+15. Restart proxy → running browser containers re-registered (no restart needed)
