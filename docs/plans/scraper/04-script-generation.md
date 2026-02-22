@@ -118,6 +118,13 @@ The strategy runs in a sandboxed environment with these globals:
   - scope: 'article' | 'full' | CSS selector
   - Returns: { content, format, scope, url, title }
 
+### Parallel tabs
+- `openTab(url?)` — Open a new browser tab (same session, shares cookies)
+  - Returns a Page object with all the same methods including getContent()
+  - Use with `Promise.all()` for parallel extraction
+  - Tabs are auto-closed when the script finishes
+  - Recommended: batch in groups of 3-5 to avoid overloading the browser
+
 ### LLM tool (cheap, cached, for text→JSON conversion)
 - `llm.extract(content, schema, instruction?)` — Single tool for all extraction needs
   - Can extract structured data, summarize, generate tags, classify — all via schema
@@ -150,12 +157,20 @@ The strategy runs in a sandboxed environment with these globals:
      the page has many mixed/unrelated links
 6. **Document the URL pattern** in a comment so healing can check if it still applies
 
+### Parallel Extraction
+7. **Use `openTab()` + `Promise.all()` for parallel detail page extraction**:
+   - Collect all detail links first from the listing page
+   - Open detail pages in batches of 3-5 tabs using `openTab(url)`
+   - Extract from all tabs in parallel — much faster than sequential
+   - Close tabs after extraction: `await tab.close()`
+   - Fall back to sequential only if the site blocks rapid concurrent requests
+
 ### Page Navigation
-7. **For listing pages**: Use CSS selectors to identify repeating items or extract links,
-   then navigate to detail pages
-8. **For detail pages**: Use `page.getContent()` to get article content, then
+8. **For listing pages**: Use CSS selectors to identify repeating items or extract links,
+   then navigate to detail pages (in parallel when possible)
+9. **For detail pages**: Use `page.getContent()` to get article content, then
    `llm.extract()` for semantic fields
-9. **Pagination**: Detect pattern and iterate:
+10. **Pagination**: Detect pattern and iterate:
    - "Next" button: `page.click('a[rel="next"]')` or similar
    - Page numbers: iterate URLs `?page=1`, `?page=2`, etc.
    - Infinite scroll: `page.mouse.wheel(0, 5000)` + wait
@@ -221,43 +236,54 @@ while (pageNum < MAX_PAGES) {
 
   if (jobLinks.length === 0) break;
 
-  for (const { url } of jobLinks) {
-    try {
-      await page.goto(url);
-      await page.waitForLoadState('domcontentloaded');
+  // Process detail pages in parallel batches of 4
+  const BATCH_SIZE = 4;
+  for (let i = 0; i < jobLinks.length; i += BATCH_SIZE) {
+    const batch = jobLinks.slice(i, i + BATCH_SIZE);
 
-      // Playwright for simple fields
-      const title = await page.textContent('h1').catch(() => null);
-      const location = await page.$eval('.job-location', el => el.textContent.trim()).catch(() => null);
+    const batchResults = await Promise.all(batch.map(async ({ url }) => {
+      try {
+        // Open detail page in a new tab (parallel, shares cookies)
+        const tab = await openTab(url);
 
-      // LLM for semantic extraction (one call for everything that needs intelligence)
-      const md = await page.getContent({ format: 'markdown', scope: 'article' });
-      const extracted = await llm.extract(md.content, {
-        type: 'object',
-        properties: {
-          company: { type: 'string' },
-          salary: { type: 'string', description: 'Salary range if mentioned' },
-          type: { type: 'string', enum: ['Full-time', 'Part-time', 'Contract', 'Internship'] },
-          requirements: { type: 'array', items: { type: 'string' } },
-          summary: { type: 'string', description: 'Exactly 2 paragraphs summarizing the role' },
-          tags: { type: 'array', items: { type: 'string' }, description: '5-8 relevant tags' },
-          posted_date: { type: 'string', description: 'ISO 8601 date if found' },
-        },
-      });
+        // Playwright for simple fields (free, fast, reliable)
+        const title = await tab.textContent('h1').catch(() => null);
+        const location = await tab.$eval('.job-location', el => el.textContent.trim()).catch(() => null);
 
-      if (extracted._error) {
-        errors.push({ url, error: extracted.message });
-        continue;
+        // LLM for semantic extraction (one call for everything that needs intelligence)
+        const md = await tab.getContent({ format: 'markdown', scope: 'article' });
+        const result = await llm.extract(md.content, {
+          type: 'object',
+          properties: {
+            company: { type: 'string' },
+            salary: { type: 'string', description: 'Salary range if mentioned' },
+            type: { type: 'string', enum: ['Full-time', 'Part-time', 'Contract', 'Internship'] },
+            requirements: { type: 'array', items: { type: 'string' } },
+            summary: { type: 'string', description: 'Exactly 2 paragraphs summarizing the role' },
+            tags: { type: 'array', items: { type: 'string' }, description: '5-8 relevant tags' },
+            posted_date: { type: 'string', description: 'ISO 8601 date if found' },
+          },
+        });
+
+        await tab.close();
+
+        if (result.status === 'error') {
+          return { type: 'error', url, source: 'llm.extract', message: result.message };
+        }
+
+        return {
+          type: 'success',
+          data: { title: title || result.data.title, location, ...result.data, url },
+        };
+      } catch (err) {
+        return { type: 'error', url, source: 'navigation', message: err.message };
       }
+    }));
 
-      items.push({
-        title: title || extracted.title,
-        location,
-        ...extracted,
-        url,
-      });
-    } catch (err) {
-      errors.push({ url, error: err.message });
+    // Collect results
+    for (const r of batchResults) {
+      if (r.type === 'success') items.push(r.data);
+      else errors.push(r);
     }
   }
 
@@ -269,60 +295,68 @@ while (pageNum < MAX_PAGES) {
   await page.waitForTimeout(1000);
 }
 
+// Output: data + errors + metadata (errors are informational, not a failure)
 console.log(JSON.stringify({
-  jobs: items,
+  data: { jobs: items },
+  errors,
   metadata: {
     url: BASE_URL,
     scraped_at: new Date().toISOString(),
     total_items: items.length,
+    total_errors: errors.length,
     pages_scraped: pageNum,
-    errors: errors.length > 0 ? errors : undefined,
   },
 }));
 ```
 
 **Corresponding validate() function:**
+
+The validate function checks **data quality only** — errors are informational and expected.
+
 ```javascript
 function validate(output) {
-  const errors = [];
+  const issues = [];
 
-  if (!output.jobs || !Array.isArray(output.jobs)) {
-    errors.push({ type: 'missing_data', message: 'No jobs array in output' });
-    return { valid: false, errors };
+  // Check data structure
+  if (!output.data || !output.data.jobs || !Array.isArray(output.data.jobs)) {
+    issues.push({ type: 'missing_data', message: 'No data.jobs array in output' });
+    return { valid: false, issues };
   }
 
-  if (output.jobs.length === 0) {
-    errors.push({ type: 'empty_results', message: 'Jobs array is empty' });
-    return { valid: false, errors };
+  const jobs = output.data.jobs;
+
+  // Must have at least some data
+  if (jobs.length === 0) {
+    issues.push({ type: 'empty_results', message: 'data.jobs is empty — no items extracted' });
+    return { valid: false, issues };
   }
 
-  // Check for llm.extract() error items
-  const errorItems = output.jobs.filter(j => j._error);
-  if (errorItems.length > output.jobs.length * 0.5) {
-    errors.push({
-      type: 'extraction_errors',
-      message: `${errorItems.length}/${output.jobs.length} items failed extraction`,
+  // Check that items have required fields
+  const withTitle = jobs.filter(j => j.title && typeof j.title === 'string');
+  if (withTitle.length < jobs.length * 0.5) {
+    issues.push({
+      type: 'data_quality',
+      message: `Only ${withTitle.length}/${jobs.length} items have a title`,
     });
-    return { valid: false, errors };
+    return { valid: false, issues };
   }
 
-  // Required fields check
-  const validJobs = output.jobs.filter(j => !j._error);
-  const missingTitle = validJobs.filter(j => !j.title);
-  if (missingTitle.length > validJobs.length * 0.3) {
-    errors.push({ type: 'missing_fields', message: `${missingTitle.length} jobs missing title` });
-  }
-
-  // Sanity checks
-  const suspicious = validJobs.filter(j =>
-    (j.title && j.title.length > 200) ||
-    (j.title && j.title.includes('<'))
+  // Sanity: titles should look like job titles
+  const suspicious = jobs.filter(j =>
+    j.title && (j.title.length > 200 || j.title.includes('<'))
   );
-  if (suspicious.length > 2) {
-    errors.push({ type: 'data_quality', message: `${suspicious.length} items have suspicious data` });
+  if (suspicious.length > jobs.length * 0.3) {
+    issues.push({
+      type: 'data_quality',
+      message: `${suspicious.length} items have suspicious titles`,
+    });
   }
 
-  return { valid: errors.length === 0, errors };
+  // NOTE: We do NOT check output.errors here.
+  // Errors are informational — the LLM correctly rejected pages that
+  // didn't contain job data. That's good behavior.
+
+  return { valid: issues.length === 0, issues };
 }
 ```
 

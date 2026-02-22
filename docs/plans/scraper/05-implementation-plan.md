@@ -40,8 +40,15 @@ These services already exist and need minor modifications:
 
 **Files to modify:**
 
-3. **`services/scriptRunner.ts`** — Inject `llm` into sandbox
+3. **`services/scriptRunner.ts`** — Inject `llm` and `openTab` into sandbox
    - Add `llm` to sandbox globals (only `{ extract }`)
+   - Add `openTab(url?)` — creates a new page from the same BrowserContext
+     - Wrapped with the same `customPageMethods` map as the main page
+     - All current and future page-level tools work on tabs automatically
+     - Sandbox globals (`llm`, `console`, etc.) are already shared
+     - Tracks all opened pages for automatic cleanup after script finishes
+   - Refactor: extract `customPageMethods` definition so it's reused for both the
+     main page and `openTab()` pages — single source of truth for page extensions
    - Return LLM metrics in script result: `{ llmCalls, cacheHits, llmTokens }`
 
 **Testing:**

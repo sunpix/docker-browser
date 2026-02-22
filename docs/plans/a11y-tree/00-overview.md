@@ -87,6 +87,8 @@ DOMSnapshot.captureSnapshot  ──┘
 | [03-output-format.md](./03-output-format.md) | LLM-optimized serialization format with examples |
 | [04-viewport-and-pruning.md](./04-viewport-and-pruning.md) | Viewport filtering, tree pruning, size control |
 | [05-implementation.md](./05-implementation.md) | File changes, API changes, migration path |
+| [06-ref-to-selector.md](./06-ref-to-selector.md) | Converting ephemeral refs to durable Playwright selectors for script export |
+| [07-content-selectors.md](./07-content-selectors.md) | The two-container pattern: link container + content container + `llm.extract()` |
 
 ---
 

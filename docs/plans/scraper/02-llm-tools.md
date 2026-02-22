@@ -6,7 +6,7 @@
 
 ## Why One Tool?
 
-Multiple specialized tools (`llm.summarize()`, `llm.generateTags()`, etc.) add complexity without benefit. A single `llm.extract()` with a flexible schema can do all of it:
+Multiple specialized tools add complexity without benefit. A single `llm.extract()` with a flexible schema can do all of it:
 
 - **Extract structured data**: `llm.extract(text, { title: 'string', company: 'string' })`
 - **Summarize**: `llm.extract(text, { summary: 'string' }, 'Summarize in 2 paragraphs')`
@@ -27,16 +27,18 @@ One tool, one cache, one interface.
 │  const md = await page.getContent({format:'markdown'}); │
 │                                                         │
 │  // LLM: extract everything in one call (~$0.0005)     │
-│  const data = await llm.extract(md.content, {           │
+│  const result = await llm.extract(md.content, {         │
 │    title: 'string',                                     │
 │    summary: { type: 'string',                           │
 │               description: '2 paragraph summary' },     │
 │    tags: { type: 'array', items: 'string' },            │
-│    requirements: { type: 'array', items: 'string' },    │
 │  });                                                    │
 │                                                         │
-│  // Pure JS: output (free)                              │
-│  console.log(JSON.stringify(data));                      │
+│  if (result.status === 'success') {                     │
+│    items.push(result.data);                             │
+│  } else {                                               │
+│    errors.push({ url, ...result });                     │
+│  }                                                      │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -49,25 +51,46 @@ interface ExtractCall {
   instruction?: string;  // Optional additional guidance
 }
 
-// Returns: parsed JSON matching the schema
-// OR: { _error: true, message: "explanation" } if extraction fails
+// Always returns a status wrapper:
+type ExtractResult =
+  | { status: 'success'; data: any }      // data matches the schema
+  | { status: 'error'; message: string }  // LLM couldn't extract (wrong content)
 ```
 
-### Return Value: Success or Error
+### Return Value: Always a Status Wrapper
 
-The LLM can **refuse extraction** when it doesn't have the right data. Instead of hallucinating, it returns an error object:
+Every `llm.extract()` call returns a clean status object. The LLM can **refuse extraction** when the content doesn't match — instead of hallucinating, it returns an error:
 
 ```javascript
 // Success case:
 const result = await llm.extract(markdown, jobSchema);
-// → { title: "Senior Dev", company: "TechCorp", ... }
+// → { status: "success", data: { title: "Senior Dev", company: "TechCorp", ... } }
 
 // Error case (page doesn't contain job data):
 const result = await llm.extract(markdown, jobSchema);
-// → { _error: true, message: "This page contains a blog post, not a job listing" }
+// → { status: "error", message: "This page contains a blog post, not a job listing" }
 ```
 
-The strategy can check for `result._error` and handle it (skip, log, trigger healing). The agent-written validation function also watches for error items in the output.
+**Why errors are a feature, not a failure:**
+
+When a strategy visits 20 pages and 2 of them are "about us" pages, the LLM correctly returns `{ status: "error" }` for those 2. This is *good behavior* — the LLM refused to hallucinate fake job data. The strategy collects these errors and the run still succeeds with 18 good items and 2 informational errors.
+
+Errors only become a problem when there are zero successful extractions or the data itself is malformed — that's when healing kicks in.
+
+### Strategy Pattern: Handling Results
+
+```javascript
+const result = await llm.extract(md.content, jobSchema);
+
+if (result.status === 'error') {
+  // Informational — this page wasn't what we expected, move on
+  errors.push({ url: page.url(), source: 'llm.extract', message: result.message });
+  continue;
+}
+
+// Success — use the extracted data
+items.push(result.data);
+```
 
 ### Agent Guidelines for LLM Usage
 
@@ -92,7 +115,7 @@ Same `content + schema + instruction` = same output. Cached responses skip the L
        │
        ▼
   ┌─────────────┐     ┌──────────────┐
-  │ Cache lookup │────>│ Cache HIT    │──> Return cached response
+  │ Cache lookup │────>│ Cache HIT    │──> Return cached { status, data }
   │             │     │ (SQLite)     │    (increment hit_count)
   └──────┬──────┘     └──────────────┘
          │
@@ -107,14 +130,13 @@ Same `content + schema + instruction` = same output. Cached responses skip the L
          ▼
   ┌──────────────┐
   │ Store in     │
-  │ cache table  │──> Return fresh response
+  │ cache table  │──> Return fresh { status, data }
   └──────────────┘
 ```
 
-**Cache management** is available via the admin page:
+**Cache management** via admin page:
 - View all cached entries with content preview, schema, hit count, age
-- Delete individual entries
-- Clear all cache
+- Delete individual entries or clear all
 - See cache hit rate and cost savings
 
 ### LLM Prompt
@@ -124,13 +146,14 @@ System: You are a data extraction assistant. Extract structured information from
 provided text according to the JSON schema below.
 
 RULES:
-- Return ONLY valid JSON matching the schema, no explanation, no markdown fences
+- If extraction succeeds, return: {"status": "success", "data": { ...extracted fields... }}
 - If the text does NOT contain the requested information, return:
-  {"_error": true, "message": "brief explanation of why extraction failed"}
+  {"status": "error", "message": "brief explanation of why extraction failed"}
 - Do not hallucinate or guess missing data — use null for missing optional fields
 - Be precise with dates (ISO 8601 when possible)
+- Return ONLY valid JSON, no explanation, no markdown fences
 
-Schema:
+Schema for the "data" field:
 {schema}
 {instruction ? `\nAdditional instruction: ${instruction}` : ''}
 
@@ -144,7 +167,7 @@ User: {content}
 
 ```typescript
 /**
- * LLM Tools — Single llm.extract() with response caching.
+ * LLM Tools — Single llm.extract() with status wrapper and response caching.
  * Injected into the scriptRunner sandbox as the `llm` global.
  */
 
@@ -162,7 +185,14 @@ interface LLMCallTracker {
   totalOutputTokens: number;
 }
 
-export function createLLMTools(tenantId: string): { tools: { extract: Function }; tracker: LLMCallTracker } {
+type ExtractResult =
+  | { status: 'success'; data: any }
+  | { status: 'error'; message: string };
+
+export function createLLMTools(tenantId: string): {
+  tools: { extract: Function };
+  tracker: LLMCallTracker;
+} {
   const tracker: LLMCallTracker = {
     calls: 0,
     cacheHits: 0,
@@ -171,8 +201,11 @@ export function createLLMTools(tenantId: string): { tools: { extract: Function }
   };
 
   const tools = {
-    async extract(content: string, schema: object, instruction?: string): Promise<any> {
-      // Truncate to control cost (15k chars ≈ ~4k tokens)
+    async extract(
+      content: string,
+      schema: object,
+      instruction?: string
+    ): Promise<ExtractResult> {
       const truncated = content.slice(0, 15000);
 
       // Check cache
@@ -190,13 +223,14 @@ export function createLLMTools(tenantId: string): { tools: { extract: Function }
       const systemPrompt = `You are a data extraction assistant. Extract structured information from the provided text according to the JSON schema below.
 
 RULES:
-- Return ONLY valid JSON matching the schema, no explanation, no markdown fences
+- If extraction succeeds, return: {"status": "success", "data": { ...extracted fields... }}
 - If the text does NOT contain the requested information, return:
-  {"_error": true, "message": "brief explanation of why extraction failed"}
+  {"status": "error", "message": "brief explanation of why extraction failed"}
 - Do not hallucinate or guess missing data — use null for missing optional fields
 - Be precise with dates (ISO 8601 when possible)
+- Return ONLY valid JSON, no explanation, no markdown fences
 
-Schema:
+Schema for the "data" field:
 ${JSON.stringify(schema, null, 2)}${instruction ? `\n\nAdditional instruction: ${instruction}` : ''}`;
 
       const result = await routeCompletion({
@@ -217,8 +251,19 @@ ${JSON.stringify(schema, null, 2)}${instruction ? `\n\nAdditional instruction: $
 
       const parsed = parseJSON(result.content);
 
+      // Normalize: ensure it has the status wrapper
+      let normalized: ExtractResult;
+      if (parsed.status === 'error') {
+        normalized = { status: 'error', message: parsed.message || 'Extraction failed' };
+      } else if (parsed.status === 'success') {
+        normalized = { status: 'success', data: parsed.data };
+      } else {
+        // LLM returned raw data without wrapper — wrap it
+        normalized = { status: 'success', data: parsed };
+      }
+
       // Cache the response
-      setCachedResponse(cacheKey, parsed, {
+      setCachedResponse(cacheKey, normalized, {
         contentPreview: truncated.slice(0, 200),
         schemaPreview: JSON.stringify(schema).slice(0, 200),
         model: result.model,
@@ -226,7 +271,7 @@ ${JSON.stringify(schema, null, 2)}${instruction ? `\n\nAdditional instruction: $
         outputTokens: result.usage?.completionTokens || 0,
       });
 
-      return parsed;
+      return normalized;
     },
   };
 
@@ -234,12 +279,10 @@ ${JSON.stringify(schema, null, 2)}${instruction ? `\n\nAdditional instruction: $
 }
 
 function parseJSON(text: string): any {
-  // Strip markdown fences if present
   const cleaned = text.replace(/^```(?:json)?\s*\n?/m, '').replace(/\n?```\s*$/m, '').trim();
   try {
     return JSON.parse(cleaned);
   } catch {
-    // Try to find JSON in the response
     const jsonMatch = cleaned.match(/[\[{][\s\S]*[\]}]/);
     if (jsonMatch) {
       return JSON.parse(jsonMatch[0]);
@@ -252,24 +295,47 @@ function parseJSON(text: string): any {
 ## Integration with scriptRunner.ts
 
 ```typescript
-// In scriptRunner.ts — inject llm into sandbox:
+// In scriptRunner.ts — inject llm + openTab into sandbox:
 
 import { createLLMTools } from './llmTools.js';
 
 // Inside runScript():
 const { tools: llmTools, tracker: llmTracker } = createLLMTools(tenantId);
 
+// openTab() creates a new page wrapped with the SAME extension mechanism as the
+// main page — all custom page methods (getContent, and any future ones) are applied
+// automatically. Sandbox globals like `llm` are already available to all tabs since
+// they're not page-specific.
+const openPages: Page[] = [];
+async function openTab(url?: string): Promise<WrappedPage> {
+  const newPage = await context.newPage();
+  const wrapped = wrapPage(newPage, customPageMethods); // Same methods as main page
+  openPages.push(newPage);
+  if (url) {
+    await wrapped.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  }
+  return wrapped;
+}
+// customPageMethods is defined once and reused for both the main page and openTab().
+// When you add new page methods in the future, they're automatically available on tabs.
+
 const sandbox = {
   page: pageWrapper,
+  openTab,              // <── NEW: create parallel tabs with getContent()
   console: sandboxConsole,
   getContent,
-  llm: llmTools,         // <── Single llm.extract() tool
+  llm: llmTools,        // <── { extract: Function }
   setTimeout, clearTimeout,
   URL, JSON, Object, Array, Map, Set, Date, Math, RegExp, Promise,
   // ... existing globals
 };
 
-// After script execution, return enriched result:
+// After script execution, close all opened tabs:
+for (const p of openPages) {
+  await p.close().catch(() => {});
+}
+
+// Return enriched result:
 return {
   output,
   error,
@@ -283,89 +349,78 @@ return {
 };
 ```
 
-## Example Strategies Using `llm.extract()`
+### `openTab(url?)` — Parallel Tab Support
 
-### Extraction + Summary + Tags in One Call
+Strategies can open multiple browser tabs for parallel extraction. Each tab gets the **exact same custom methods** as the main page — `getContent()` and any future page extensions are automatically available. Sandbox globals like `llm` are already shared since they're not page-specific.
+
+```javascript
+// Open 5 detail pages in parallel
+const tabs = await Promise.all(
+  jobLinks.slice(0, 5).map(link => openTab(link.url))
+);
+
+// Extract from all tabs in parallel — llm and all page methods work on every tab
+const results = await Promise.all(
+  tabs.map(async (tab) => {
+    const md = await tab.getContent({ format: 'markdown', scope: 'article' });
+    const result = await llm.extract(md.content, jobSchema);
+    await tab.close();
+    return { url: tab.url(), result };
+  })
+);
+```
+
+Tabs are automatically cleaned up when the script finishes, even if the script doesn't close them explicitly.
+
+**Architecture note:** The page wrapping is defined once via a `customPageMethods` map and applied identically to both the main page and any `openTab()` pages. When new page-level tools are added in the future, they work on all tabs automatically — no changes to `openTab()` needed.
+
+## Example Strategies
+
+### All-in-One Extraction
 ```javascript
 const md = await page.getContent({ format: 'markdown', scope: 'article' });
-const data = await llm.extract(md.content, {
+const result = await llm.extract(md.content, {
   type: 'object',
   properties: {
     title: { type: 'string' },
     company: { type: 'string' },
-    location: { type: 'string' },
     requirements: { type: 'array', items: { type: 'string' } },
     summary: { type: 'string', description: 'Always exactly 2 paragraphs' },
     tags: { type: 'array', items: { type: 'string' }, description: '5-8 relevant tags' },
   },
   required: ['title'],
 });
+
+if (result.status === 'success') {
+  items.push(result.data);
+} else {
+  errors.push({ url: page.url(), source: 'llm.extract', message: result.message });
+}
 ```
 
-### Simple Extraction Where Playwright Does the Heavy Lifting
+### Playwright Handles Simple Fields, LLM Handles the Rest
 ```javascript
-// Use Playwright for what it's good at (selectors)
+// Playwright for reliable selectors (free, fast)
 const title = await page.textContent('h1.job-title');
 const location = await page.$eval('.location', el => el.textContent.trim());
 
-// Use LLM only for what needs intelligence
+// LLM only for what needs intelligence
 const md = await page.getContent({ format: 'markdown', scope: '.job-description' });
-const extracted = await llm.extract(md.content, {
+const result = await llm.extract(md.content, {
   type: 'object',
   properties: {
     summary: { type: 'string', description: '2 paragraph summary' },
     requirements: { type: 'array', items: { type: 'string' } },
-    salary: { type: 'string', description: 'Salary range if mentioned anywhere' },
+    salary: { type: 'string', description: 'Salary range if mentioned' },
     tags: { type: 'array', items: { type: 'string' } },
   },
 });
 
-// Combine Playwright + LLM results
-items.push({ title, location, ...extracted, url: page.url() });
-```
-
-### Handling LLM Errors in Strategy
-```javascript
-const result = await llm.extract(md.content, jobSchema);
-if (result._error) {
-  console.log(`Skipping ${url}: ${result.message}`);
-  errors.push({ url, error: result.message });
-  continue;
+if (result.status === 'success') {
+  items.push({ title, location, ...result.data, url: page.url() });
+} else {
+  errors.push({ url: page.url(), source: 'llm.extract', message: result.message });
 }
-items.push(result);
-```
-
-### Listing Page: URL Pattern Filtering (No LLM)
-```javascript
-// Agent detected that job links match /vacature/* pattern
-const allLinks = await page.evaluate(() =>
-  Array.from(document.querySelectorAll('a[href]'))
-    .map(a => ({ url: a.href, text: a.textContent?.trim() }))
-    .filter(l => /\/vacature\//.test(l.url))
-);
-// No LLM needed — pure URL pattern matching
-```
-
-### Listing Page: LLM Filtering (When Patterns Don't Work)
-```javascript
-// Page has many mixed links, no clear URL pattern
-const md = await page.getContent({ format: 'markdown', scope: 'full' });
-const links = await llm.extract(md.content, {
-  type: 'object',
-  properties: {
-    job_links: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          url: { type: 'string' },
-          title: { type: 'string' },
-        },
-      },
-      description: 'Only links that point to actual job vacancy pages, not navigation/footer/social links',
-    },
-  },
-});
 ```
 
 ## Cost Analysis
@@ -380,5 +435,3 @@ For a typical job scraping run (12 vacancies, 3 listing pages):
 | llm.extract (cache hits on re-run) | 12 | cache | $0 |
 | **First run total** | | | **~$0.004** |
 | **Subsequent runs (if pages unchanged)** | | | **~$0** |
-
-Compare to full agent every time: ~$0.10–0.20 per run. That's a **25–50x cost reduction**, approaching $0 with caching.

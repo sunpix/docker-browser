@@ -128,17 +128,24 @@ POST /scraper                        ┌─── Step 1: Navigate ────�
 POST /scraper/:id/run     ──>  Load strategy from store
                                ──>  scriptRunner.runScript(code, ...)
                                        │
-                                       ├── page.goto(url)
-                                       ├── page.$$('.job-card')           ← Pure Playwright (free)
-                                       ├── URL filter: /vacature/* only  ← Pure JS (free)
-                                       ├── page.getContent()             ← Existing service (free)
-                                       ├── llm.extract(md, schema)       ← GPT-5 Nano or cache hit
-                                       └── console.log(JSON.stringify(results))
+                                       ├── page.goto(url)                        ← Main tab
+                                       ├── page.$$('.job-card')                  ← Pure Playwright (free)
+                                       ├── URL filter: /vacature/* only          ← Pure JS (free)
                                        │
-                               <──  { output, duration, llmCalls, cacheHits }
-                               ──>  Run validate() function
-                               ──>  Validate output against schema
-                               ──>  Return results (or trigger heal)
+                                       ├── openTab(url) × N (batches of 3-5)    ← Parallel tabs!
+                                       │   ├── tab.getContent()                  ← Per tab (free)
+                                       │   ├── llm.extract(md, schema)           ← Per tab (cached)
+                                       │   │   ├── status: 'success' → items.push(data)
+                                       │   │   └── status: 'error'  → errors.push(...)
+                                       │   └── tab.close()
+                                       │
+                                       └── console.log(JSON.stringify({ data, errors, metadata }))
+                                       │
+                               <──  { data: {jobs:[...]}, errors: [...], metadata: {...} }
+                               ──>  Run validate() on data (NOT on errors)
+                               ──>  Validate data against schema
+                               ──>  Return results (errors are informational)
+                               ──>  Heal only if DATA is broken
 ```
 
 ## New Files
@@ -349,16 +356,34 @@ X-API-Key: tenant-key
 {}
 ```
 
-**Response:**
+**Response (success with some errors — this is normal and valid):**
 ```json
 {
   "run_id": 42,
   "scraper_id": "scr_k7x9m2p4q1",
   "strategy_id": "str_v3n8f5j2w6",
   "status": "success",
-  "jobs": [...],
+  "data": {
+    "jobs": [
+      { "title": "Senior Frontend Dev", "company": "TechCorp", "location": "Amsterdam", ... },
+      { "title": "Backend Engineer", "company": "TechCorp", "location": "Rotterdam", ... }
+    ]
+  },
+  "errors": [
+    {
+      "url": "https://company.com/careers/about-us",
+      "source": "llm.extract",
+      "message": "This page is an 'about us' page, not a job listing"
+    },
+    {
+      "url": "https://company.com/careers/apply-general",
+      "source": "llm.extract",
+      "message": "This is a general application form, not a specific job posting"
+    }
+  ],
   "metadata": {
     "total_items": 12,
+    "total_errors": 2,
     "pages_scraped": 3,
     "duration_ms": 45000,
     "llm_calls": 14,
@@ -368,12 +393,19 @@ X-API-Key: tenant-key
 }
 ```
 
+Errors are **informational**, not a run failure. The LLM correctly rejected pages that
+weren't job listings — this is good behavior. A run with 12 good jobs and 2 errors is a
+solid success.
+
 **Response (validation failure → auto-healed):**
 ```json
 {
   "run_id": 43,
   "status": "healed",
-  "jobs": [...],
+  "data": {
+    "jobs": [...]
+  },
+  "errors": [],
   "healing": {
     "tier": "quick",
     "reason": "Selectors .job-card changed to .vacancy-item",
@@ -388,9 +420,10 @@ X-API-Key: tenant-key
 {
   "run_id": 44,
   "status": "broken",
+  "data": null,
   "error": "Strategy failed and auto-healing was unsuccessful after 3 attempts",
   "validation_errors": [
-    { "type": "empty_results", "message": "No items extracted" },
+    { "type": "empty_results", "message": "No items extracted — data is empty" },
     { "type": "script_error", "message": "Timeout waiting for selector .careers-grid" }
   ]
 }

@@ -14,119 +14,164 @@ Websites change frequently: redesigns, new CSS frameworks, restructured HTML, di
 4. **Content structure changed** — Different fields, moved elements
 5. **URL/routing changed** — `/careers` → `/jobs`, SPA route changes
 
-## Detection: Three Layers
+## Key Principle: Errors Are Not Failures
 
-The system uses three layers of validation to detect problems:
+When a strategy visits 20 pages and `llm.extract()` returns `{ status: "error" }` for 3 of them, that's **normal and expected**. It means the LLM correctly identified that those pages (e.g., "about us", blog posts) don't contain the requested data. This is better than hallucinating fake data.
+
+A run result like this is **valid and successful**:
+```json
+{
+  "status": "success",
+  "data": { "jobs": [... 17 items ...] },
+  "errors": [
+    { "url": ".../about-us", "message": "This is an about page, not a job listing" },
+    { "url": ".../blog/update", "message": "This is a blog post" },
+    { "url": ".../apply", "message": "General application form, not a specific job" }
+  ]
+}
+```
+
+**Healing triggers when the *data* is broken, not when there are errors alongside good data.**
+
+## Detection: When Does Healing Actually Trigger?
+
+### What IS a Problem (Trigger Healing)
+
+| Condition | Why It's a Problem |
+|-----------|--------------------|
+| `data` is empty (zero items) | Strategy isn't extracting anything |
+| Strategy threw an exception | Selectors/navigation broken |
+| `data` items don't match schema at all | Wrong page or wrong structure |
+| Data items have wrong types/gibberish | Content source changed |
+
+### What is NOT a Problem (Do Not Trigger Healing)
+
+| Condition | Why It's Fine |
+|-----------|--------------------|
+| Some `llm.extract()` calls returned errors | LLM correctly rejected non-matching pages |
+| 3 out of 20 pages had errors | 17 good items is a great result |
+| Item count is slightly different from last run | Websites add/remove listings |
+
+### The Gray Zone (Monitor, Maybe Heal)
+
+| Condition | Action |
+|-----------|--------------------|
+| Item count dropped to <30% of last success AND data is nearly empty | Heal |
+| ALL `llm.extract()` calls returned errors (zero successes) | Heal — the strategy is feeding wrong content |
+| >90% of attempts are errors with <2 good items | Heal — something systemic changed |
+
+## Detection: Three Validation Layers
 
 ### Layer 1: Agent-Written `validate()` Function
 
-During strategy generation, the agent also writes a **custom validation function** that knows the specific output shape and can detect domain-specific errors.
+During strategy generation, the agent writes a custom validation function that checks the **data quality** — not the absence of errors.
 
 ```javascript
 // Agent-generated validate() for a jobs scraper
 function validate(output) {
-  const errors = [];
+  const issues = [];
 
-  // Must have jobs array
-  if (!output.jobs || !Array.isArray(output.jobs)) {
-    errors.push({ type: 'missing_data', message: 'Output has no jobs array' });
-    return { valid: false, errors };
+  // Must have data with jobs array
+  if (!output.data || !output.data.jobs || !Array.isArray(output.data.jobs)) {
+    issues.push({ type: 'missing_data', message: 'Output has no data.jobs array' });
+    return { valid: false, issues };
   }
 
-  // Must not be empty
-  if (output.jobs.length === 0) {
-    errors.push({ type: 'empty_results', message: 'Jobs array is empty' });
-    return { valid: false, errors };
+  const jobs = output.data.jobs;
+
+  // Must have at least some items
+  if (jobs.length === 0) {
+    issues.push({ type: 'empty_results', message: 'data.jobs is empty — no items extracted' });
+    return { valid: false, issues };
   }
 
-  // Check for error items from llm.extract()
-  const errorItems = output.jobs.filter(j => j._error);
-  if (errorItems.length > output.jobs.length * 0.5) {
-    errors.push({
-      type: 'extraction_errors',
-      message: `${errorItems.length}/${output.jobs.length} items are errors: ${errorItems[0].message}`,
+  // Check that items look like actual job data (not garbage)
+  const withTitle = jobs.filter(j => j.title && typeof j.title === 'string');
+  if (withTitle.length < jobs.length * 0.5) {
+    issues.push({
+      type: 'data_quality',
+      message: `Only ${withTitle.length}/${jobs.length} items have a title`,
     });
-    return { valid: false, errors };
+    return { valid: false, issues };
   }
 
-  // Check required fields are populated
-  const missingTitle = output.jobs.filter(j => !j._error && !j.title);
-  if (missingTitle.length > output.jobs.length * 0.3) {
-    errors.push({
-      type: 'missing_fields',
-      message: `${missingTitle.length} jobs missing title`,
-    });
-  }
-
-  // Sanity check: titles should look like job titles, not error messages
-  const suspiciousItems = output.jobs.filter(j =>
+  // Sanity: titles should look like job titles
+  const suspicious = jobs.filter(j =>
     j.title && (j.title.length > 200 || j.title.includes('<') || j.title === 'undefined')
   );
-  if (suspiciousItems.length > 2) {
-    errors.push({
+  if (suspicious.length > jobs.length * 0.3) {
+    issues.push({
       type: 'data_quality',
-      message: `${suspiciousItems.length} items have suspicious titles`,
+      message: `${suspicious.length} items have suspicious titles (too long or contain HTML)`,
     });
   }
 
+  // Note: we do NOT check output.errors here!
+  // Errors are informational — they mean the LLM correctly rejected non-matching pages.
+  // That's good behavior, not a validation failure.
+
   return {
-    valid: errors.filter(e => e.type !== 'data_quality').length === 0,
-    errors,
+    valid: issues.filter(i => i.type !== 'data_quality' || issues.length > 1).length === 0,
+    issues,
   };
 }
 ```
 
-The agent writes this function because it understands the expected output shape better than a generic validator. It can check:
-- Empty arrays
-- `_error` items from `llm.extract()` failures
-- Domain-specific sanity checks (job titles should be short, prices should be numbers, etc.)
+**What validate() checks:**
+- Is there data at all? (empty = heal)
+- Do data items have the expected structure? (wrong shape = heal)
+- Do data items look reasonable? (gibberish = heal)
+
+**What validate() does NOT check:**
+- Error count or error ratio (errors are informational)
+- Whether every page succeeded (some rejections are expected)
 
 ### Layer 2: Schema Validation
 
-The stored JSON Schema is checked against the output:
+The stored JSON Schema is checked against `output.data`:
 
 ```
-Script Output
+output.data
      │
      ▼
 ┌─────────────────────────────────────────────┐
 │            Schema Validation                 │
 │                                             │
 │  1. Parse check    — Is output valid JSON?  │
-│  2. Schema check   — Does output match?     │
+│  2. Schema check   — Does data match?       │
 │  3. Required check — All required present?  │
 │  4. Type check     — Correct types?         │
 └──────────────────┬──────────────────────────┘
-                   │
-          ┌────────┴────────┐
-          │                 │
-       PASS ✓          FAIL ✗
 ```
 
-### Layer 3: Historical Comparison
+### Layer 3: Historical Comparison (Warning Only)
 
-Compare current run to previous successful runs:
+Compare current run to previous successful runs. These produce **warnings**, not automatic healing:
 
-| Check | Condition | Severity | Action |
-|-------|-----------|----------|--------|
-| Count drop | Item count < 30% of last success | warning | Heal if < 10% |
-| Count spike | Item count > 300% of last success | warning | Log only |
-| New errors | Error items where there were none before | warning | Heal if > 50% errors |
+| Check | Condition | Action |
+|-------|-----------|--------|
+| Dramatic count drop | Items < 10% of last success AND items ≤ 1 | Heal |
+| Moderate count drop | Items < 30% of last success | Warning in response |
+| Count spike | Items > 300% of last success | Warning only |
 
 ### Validation Flow
 
 ```
 Strategy Output
      │
-     ├──> Layer 1: validate()     ──> { valid, errors }
+     ├──> Layer 1: validate()     ──> { valid, issues }
+     │    (checks DATA quality)
      │
-     ├──> Layer 2: Schema check   ──> { valid, errors }
+     ├──> Layer 2: Schema check   ──> { valid, issues }
+     │    (checks data STRUCTURE)
      │
-     ├──> Layer 3: History check  ──> { valid, warnings }
+     ├──> Layer 3: History check  ──> { warnings }
+     │    (checks data COUNT)
      │
      ▼
-  ANY layer invalid? ──> Trigger healing
-  ALL layers pass?   ──> Return results
+  Layer 1 or 2 invalid? ──────────> Trigger healing
+  Layer 3 dramatic drop + empty? ──> Trigger healing
+  Everything else? ────────────────> Return results (with warnings if any)
 ```
 
 ## Healing Strategy: Two-Tier
@@ -148,14 +193,14 @@ For when the page structure changed slightly (new class names, moved elements) b
 │     - Original strategy                                 │
 │     - Stored page fingerprint                           │
 │     - Last successful output sample                     │
-│     - Validation errors from failed run                 │
+│     - Validation issues from failed run                 │
 │                                                         │
 │  3. Ask medium LLM to patch the strategy                │
 │     Model: GPT-4o-mini / Haiku                          │
 │     See prompt below                                    │
 │                                                         │
 │  4. Run patched strategy                                │
-│  5. Run validate() + schema check                       │
+│  5. Run validate() + schema check on output.data        │
 │  6. If valid → save patched strategy + new fingerprint  │
 │     If invalid → escalate to Tier 2                     │
 └─────────────────────────────────────────────────────────┘
@@ -181,8 +226,8 @@ working because the target website changed its structure.
 {currentMarkdown}
 ```
 
-## Validation Errors
-{validationErrors}
+## Validation Issues
+{validationIssues}
 
 ## Last Successful Output (sample)
 ```json
@@ -194,7 +239,7 @@ Update the strategy to work with the current page structure. The output format m
 remain the same. Only change selectors, navigation logic, or extraction patterns as
 needed. Keep all llm.extract() calls and their schemas intact.
 
-Also update the validate() function if the output structure changed.
+Also update the validate() function if the data structure changed.
 
 Return the updated strategy code, then --- on a new line, then the updated validate()
 function.
@@ -202,7 +247,7 @@ function.
 
 ### Tier 2: Full Regeneration (Expensive, ~$0.10–0.20)
 
-When quick heal fails (page has fundamentally changed), fall back to running Phase 1 again with the original prompt and schema.
+When quick heal fails (page has fundamentally changed), re-run Phase 1 with the original prompt and schema.
 
 ```
 ┌─────────────────────────────────────────────────────────┐
@@ -244,8 +289,6 @@ interface PageFingerprint {
 }
 ```
 
-**Change level detection:**
-
 | Change Level | Condition | Quick Heal? | Full Regen? |
 |-------------|-----------|-------------|-------------|
 | `none` | Same hash | No healing needed | — |
@@ -278,37 +321,38 @@ const HEALING_LIMITS = {
 async function handleScraperRun(scraperId: string, tenantId: string) {
   const scraper = getScraper(scraperId);
   if (scraper.status === 'broken') {
-    return { status: 'broken', error: 'Strategy is broken, requires manual fix' };
+    return { status: 'broken', data: null, error: 'Strategy is broken, requires manual fix' };
   }
 
   // Execute stored strategy
   const result = await runScript(scraper.strategy, timeout, sessionId, tenantId);
   const output = parseScriptOutput(result.output);
+  // output = { data: { jobs: [...] }, errors: [...], metadata: {...} }
 
-  // Layer 1: Agent-written validate()
+  // Layer 1: Agent-written validate() — checks DATA quality
   const customValidation = runValidateFunction(scraper.validate_fn, output);
 
-  // Layer 2: Schema validation
-  const schemaValidation = validateAgainstSchema(output, scraper.output_schema);
+  // Layer 2: Schema validation — checks data STRUCTURE
+  const schemaValidation = validateAgainstSchema(output.data, scraper.output_schema);
 
-  // Layer 3: History comparison
-  const historyValidation = compareWithHistory(scraperId, output);
+  // Layer 3: History comparison — checks data COUNT
+  const historyCheck = compareWithHistory(scraperId, output.data);
 
   if (customValidation.valid && schemaValidation.valid) {
-    // Success
+    // Success — even if there are errors in output.errors, that's fine
     recordRun(scraperId, 'success', output, result.duration);
-    return { status: 'success', ...output, metadata: { ... } };
+    return {
+      status: 'success',
+      data: output.data,
+      errors: output.errors || [],      // Informational, not a failure
+      warnings: historyCheck.warnings,  // Count anomalies if any
+      metadata: { ... },
+    };
   }
 
-  // Combine all validation errors
-  const allErrors = [
-    ...customValidation.errors,
-    ...schemaValidation.errors,
-    ...historyValidation.warnings,
-  ];
-
-  // Attempt healing
-  const healResult = await healScraper(scraperId, output, allErrors, tenantId);
+  // Data is broken — attempt healing
+  const allIssues = [...customValidation.issues, ...schemaValidation.issues];
+  const healResult = await healScraper(scraperId, output, allIssues, tenantId);
 
   if (healResult.healed) {
     // Re-run with healed strategy
@@ -317,29 +361,14 @@ async function handleScraperRun(scraperId: string, tenantId: string) {
     // ... validate again, return if valid
   }
 
-  return { status: 'failed', error: 'Healing unsuccessful', validation_errors: allErrors };
+  return {
+    status: 'failed',
+    data: null,
+    error: 'Healing unsuccessful',
+    validation_errors: allIssues,
+  };
 }
 ```
-
-## `llm.extract()` Error Items as Healing Signal
-
-When `llm.extract()` returns `{ _error: true, message: "..." }`, this is a strong signal that the page content doesn't match expectations. The validate function catches these:
-
-```javascript
-// In validate():
-const errorItems = output.jobs.filter(j => j._error);
-if (errorItems.length > output.jobs.length * 0.5) {
-  // More than half of items are errors → the strategy is feeding
-  // wrong content to llm.extract() → needs healing
-  return { valid: false, errors: [{ type: 'extraction_errors', ... }] };
-}
-```
-
-This creates a tight feedback loop:
-1. Strategy extracts markdown from wrong section
-2. `llm.extract()` sees irrelevant content, returns `_error`
-3. `validate()` detects too many errors
-4. Auto-healing fixes the selectors/content source
 
 ## Monitoring
 
@@ -357,6 +386,7 @@ This creates a tight feedback loop:
     "last_heal_at": "2026-02-20T14:30:00Z",
     "success_rate": 0.986,
     "avg_items_per_run": 12.3,
+    "avg_errors_per_run": 2.1,
     "avg_duration_ms": 42000,
     "cache_hit_rate": 0.73
   }
