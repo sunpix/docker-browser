@@ -13,6 +13,7 @@ services:
     restart: unless-stopped
     volumes:
       - ./browser:/home/user/browser
+      - server-node-modules:/home/user/browser/server/node_modules
       - chrome-data:/home/user/.config
     shm_size: 2gb
     mem_limit: 8gb
@@ -59,6 +60,7 @@ services:
 
 volumes:
   chrome-data:
+  server-node-modules:
 
 networks:
   proxy:

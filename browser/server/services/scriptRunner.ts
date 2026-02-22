@@ -1,21 +1,23 @@
 /**
  * Script Runner
  * Executes user-provided Playwright scripts against the local browser via CDP.
- * Uses sessionManager for isolated BrowserContexts per session.
  * Scripts run in a sandboxed vm context with no access to Node.js internals.
  */
 
 import vm from 'vm';
-import { getContent as extractContent } from './contentExtractor.mjs';
-import { getOrCreateContext } from './sessionManager.mjs';
-import { wrapPage } from './pageWrapper.mjs';
+import { getContent as extractContent } from './contentExtractor.js';
+import { getOrCreateContext } from './sessionManager.js';
+import { wrapPage } from './pageWrapper.js';
+import type { ScriptResult } from './types.js';
+import type { Page } from 'playwright-core';
 
-/**
- * Static analysis: reject code containing escape patterns that vm can't block at runtime.
- * @param {string} code
- */
-function validateCode(code) {
-  const blocked = [
+interface BlockedPattern {
+  pattern: RegExp;
+  name: string;
+}
+
+export function validateCode(code: string): void {
+  const blocked: BlockedPattern[] = [
     { pattern: /\bimport\s*\(/g, name: 'dynamic import' },
     { pattern: /\bprocess\b/g, name: 'process' },
     { pattern: /\brequire\s*\(/g, name: 'require()' },
@@ -29,33 +31,20 @@ function validateCode(code) {
   }
 }
 
-/**
- * Run a Playwright script against the browser.
- * The script has access to: page, console.log
- * @param {string} code - JavaScript code to execute
- * @param {number} timeoutMs - Max execution time (default 30s)
- * @param {string} [sessionId='default'] - Session to run in
- * @param {string} tenantId - Tenant identifier
- * @returns {{ output: string[], error: string|null, duration: number }}
- */
-export async function runScript(code, timeoutMs = 30000, sessionId = 'default', tenantId, opts = {}) {
-  const output = [];
+export async function runScript(code: string, timeoutMs = 30000, sessionId = 'default', tenantId: string, opts: { vpn?: string } = {}): Promise<ScriptResult> {
+  const output: string[] = [];
   const startTime = Date.now();
-  let page = null;
+  let page: Page | null = null;
 
-  // Custom console that captures output
-  const log = (...args) => {
+  const log = (...args: unknown[]) => {
     output.push(args.map(a => typeof a === 'object' ? JSON.stringify(a, null, 2) : String(a)).join(' '));
   };
 
   try {
     const { context } = await getOrCreateContext(tenantId, sessionId, opts);
-
-    // Create a new page for this script execution
     const rawPage = await context.newPage();
     page = rawPage;
 
-    // Content extraction helper — returns same shape as client library CDP response
     const getContent = async ({ format = 'markdown', scope = 'article' } = {}) => {
       const result = await extractContent(rawPage, { format, scope });
       const url = rawPage.url();
@@ -66,67 +55,41 @@ export async function runScript(code, timeoutMs = 30000, sessionId = 'default', 
       };
     };
 
-    // Wrap page with getContent — matches client library API (page.getContent())
     const wrappedPage = wrapPage(rawPage, {
-      async getContent(page, options = {}) { return getContent(options); },
+      async getContent(_page: Page, ...args: unknown[]) {
+        const options = (args[0] as { format?: string; scope?: string } | undefined) || {};
+        return getContent(options);
+      },
     });
 
-    // Static analysis — block dangerous patterns
     validateCode(code);
 
-    // Build sandboxed context — only safe globals exposed
     const sandbox = {
       page: wrappedPage,
       console: Object.freeze({ log, info: log, warn: log, error: log }),
       getContent,
-      setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms, timeoutMs)),
+      setTimeout: (fn: (...args: unknown[]) => void, ms: number) => setTimeout(fn, Math.min(ms, timeoutMs)),
       clearTimeout,
-      URL,
-      JSON,
-      Object,
-      Array,
-      Map,
-      Set,
-      Date,
-      Math,
-      RegExp,
-      Promise,
-      parseInt,
-      parseFloat,
-      isNaN,
-      isFinite,
-      encodeURIComponent,
-      decodeURIComponent,
-      encodeURI,
-      decodeURI,
-      btoa,
-      atob,
+      URL, JSON, Object, Array, Map, Set, Date, Math, RegExp, Promise,
+      parseInt, parseFloat, isNaN, isFinite,
+      encodeURIComponent, decodeURIComponent, encodeURI, decodeURI,
+      btoa, atob,
     };
     const vmContext = vm.createContext(sandbox, {
       codeGeneration: { strings: false, wasm: false },
     });
     const script = new vm.Script(`(async () => { ${code} })()`, {
       filename: 'user-script.js',
-      timeout: timeoutMs,
     });
 
-    // Run with timeout
     await Promise.race([
-      script.runInContext(vmContext),
+      script.runInContext(vmContext, { timeout: timeoutMs }),
       new Promise((_, reject) => setTimeout(() => reject(new Error(`Script timed out after ${timeoutMs}ms`)), timeoutMs)),
     ]);
 
-    return {
-      output,
-      error: null,
-      duration: Date.now() - startTime,
-    };
-  } catch (err) {
-    return {
-      output,
-      error: err.message,
-      duration: Date.now() - startTime,
-    };
+    return { output, error: null, duration: Date.now() - startTime };
+  } catch (err: any) {
+    return { output, error: err.message, duration: Date.now() - startTime };
   } finally {
     if (page) {
       try { await page.close(); } catch { /* ignore */ }
@@ -134,9 +97,6 @@ export async function runScript(code, timeoutMs = 30000, sessionId = 'default', 
   }
 }
 
-/**
- * Built-in demo scripts.
- */
 export const DEMO_SCRIPTS = [
   {
     name: 'Browser Info (offline)',
@@ -294,7 +254,6 @@ console.log('Page:', links.title);
 console.log('Found', links.links.length, 'unique links');
 console.log('');
 
-// Group by domain
 const domains = {};
 for (const link of links.links) {
   try {

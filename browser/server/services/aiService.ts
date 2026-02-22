@@ -2,8 +2,10 @@
  * AI Service — OpenAI integration for script generation.
  */
 
-const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
-const AI_MODEL = process.env.AI_MODEL || 'gpt-4o-mini';
+import { config } from './config.js';
+
+const OPENAI_API_KEY = config.openaiApiKey;
+const AI_MODEL = config.aiModel;
 
 const SYSTEM_PROMPT = `You are a Playwright script generator for FrontBrowser. You generate JavaScript code that runs in a sandboxed VM with top-level await. A Brave browser is already running and connected — you do NOT create browsers or contexts.
 
@@ -45,80 +47,6 @@ Output values to the user. Also: console.info(), console.warn(), console.error()
 ### Other globals
 setTimeout (capped to script timeout), URL, JSON, Object, Array, Map, Set, Date, Math, RegExp, Promise, parseInt, parseFloat, encodeURIComponent, decodeURIComponent, btoa, atob.
 
-## Examples
-
-### Navigate and read content
-await page.goto('https://example.com');
-const title = await page.title();
-console.log('Page title:', title);
-console.log('URL:', page.url());
-
-### Extract article as markdown
-await page.goto('https://en.wikipedia.org/wiki/Web_scraping');
-await page.waitForTimeout(1000);
-const { title, content, url } = await page.getContent({ format: 'markdown', scope: 'article' });
-console.log('Title:', title);
-console.log('URL:', url);
-console.log(content.substring(0, 1500));
-console.log('Total length:', content.length, 'chars');
-
-### Compare content formats
-await page.goto('https://example.com');
-await page.waitForTimeout(500);
-const md = await page.getContent({ format: 'markdown' });
-console.log('=== MARKDOWN ===');
-console.log(md.content);
-const json = await page.getContent({ format: 'json' });
-const parsed = JSON.parse(json.content);
-console.log('=== JSON ===');
-console.log('Title:', parsed.title);
-console.log('Excerpt:', parsed.excerpt);
-
-### Extract and analyze links
-await page.goto('https://news.ycombinator.com');
-await page.waitForTimeout(1000);
-const { content } = await page.getContent({ format: 'links' });
-const links = JSON.parse(content);
-console.log('Found', links.links.length, 'unique links');
-const domains = {};
-for (const link of links.links) {
-  try {
-    const host = new URL(link.url).hostname;
-    domains[host] = (domains[host] || 0) + 1;
-  } catch {}
-}
-const sorted = Object.entries(domains).sort((a, b) => b[1] - a[1]).slice(0, 5);
-console.log('Top 5 domains:');
-sorted.forEach(([domain, count]) => console.log('  ' + count + 'x ' + domain));
-
-### Search and extract results
-await page.goto('https://duckduckgo.com');
-await page.waitForTimeout(1000);
-await page.fill('[name="q"]', 'Playwright browser automation');
-await page.keyboard.press('Enter');
-await page.waitForTimeout(2000);
-console.log('Search:', await page.title());
-const { content: results } = await page.getContent({ format: 'markdown', scope: 'full' });
-console.log(results.substring(0, 2000));
-
-### Evaluate in-page JavaScript
-const info = await page.evaluate(() => ({
-  userAgent: navigator.userAgent,
-  platform: navigator.platform,
-  languages: navigator.languages,
-  screen: { width: screen.width, height: screen.height },
-}));
-console.log('User Agent:', info.userAgent);
-console.log('Screen:', info.screen.width + 'x' + info.screen.height);
-
-### Fill a form
-await page.goto('https://duckduckgo.com');
-await page.waitForTimeout(1000);
-await page.fill('[name="q"]', 'test query');
-await page.keyboard.press('Enter');
-await page.waitForTimeout(2000);
-console.log('Results page:', await page.title());
-
 ## Rules
 - Write ONLY executable JavaScript, no markdown fences, no imports/exports
 - Top-level await is supported — use it directly
@@ -129,18 +57,17 @@ console.log('Results page:', await page.title());
 - The browser runs inside a VPN tunnel — real websites work
 - The browser has a visible display (VNC) — visual actions are visible to the user`;
 
-/**
- * Generate or modify a Playwright script using OpenAI.
- * @param {string} prompt - User's description of what the script should do
- * @param {string} [currentCode] - Existing code to modify (optional)
- * @returns {Promise<string>} Generated code
- */
-export async function generateScript(prompt, currentCode) {
+interface ChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+export async function generateScript(prompt: string, currentCode?: string): Promise<string> {
   if (!OPENAI_API_KEY) {
     throw new Error('OPENAI_API_KEY not configured');
   }
 
-  const messages = [
+  const messages: ChatMessage[] = [
     { role: 'system', content: SYSTEM_PROMPT },
   ];
 
@@ -170,12 +97,12 @@ export async function generateScript(prompt, currentCode) {
   });
 
   if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
+    const err: any = await res.json().catch(() => ({}));
     throw new Error(err.error?.message || `OpenAI API error (${res.status})`);
   }
 
-  const data = await res.json();
-  let code = data.choices?.[0]?.message?.content || '';
+  const data: any = await res.json();
+  let code: string = data.choices?.[0]?.message?.content || '';
 
   // Strip markdown fences if present
   code = code.replace(/^```(?:javascript|js)?\n?/gm, '').replace(/^```\s*$/gm, '').trim();

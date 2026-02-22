@@ -7,12 +7,17 @@
 import { NodeHtmlMarkdown } from 'node-html-markdown';
 import { Defuddle } from 'defuddle/node';
 import { JSDOM } from 'jsdom';
+import type { ContentOptions, EnrichedSnapshotResult } from './types.js';
 
-/**
- * Custom translators that flatten tables into plain text (rows as lines, cells as spaces).
- * This preserves links and formatting inside cells while removing all table structure.
- */
-const TABLE_TRANSLATORS = {
+interface PageLike {
+  content(): Promise<string>;
+  url(): string;
+  title(): Promise<string>;
+  evaluate?(fn: any, ...args: any[]): Promise<any>;
+  context?(): any;
+}
+
+const TABLE_TRANSLATORS: Record<string, any> = {
   'table': { prefix: '\n', postfix: '\n' },
   'thead': {},
   'tbody': {},
@@ -22,18 +27,11 @@ const TABLE_TRANSLATORS = {
   'th': { postfix: ' ', surroundingNewlines: false },
 };
 
-/**
- * Convert full HTML to markdown with tables flattened to plain text.
- */
-function htmlToMarkdown(html) {
+export function htmlToMarkdown(html: string): string {
   return NodeHtmlMarkdown.translate(html, { maxConsecutiveNewlines: 2 }, TABLE_TRANSLATORS);
 }
 
-/**
- * Resolve all relative and protocol-relative URLs in markdown to absolute URLs.
- * Handles [text](url) and ![alt](url) patterns.
- */
-function resolveMarkdownUrls(markdown, baseUrl) {
+export function resolveMarkdownUrls(markdown: string, baseUrl: string): string {
   if (!markdown || !baseUrl) return markdown;
   return markdown.replace(/(!?\[[^\]]*\]\()([^)]+)(\))/g, (match, prefix, url, suffix) => {
     const trimmed = url.trim();
@@ -46,12 +44,7 @@ function resolveMarkdownUrls(markdown, baseUrl) {
   });
 }
 
-/**
- * Convert HTML <table> blocks embedded in markdown text to plain text.
- * Finds each outermost <table>...</table> and converts it using NodeHtmlMarkdown
- * with custom table translators, preserving the surrounding markdown as-is.
- */
-function htmlTablesToText(text) {
+function htmlTablesToText(text: string): string {
   if (!/<table[\s>]/i.test(text)) return text;
 
   let result = '';
@@ -64,7 +57,6 @@ function htmlTablesToText(text) {
 
     result += text.slice(pos, start);
 
-    // Find matching </table> with nesting support
     let depth = 1;
     let sp = lower.indexOf('>', start) + 1;
     while (depth > 0 && sp < text.length) {
@@ -89,9 +81,6 @@ function htmlTablesToText(text) {
   return result;
 }
 
-/**
- * Prettify HTML with indentation.
- */
 const BLOCK_TAGS = new Set([
   'html', 'head', 'body', 'div', 'section', 'article', 'main', 'aside', 'nav',
   'header', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'blockquote',
@@ -101,11 +90,11 @@ const BLOCK_TAGS = new Set([
 ]);
 const VOID_TAGS = new Set(['br', 'hr', 'img', 'input', 'meta', 'link', 'source', 'area', 'col']);
 
-function prettifyHtml(html) {
+function prettifyHtml(html: string): string {
   if (!html) return html;
   const tokens = html.match(/<[^>]+>|[^<]+/g);
   if (!tokens) return html;
-  const lines = [];
+  const lines: string[] = [];
   let depth = 0;
   for (const token of tokens) {
     if (token.startsWith('</')) {
@@ -116,8 +105,7 @@ function prettifyHtml(html) {
       const tag = token.match(/^<(\w+)/)?.[1]?.toLowerCase();
       const isBlock = tag && BLOCK_TAGS.has(tag);
       const isVoid = tag && VOID_TAGS.has(tag);
-      if (isBlock) lines.push('  '.repeat(depth) + token.trim());
-      else lines.push('  '.repeat(depth) + token.trim());
+      lines.push('  '.repeat(depth) + token.trim());
       if (isBlock && !isVoid && !token.endsWith('/>')) depth++;
     } else {
       const text = token.trim();
@@ -127,12 +115,7 @@ function prettifyHtml(html) {
   return lines.join('\n');
 }
 
-
-/**
- * Simplify an HTML string server-side using jsdom: strip non-essential attributes,
- * keep only the longest class name, remove clutter and empty elements.
- */
-function simplifyHtmlString(html) {
+export function simplifyHtmlString(html: string): string {
   if (!html) return html;
   const KEEP_ATTRS = new Set(['id', 'class', 'href', 'src', 'alt', 'type', 'name', 'value', 'placeholder', 'action', 'method', 'for', 'role']);
   const REMOVE_TAGS = ['script', 'style', 'svg', 'noscript', 'link', 'meta', 'iframe', 'object', 'embed'];
@@ -142,21 +125,16 @@ function simplifyHtmlString(html) {
   const doc = dom.window.document;
   const root = doc.body || doc.documentElement;
 
-  // Remove clutter tags
   for (const el of root.querySelectorAll(REMOVE_TAGS.join(','))) el.remove();
-
-  // Remove hidden elements
   for (const el of root.querySelectorAll('[style*="display:none"], [style*="display: none"], [hidden], [aria-hidden="true"]')) {
     el.remove();
   }
 
-  // Remove comment nodes
   const walker = doc.createTreeWalker(root, 128 /* NodeFilter.SHOW_COMMENT */);
-  const comments = [];
+  const comments: Node[] = [];
   while (walker.nextNode()) comments.push(walker.currentNode);
-  for (const c of comments) c.parentNode.removeChild(c);
+  for (const c of comments) c.parentNode!.removeChild(c);
 
-  // Process all elements: strip attributes, simplify classes
   for (const el of root.querySelectorAll('*')) {
     const attrs = [...el.attributes];
     for (const attr of attrs) {
@@ -164,7 +142,6 @@ function simplifyHtmlString(html) {
         el.removeAttribute(attr.name);
       }
     }
-    // Simplify class: keep only the longest class name
     if (el.classList && el.classList.length > 1) {
       let longest = '';
       for (const cls of el.classList) {
@@ -174,13 +151,12 @@ function simplifyHtmlString(html) {
     }
   }
 
-  // Remove empty elements (no text, no meaningful children) — multiple passes
   let changed = true;
   while (changed) {
     changed = false;
     for (const el of root.querySelectorAll('*')) {
       if (MEANINGFUL.has(el.tagName.toLowerCase())) continue;
-      if (!el.textContent.trim() && !el.querySelector([...MEANINGFUL].join(','))) {
+      if (!el.textContent!.trim() && !el.querySelector([...MEANINGFUL].join(','))) {
         el.remove();
         changed = true;
       }
@@ -190,64 +166,39 @@ function simplifyHtmlString(html) {
   return root.innerHTML;
 }
 
-/**
- * Resolve relative URLs to absolute and clean tracking params in HTML strings.
- * Processes href and src attributes using jsdom.
- */
-function resolveAndCleanHtmlUrls(html, baseUrl) {
+function resolveAndCleanHtmlUrls(html: string, baseUrl: string): string {
   if (!html || !baseUrl) return html;
   const dom = new JSDOM(html);
   const doc = dom.window.document;
   const root = doc.body || doc.documentElement;
   for (const el of root.querySelectorAll('[href]')) {
     try {
-      const abs = new URL(el.getAttribute('href'), baseUrl).href;
+      const abs = new URL(el.getAttribute('href')!, baseUrl).href;
       el.setAttribute('href', cleanUrl(abs));
     } catch {}
   }
   for (const el of root.querySelectorAll('[src]')) {
     try {
-      const abs = new URL(el.getAttribute('src'), baseUrl).href;
+      const abs = new URL(el.getAttribute('src')!, baseUrl).href;
       el.setAttribute('src', cleanUrl(abs));
     } catch {}
   }
   return root.innerHTML;
 }
 
-/**
- * Extract content from a Playwright page.
- * @param {import('playwright-core').Page} page - Playwright page object
- * @param {{ scope?: 'article'|'full', format?: 'markdown'|'html'|'json'|'shtml' }} options
- * @returns {Promise<string|object>} - markdown/html string, or JSON object
- */
-
-/**
- * Known tracking/analytics query parameters that are safe to strip from URLs.
- */
 const TRACKING_PARAMS = new Set([
-  // Google Analytics / Ads
   'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id', 'utm_cid',
   '_ga', '_gl', '_gid', 'gclid', 'gclsrc', 'dclid', 'gbraid', 'wbraid',
-  // Facebook / Meta
   'fbclid', 'fb_action_ids', 'fb_action_types', 'fb_source', 'fb_ref',
-  // Microsoft / Bing
   'msclkid',
-  // Social / other ad platforms
   'twclid', 'ttclid', 'yclid', 'li_fat_id',
-  // Email marketing
   'mc_cid', 'mc_eid', '_hsenc', '_hsmi', 'vero_id', 'mkt_tok',
-  // Misc analytics / tracking
   's_cid', 's_kwcid', 'sa_t', 'ref', 'ref_src', 'ref_url',
   'trk', 'trkCampaign',
-  // Indeed-specific
   'xkcb', 'camk', 'fvj', 'vjs', 'bb',
 ]);
 
-/**
- * Strip known tracking query parameters from a URL string.
- * Returns the cleaned URL, or the original string if parsing fails.
- */
-function cleanUrl(urlString) {
+export function cleanUrl(urlString: string): string {
   try {
     const url = new URL(urlString);
     let changed = false;
@@ -258,7 +209,6 @@ function cleanUrl(urlString) {
       }
     }
     if (!changed) return urlString;
-    // Remove trailing '?' when all params were stripped
     let result = url.toString();
     if (result.endsWith('?')) result = result.slice(0, -1);
     return result;
@@ -267,13 +217,9 @@ function cleanUrl(urlString) {
   }
 }
 
-/**
- * Extract links from an HTML string using regex.
- * Returns deduplicated array of { title, url } with absolute URLs.
- */
-function extractLinksFromHtml(html, baseUrl) {
-  const seen = new Set();
-  const links = [];
+export function extractLinksFromHtml(html: string, baseUrl: string): Array<{ title: string; url: string }> {
+  const seen = new Set<string>();
+  const links: Array<{ title: string; url: string }> = [];
   const re = /<a\s[^>]*href\s*=\s*["']([^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi;
   let m;
   while ((m = re.exec(html)) !== null) {
@@ -290,9 +236,9 @@ function extractLinksFromHtml(html, baseUrl) {
   }
   return links;
 }
+
 // --- Enriched Accessibility Snapshot ---
 
-// Roles to keep
 const KEEP_ROLES = new Set([
   'link', 'heading', 'button', 'textbox', 'searchbox',
   'row', 'cell', 'columnheader', 'rowheader',
@@ -307,7 +253,6 @@ const KEEP_ROLES = new Set([
   'tree', 'treeitem', 'grid',
 ]);
 
-// Roles that are interactive and get ref IDs
 const INTERACTIVE_ROLES = new Set([
   'link', 'button', 'textbox', 'searchbox',
   'combobox', 'checkbox', 'radio',
@@ -315,20 +260,13 @@ const INTERACTIVE_ROLES = new Set([
   'menuitem', 'treeitem',
 ]);
 
-// Roles to skip entirely
 const SKIP_ROLES = new Set([
   'none', 'generic', 'InlineTextBox',
   'LayoutTable', 'LayoutTableCell', 'LayoutTableRow',
 ]);
 
-/**
- * Get enriched accessibility snapshot with tree structure and URLs.
- * @param {import('playwright-core').Page} page
- * @param {{ rootSelector?: string }} options - Optional CSS selector to scope the tree
- * Returns { snapshot: string, refMap: Map }
- */
-export async function getEnrichedSnapshot(page, { rootSelector } = {}) {
-  const cdpSession = await page.context().newCDPSession(page);
+export async function getEnrichedSnapshot(page: PageLike, { rootSelector }: { rootSelector?: string } = {}): Promise<EnrichedSnapshotResult> {
+  const cdpSession = await (page as any).context().newCDPSession(page);
   try {
     const { nodes } = await cdpSession.send('Accessibility.getFullAXTree');
 
@@ -336,13 +274,11 @@ export async function getEnrichedSnapshot(page, { rootSelector } = {}) {
       return { snapshot: '(empty page — no accessible elements)', refMap: new Map() };
     }
 
-    // Resolve the root AX node when a CSS selector is provided
-    let scopedRootBackendNodeId = null;
+    let scopedRootBackendNodeId: number | null = null;
     if (rootSelector) {
       try {
         const { root } = await cdpSession.send('DOM.getDocument');
-        // Try each selector in a comma-separated list
-        const selectors = rootSelector.split(',').map(s => s.trim());
+        const selectors = rootSelector.split(',').map((s: string) => s.trim());
         for (const sel of selectors) {
           try {
             const { nodeId: domNodeId } = await cdpSession.send('DOM.querySelector', {
@@ -358,7 +294,6 @@ export async function getEnrichedSnapshot(page, { rootSelector } = {}) {
       } catch {}
     }
 
-    // Get current page origin for relative URLs
     let pageOrigin = '';
     try {
       const currentUrl = page.url();
@@ -367,10 +302,9 @@ export async function getEnrichedSnapshot(page, { rootSelector } = {}) {
       }
     } catch {}
 
-    // Build node map and parent-child relationships
-    const nodeMap = new Map();
-    const childrenMap = new Map(); // nodeId -> children nodeIds
-    const parentMap = new Map();   // nodeId -> parent nodeId
+    const nodeMap = new Map<string, any>();
+    const childrenMap = new Map<string, string[]>();
+    const parentMap = new Map<string, string>();
 
     for (const node of nodes) {
       nodeMap.set(node.nodeId, node);
@@ -382,11 +316,10 @@ export async function getEnrichedSnapshot(page, { rootSelector } = {}) {
       }
     }
 
-    const refMap = new Map();
+    const refMap = new Map<string, any>();
     let refCounter = 0;
 
-    // Extract URL from node properties
-    function getNodeUrl(node) {
+    function getNodeUrl(node: any): string | null {
       if (!node.properties) return null;
       for (const prop of node.properties) {
         if (prop.name === 'url' && prop.value?.value) {
@@ -396,15 +329,13 @@ export async function getEnrichedSnapshot(page, { rootSelector } = {}) {
       return null;
     }
 
-    // Clean tracking params from URL
-    function cleanNodeUrl(url) {
+    function cleanNodeUrl(url: string | null): string | null {
       if (!url) return url;
       return cleanUrl(url);
     }
 
-    // Get node state flags
-    function getStateFlags(node) {
-      const flags = [];
+    function getStateFlags(node: any): string[] {
+      const flags: string[] = [];
       if (!node.properties) return flags;
       for (const prop of node.properties) {
         if (prop.name === 'checked' && prop.value?.value === 'true') flags.push('checked');
@@ -416,19 +347,16 @@ export async function getEnrichedSnapshot(page, { rootSelector } = {}) {
       return flags;
     }
 
-    // Recursively build the tree
-    const lines = [];
+    const lines: string[] = [];
 
-    function renderNode(nodeId, depth) {
+    function renderNode(nodeId: string, depth: number): void {
       const node = nodeMap.get(nodeId);
       if (!node) return;
 
       const role = node.role?.value;
       if (!role) return;
 
-      // Skip filtered roles
       if (SKIP_ROLES.has(role)) {
-        // Still process children of skipped nodes
         const children = childrenMap.get(nodeId) || [];
         for (const childId of children) {
           renderNode(childId, depth);
@@ -439,12 +367,10 @@ export async function getEnrichedSnapshot(page, { rootSelector } = {}) {
       const name = node.name?.value;
       const value = node.value?.value;
 
-      // Check if this role is interesting
       const isKeep = KEEP_ROLES.has(role);
       const isSubstantialText = role === 'StaticText' && name && name.length > 2;
 
       if (!isKeep && !isSubstantialText) {
-        // Process children at same depth
         const children = childrenMap.get(nodeId) || [];
         for (const childId of children) {
           renderNode(childId, depth);
@@ -455,22 +381,18 @@ export async function getEnrichedSnapshot(page, { rootSelector } = {}) {
       const indent = '  '.repeat(depth);
       const isInteractive = INTERACTIVE_ROLES.has(role);
 
-      // Assign ref ID only to interactive elements
       let ref = '';
       if (isInteractive) {
         ref = `e${++refCounter}`;
         refMap.set(ref, {
-          role,
-          name,
-          value,
+          role, name, value,
           nodeId: node.nodeId,
           backendDOMNodeId: node.backendDOMNodeId,
         });
       }
 
-      // Build the line
       const displayRole = role === 'StaticText' ? 'text' : role;
-      const parts = [];
+      const parts: string[] = [];
 
       if (ref) {
         parts.push(`[${displayRole} ${ref}]`);
@@ -481,13 +403,11 @@ export async function getEnrichedSnapshot(page, { rootSelector } = {}) {
       if (name) parts.push(`"${name}"`);
       if (value && value !== name) parts.push(`value="${value}"`);
 
-      // URL for links
       const url = getNodeUrl(node);
       if (url) {
         parts.push(`→ ${cleanNodeUrl(url)}`);
       }
 
-      // State flags
       const flags = getStateFlags(node);
       if (flags.length > 0) {
         parts.push(`(${flags.join(', ')})`);
@@ -495,18 +415,15 @@ export async function getEnrichedSnapshot(page, { rootSelector } = {}) {
 
       lines.push(`${indent}${parts.join(' ')}`);
 
-      // Process children
       const children = childrenMap.get(nodeId) || [];
       for (const childId of children) {
         renderNode(childId, depth + 1);
       }
     }
 
-    // Find root node(s) for rendering
-    const rootIds = [];
+    const rootIds: string[] = [];
 
     if (scopedRootBackendNodeId) {
-      // Find the AX node matching the scoped DOM element
       for (const node of nodes) {
         if (node.backendDOMNodeId === scopedRootBackendNodeId) {
           rootIds.push(node.nodeId);
@@ -515,7 +432,6 @@ export async function getEnrichedSnapshot(page, { rootSelector } = {}) {
       }
     }
 
-    // Fall back to tree roots (nodes without parents) if no scoped root found
     if (rootIds.length === 0) {
       for (const node of nodes) {
         if (!parentMap.has(node.nodeId)) {
@@ -538,12 +454,12 @@ export async function getEnrichedSnapshot(page, { rootSelector } = {}) {
   }
 }
 
-export async function getContent(page, { scope = 'article', format = 'markdown', element } = {}) {
-  // Accessibility tree — handled separately with its own scope logic
+export async function getContent(page: PageLike, { scope = 'article', format = 'markdown', element }: ContentOptions = {}): Promise<string | object> {
+  // Accessibility tree — handled separately
   if (format === 'atree') {
-    let rootSelector;
+    let rootSelector: string | undefined;
     if (scope !== 'article' && scope !== 'full') {
-      rootSelector = scope; // CSS selector
+      rootSelector = scope;
     } else if (scope === 'article') {
       rootSelector = 'main, article, [role="main"]';
     }
@@ -558,16 +474,15 @@ export async function getContent(page, { scope = 'article', format = 'markdown',
     element = scope;
     scope = 'article';
   }
+
   if (scope === 'article') {
-    // If an element selector is provided, extract that element's content directly
-    // instead of running Defuddle article detection.
     if (element) {
-      const extracted = await page.evaluate((selector) => {
+      const extracted = await (page as any).evaluate((selector: string) => {
         const els = document.querySelectorAll(selector);
         if (els.length === 0) return null;
-        const parts = [];
+        const parts: string[] = [];
         for (const el of els) {
-          const clone = el.cloneNode(true);
+          const clone = el.cloneNode(true) as Element;
           for (const rm of clone.querySelectorAll('script, style, svg, link[rel="stylesheet"], noscript')) {
             rm.remove();
           }
@@ -585,9 +500,8 @@ export async function getContent(page, { scope = 'article', format = 'markdown',
       const cleanedHtml = resolveAndCleanHtmlUrls(extracted, pageUrl);
 
       switch (format) {
-        case 'shtml': {
+        case 'shtml':
           return prettifyHtml(simplifyHtmlString(cleanedHtml));
-        }
         case 'html':
           return prettifyHtml(cleanedHtml);
         case 'json':
@@ -602,31 +516,18 @@ export async function getContent(page, { scope = 'article', format = 'markdown',
       }
     }
 
-    // Strip scripts, styles, SVGs, and other non-content elements in-browser
-    // before serializing — dramatically reduces HTML size for Defuddle parsing.
-    const html = await page.evaluate(() => {
-      // Tag elements hidden by CSS (e.g. cookie banners hidden by extensions)
-      // before cloning, since the clone loses computed styles
-      const tagged = [];
+    const html = await (page as any).evaluate(() => {
+      const tagged: Element[] = [];
       for (const el of document.querySelectorAll('body *')) {
         if (el.closest('[data-cf-hidden]')) continue;
         const style = getComputedStyle(el);
-        if (
-          style.display === 'none' ||
-          style.visibility === 'hidden' ||
-          style.opacity === '0'
-        ) {
+        if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
           el.setAttribute('data-cf-hidden', '1');
           tagged.push(el);
         }
       }
-
-      const clone = document.cloneNode(true);
-
-      // Clean up tags from live DOM immediately
+      const clone = document.cloneNode(true) as Document;
       for (const el of tagged) el.removeAttribute('data-cf-hidden');
-
-      // Remove hidden-tagged + non-content elements from clone
       for (const el of clone.querySelectorAll('[data-cf-hidden], script, style, svg, link[rel="stylesheet"], noscript, img[src^="data:"]')) {
         el.remove();
       }
@@ -645,7 +546,7 @@ export async function getContent(page, { scope = 'article', format = 'markdown',
         return prettifyHtml(resolveAndCleanHtmlUrls(result.content || '', pageUrl));
       }
       case 'json': {
-        const result = await Defuddle(html, pageUrl, { separateMarkdown: true });
+        const result: any = await Defuddle(html, pageUrl, { separateMarkdown: true });
         if (result.markdown) result.markdown = resolveMarkdownUrls(result.markdown, pageUrl);
         if (result.content) result.content = resolveAndCleanHtmlUrls(result.content, pageUrl);
         return result;
@@ -659,10 +560,10 @@ export async function getContent(page, { scope = 'article', format = 'markdown',
       case 'markdown':
       default: {
         const result = await Defuddle(html, pageUrl, { markdown: true });
-        const meta = [];
+        const meta: string[] = [];
         if (result.title) meta.push(`# ${result.title}`);
         if (result.author || result.published) {
-          const parts = [];
+          const parts: string[] = [];
           if (result.author) parts.push(result.author);
           if (result.published) parts.push(result.published.replace(/T.*$/, ''));
           meta.push(parts.join(' · '));
@@ -674,7 +575,7 @@ export async function getContent(page, { scope = 'article', format = 'markdown',
       }
     }
   } else {
-    // Full page extraction — use custom table translators directly
+    // Full page extraction
     switch (format) {
       case 'shtml': {
         const fullHtml = await page.content();
@@ -697,11 +598,11 @@ export async function getContent(page, { scope = 'article', format = 'markdown',
       case 'links': {
         const pageUrl = page.url();
         const title = await page.title();
-        const rawLinks = await page.evaluate(() => {
-          const seen = new Set();
-          const result = [];
+        const rawLinks: Array<{ title: string; url: string }> = await (page as any).evaluate(() => {
+          const seen = new Set<string>();
+          const result: Array<{ title: string; url: string }> = [];
           for (const a of document.querySelectorAll('a[href]')) {
-            const url = a.href;
+            const url = (a as HTMLAnchorElement).href;
             if (!url || url === '#' || url.startsWith('javascript:') || url.startsWith('data:')) continue;
             if (seen.has(url)) continue;
             seen.add(url);
@@ -709,9 +610,8 @@ export async function getContent(page, { scope = 'article', format = 'markdown',
           }
           return result;
         });
-        // Clean tracking params and re-deduplicate
-        const seen = new Set();
-        const links = [];
+        const seen = new Set<string>();
+        const links: Array<{ title: string; url: string }> = [];
         for (const link of rawLinks) {
           const cleaned = cleanUrl(link.url);
           if (!seen.has(cleaned)) {

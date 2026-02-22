@@ -1,19 +1,13 @@
 /**
  * Rate Limiter
  * Simple in-memory sliding window rate limiter.
- * No external dependencies.
  */
 
-/** @type {Map<string, number[]>} tenantId → sorted timestamp array */
-const windows = new Map();
+import type { RateLimitOpts, RateLimitResult } from './types.js';
 
-/**
- * Check if a request is allowed under the rate limit.
- * @param {string} key - Rate limit key (e.g. tenantId or tenantId:endpoint)
- * @param {{ windowMs: number, max: number }} opts
- * @returns {{ allowed: boolean, remaining: number, retryAfterMs: number }}
- */
-export function checkRate(key, { windowMs, max }) {
+const windows = new Map<string, number[]>();
+
+export function checkRate(key: string, { windowMs, max }: RateLimitOpts): RateLimitResult {
   const now = Date.now();
   const cutoff = now - windowMs;
 
@@ -35,4 +29,16 @@ export function checkRate(key, { windowMs, max }) {
 
   timestamps.push(now);
   return { allowed: true, remaining: max - timestamps.length, retryAfterMs: 0 };
+}
+
+export function pruneStaleKeys(maxIdleMs = 3600000): number {
+  const now = Date.now();
+  let pruned = 0;
+  for (const [key, timestamps] of windows) {
+    if (timestamps.length === 0 || timestamps[timestamps.length - 1] < now - maxIdleMs) {
+      windows.delete(key);
+      pruned++;
+    }
+  }
+  return pruned;
 }

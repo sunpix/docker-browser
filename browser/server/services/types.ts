@@ -1,0 +1,169 @@
+import type { ChildProcess } from 'child_process';
+import type { BrowserContext, Browser, Page } from 'playwright-core';
+import type { IncomingMessage, ServerResponse } from 'http';
+
+// --- Tenant Browser ---
+
+export interface BrowserHandle {
+  process: ChildProcess;
+  cdpPort: number;
+  display: number;
+  onExit: (cb: (code: number | null, signal: string | null) => void) => void;
+  stop: () => void;
+}
+
+export interface VpnSlotInfo {
+  slotId: number;
+  config: string;
+  socksProxy: string;
+}
+
+export interface TenantSlot {
+  tenantId: string;
+  display: number;
+  vncPort: number;
+  cdpPort: number;
+  userDataDir: string;
+  vncPassword: string;
+  xvfbProcess: ChildProcess | null;
+  openboxProcess: ChildProcess | null;
+  vncProcess: ChildProcess | null;
+  autocutselProcs: ChildProcess[] | null;
+  browserHandle: BrowserHandle | null;
+  vpnSlot: VpnSlotInfo | null;
+  vpnConfig: string | null;
+  lastAccess: number;
+  starting: boolean;
+  stopped: boolean;
+}
+
+export interface TenantHealthInfo {
+  tenantId: string;
+  display: number;
+  cdpPort: number;
+  vncPort: number;
+  running: boolean;
+  starting: boolean;
+  lastAccess: number;
+  idleMinutes: number;
+  vpn: { config: string; socksProxy: string } | null;
+}
+
+// --- Key Store ---
+
+export interface KeyCreateResult {
+  id: string;
+  key: string;
+  label: string;
+  created_at: number;
+}
+
+export interface KeyListItem {
+  id: string;
+  key: string;
+  label: string;
+  keyPrefix: string;
+  created_at: number;
+  active: boolean;
+}
+
+export interface KeyResolution {
+  valid: boolean;
+  tenantId: string | null;
+}
+
+export interface KeyInfo {
+  label: string;
+  keyPrefix: string;
+}
+
+// --- Session Manager ---
+
+export interface SessionEntry {
+  id: string;
+  tenantId: string;
+  browserContextId: string | null;
+  context: BrowserContext;
+  createdAt: number;
+  lastAccess: number;
+  lastSaved: number;
+}
+
+export interface SessionListItem {
+  id: string;
+  pageCount: number;
+  pages: Array<{ url: string; title: string }>;
+  createdAt: number;
+  lastAccess: number;
+}
+
+// --- Rate Limiter ---
+
+export interface RateLimitOpts {
+  windowMs: number;
+  max: number;
+}
+
+export interface RateLimitResult {
+  allowed: boolean;
+  remaining: number;
+  retryAfterMs: number;
+}
+
+// --- Script Runner ---
+
+export interface ScriptResult {
+  output: string[];
+  error: string | null;
+  duration: number;
+}
+
+// --- Content Extractor ---
+
+export interface ContentOptions {
+  scope?: string;
+  format?: string;
+  element?: string;
+}
+
+export interface EnrichedSnapshotResult {
+  snapshot: string;
+  refMap: Map<string, {
+    role: string;
+    name: string;
+    value: string;
+    nodeId: string;
+    backendDOMNodeId: number;
+  }>;
+}
+
+// --- Route Handling ---
+
+export interface RouteContext {
+  url: URL;
+  tenantId: string;
+}
+
+export type RouteHandler = (req: IncomingMessage, res: ServerResponse, ctx: RouteContext) => Promise<void>;
+
+// --- Health ---
+
+export interface HealthInfo {
+  name: string;
+  version: string;
+  status: string;
+  browserRunning: boolean;
+  activeTenants: number;
+  tenants: TenantHealthInfo[];
+  activeConnections: number;
+  uptime: number;
+}
+
+// --- VPN Switch Result ---
+
+export interface VpnSwitchResult {
+  changed: boolean;
+  hotSwap?: boolean;
+  vpn: string | null;
+  socksProxy: string | null;
+}

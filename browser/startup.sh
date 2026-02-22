@@ -18,6 +18,14 @@ if [ "${START_SERVER:-true}" = "true" ]; then
     echo ""
     cd /home/user/browser/server
 
+    # Install/sync deps in the container (native modules need container's glibc)
+    # Seed from pre-built image layer if node_modules volume is empty
+    if [ ! -d "node_modules/better-sqlite3" ]; then
+        echo "Seeding node_modules from image cache..."
+        cp -a /opt/server-deps/node_modules/. node_modules/
+    fi
+    npm install --legacy-peer-deps --prefer-offline 2>/dev/null
+
     if [ "${NODE_ENV}" = "production" ]; then
         echo "Running in production mode"
         npm run start &

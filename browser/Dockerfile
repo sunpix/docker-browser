@@ -51,22 +51,16 @@ ARG UNAME=user
 RUN groupadd -g $PGID -o user
 RUN useradd -m -u $PUID -g $PGID -o -s /bin/bash user
 
-COPY server /home/user/browser/server
-RUN chown -R user:user /home/user/browser/server
-
 # Hardened openbox config: no desktop menu, no keybindings
 # Stored in /opt/openbox-config because ~/.config is a Docker volume mount
 COPY openbox-config /opt/openbox-config
 
-USER user
+# Pre-install deps into image layer (used to seed the node_modules volume)
+COPY server/package.json server/package-lock.json /opt/server-deps/
+RUN cd /opt/server-deps && npm install --legacy-peer-deps
 
 # Set up workspace
 WORKDIR /home/user/browser
-
-# Run npm install
-RUN cd /home/user/browser/server && npm install
-
-USER root
 
 # Copy startup scripts
 COPY entrypoint.sh /home/user/browser/entrypoint.sh
