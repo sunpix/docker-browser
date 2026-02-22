@@ -58,7 +58,7 @@ SSE stream → client
 | **Tool execution** | CDP-level (Input.dispatchMouseEvent, DOM.focus) | More reliable than Playwright locators for ref-based targeting |
 | **Streaming** | SSE via Vercel AI SDK's `streamText()` | One-way server→client, auto-reconnect, works behind proxies |
 | **Screenshots** | Not in v1 | A11y tree sufficient for most tasks; vision adds cost + complexity |
-| **Model** | Configurable, default Claude Sonnet | Best tool-calling accuracy; user can switch to GPT-4o or cheaper |
+| **Model** | Configurable, default to gpt-5.2 | Best tool-calling accuracy; user can switch to others or cheaper |(see https://developers.openai.com/api/docs/pricing/)
 | **Persistence** | SQLite for task history + conversation | Reuse existing `better-sqlite3` infrastructure |
 | **No new patterns** | No sub-agents, no model routing, no orchestrator | Keep v1 minimal; add complexity only when proven necessary |
 
@@ -84,20 +84,6 @@ SSE stream → client
 - Multi-tab parallel browsing
 - Drag and drop
 - Handle authentication flows with 2FA
-
-## Relation to Scraper
-
-The agent is a general-purpose browser automation loop. The scraper (planned separately) is a specialized system that uses a **fixed-step agent** to generate reusable strategies. They share infrastructure:
-
-| Component | Agent | Scraper |
-|-----------|-------|---------|
-| `snapshotBuilder.ts` | Primary page perception | Page analysis during strategy generation |
-| `contentExtractor.ts` | `extract_content` tool | Markdown/atree extraction for LLM |
-| `sessionManager.ts` | Per-tenant page access | Per-tenant browser isolation |
-| `modelRouter.ts` | Future: model selection | Model routing for cheap extraction |
-| `scriptRunner.ts` | Not used directly | Executes generated strategies |
-
-The agent could also be used *to build* scrapers — "go to indeed.com, figure out how job listings are structured, and write a scraping strategy" — but that's a future enhancement.
 
 ## Plan Documents
 
