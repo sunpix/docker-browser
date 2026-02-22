@@ -1,0 +1,231 @@
+/**
+ * Agent Loop
+ * Core agent loop using Vercel AI SDK's generateText with stopWhen.
+ * Manages active tasks, abort signals, and SSE event emission.
+ */
+
+import { generateText, stepCountIs, hasToolCall } from 'ai';
+import { openai } from '@ai-sdk/openai';
+import { anthropic } from '@ai-sdk/anthropic';
+import { EventEmitter } from 'events';
+import { createAgentTools } from './agentTools.js';
+import { getPage } from './sessionManager.js';
+import { saveTask, completeTask } from './agentStore.js';
+import { config } from './config.js';
+import { createLogger } from './logger.js';
+import type { AgentTask } from './types.js';
+
+const log = createLogger('AgentLoop');
+
+// --- Active task tracking ---
+
+interface ActiveTask {
+  emitter: EventEmitter;
+  abortController: AbortController;
+  tenantId: string;
+}
+
+const activeTasks = new Map<string, ActiveTask>();
+
+export function getActiveTask(taskId: string): ActiveTask | undefined {
+  return activeTasks.get(taskId);
+}
+
+export function abortTask(taskId: string): boolean {
+  const task = activeTasks.get(taskId);
+  if (!task) return false;
+  task.abortController.abort();
+  return true;
+}
+
+// --- Model resolution ---
+
+function resolveModel(modelId: string) {
+  if (modelId.startsWith('claude')) {
+    return anthropic(modelId);
+  }
+  return openai(modelId);
+}
+
+// --- System prompt ---
+
+const SYSTEM_PROMPT = `You are an autonomous browser agent. You control a real browser and can see pages through their accessibility tree — a structured text representation showing interactive elements with reference IDs like [e1], [e2].
+
+## How You See Pages
+
+After each action, you receive an accessibility tree snapshot showing the current page state:
+
+\`\`\`
+- navigation "Main Menu":
+  - link "Home" [e1] → /
+  - link "Products" [e2] → /products
+- main:
+  - heading "Welcome" [level=1]
+  - searchbox "Search" [e3] placeholder="Type to search..."
+  - button "Go" [e4]
+\`\`\`
+
+Elements with [eN] refs are interactive — you can click, type into, or select them.
+
+## Your Tools
+
+- **snapshot()** — See the current page (accessibility tree). Always call this when unsure about page state.
+- **navigate(url)** — Go to a URL. Returns a snapshot.
+- **click(ref)** — Click an element by its ref ID. Returns a snapshot.
+- **type(ref, text)** — Type text into an input. Set clear=true (default) to replace existing text, submit=true to press Enter.
+- **select_option(ref, value)** — Select a dropdown option.
+- **press_key(key)** — Press a key (Enter, Tab, Escape, ArrowDown, Control+a, etc.).
+- **scroll(direction)** — Scroll the page up or down.
+- **wait(ms)** — Wait for dynamic content to load (max 10s).
+- **go_back()** — Browser history back.
+- **extract_content(format)** — Extract page content as markdown, html, json, or links.
+- **done(result)** — Signal task completion with your final answer.
+
+## Rules
+
+1. **Think step-by-step.** Before each action, briefly explain your reasoning.
+2. **Observe first.** If you're not sure what's on the page, call snapshot() before acting.
+3. **Use refs from the LATEST snapshot.** If the page changed, take a new snapshot — old refs may be stale.
+4. **Be efficient.** Don't take unnecessary snapshots. After click/type/navigate, you already get a fresh snapshot in the result.
+5. **Handle errors gracefully.** If a ref is not found, take a new snapshot and try again. If an approach fails 2-3 times, try a different strategy.
+6. **Don't loop.** If you try the same action 3 times without progress, explain what's blocking you and call done() with what you have.
+7. **Call done() when finished.** Include a clear, concise summary of what you found or accomplished.
+8. **Scroll hints matter.** The snapshot shows "--- scrollable: Npx below ---" when there's more content. Scroll down to see it.
+9. **For data extraction**, prefer extract_content(format="markdown") over reading the full a11y tree — it's cleaner for reading content.
+10. **For interaction**, always use snapshot() to find refs, then click/type/select by ref.`;
+
+// --- Summarize helper ---
+
+function summarize(result: any, maxLen: number): string {
+  const str = typeof result === 'string' ? result : JSON.stringify(result);
+  if (str.length <= maxLen) return str;
+  return str.slice(0, maxLen - 3) + '...';
+}
+
+// --- Main loop ---
+
+export interface RunAgentOptions {
+  instruction: string;
+  tenantId: string;
+  sessionId: string;
+  taskId: string;
+  maxSteps: number;
+  model: string;
+  vpn?: string;
+}
+
+export async function runAgentTask(options: RunAgentOptions): Promise<void> {
+  const { instruction, tenantId, sessionId, taskId, maxSteps, model, vpn } = options;
+
+  const emitter = new EventEmitter();
+  const abortController = new AbortController();
+
+  // Register active task
+  activeTasks.set(taskId, { emitter, abortController, tenantId });
+
+  // Timeout
+  const timeout = setTimeout(() => {
+    abortController.abort();
+  }, config.agentTimeoutMs);
+
+  let stepNumber = 0;
+  let finalResult: string | null = null;
+  let finalError: string | null = null;
+
+  try {
+    // Get page
+    const page = await getPage(tenantId, sessionId, { vpn });
+
+    // Create tools
+    const tools = createAgentTools({ page, tenantId, sessionId });
+
+    // Resolve model
+    const llmModel = resolveModel(model);
+
+    log.info(`Task ${taskId}: Starting (model=${model}, maxSteps=${maxSteps}, session=${sessionId})`);
+    emitter.emit('event', { type: 'started', taskId, data: { instruction, sessionId } });
+
+    // Run agent loop
+    const result = await generateText({
+      model: llmModel,
+      system: SYSTEM_PROMPT,
+      prompt: instruction,
+      tools,
+      stopWhen: [stepCountIs(maxSteps), hasToolCall('done')],
+      abortSignal: abortController.signal,
+      onStepFinish: (step) => {
+        stepNumber++;
+
+        // Emit action event
+        if (step.toolCalls && step.toolCalls.length > 0) {
+          emitter.emit('event', {
+            type: 'action',
+            taskId,
+            data: {
+              stepNumber,
+              thinking: step.text || null,
+              tools: step.toolCalls.map((tc: any) => ({
+                name: tc.toolName,
+                args: tc.input || tc.args,
+              })),
+              results: (step.toolResults || []).map((tr: any) => ({
+                name: tr.toolName,
+                success: !String(tr.output || tr.result || '').startsWith('Error') && !String(tr.output || tr.result || '').startsWith('Failed'),
+                summary: summarize(tr.output || tr.result, 200),
+              })),
+            },
+          });
+        }
+
+        log.info(`Task ${taskId}: Step ${stepNumber} (${step.toolCalls?.map((tc: any) => tc.toolName).join(', ') || 'text'})`);
+      },
+    });
+
+    // Check if the agent called done() — extract result from last tool call
+    const lastStep = result.steps?.[result.steps.length - 1];
+    const doneCall = lastStep?.toolCalls?.find((tc: any) => tc.toolName === 'done');
+
+    if (doneCall) {
+      finalResult = (doneCall as any).input?.result || (doneCall as any).args?.result || result.text || null;
+    } else {
+      finalResult = result.text || null;
+    }
+
+    log.info(`Task ${taskId}: Completed in ${stepNumber} steps`);
+
+    // Emit result
+    if (finalResult) {
+      emitter.emit('event', { type: 'result', taskId, data: { result: finalResult } });
+    }
+
+    // Mark completed
+    completeTask(taskId, 'completed', finalResult, null, stepNumber);
+    emitter.emit('event', {
+      type: 'done', taskId,
+      data: { status: 'completed', steps: stepNumber, model },
+    });
+
+  } catch (err: any) {
+    if (err.name === 'AbortError' || abortController.signal.aborted) {
+      finalError = 'Task aborted';
+      completeTask(taskId, 'aborted', null, finalError, stepNumber);
+      emitter.emit('event', {
+        type: 'done', taskId,
+        data: { status: 'aborted', steps: stepNumber, model },
+      });
+      log.info(`Task ${taskId}: Aborted at step ${stepNumber}`);
+    } else {
+      finalError = err.message || 'Unknown error';
+      log.error(`Task ${taskId}: Failed — ${finalError}`);
+      emitter.emit('event', { type: 'error', taskId, data: { message: finalError } });
+      completeTask(taskId, 'failed', null, finalError, stepNumber);
+      emitter.emit('event', {
+        type: 'done', taskId,
+        data: { status: 'failed', steps: stepNumber, model, error: finalError },
+      });
+    }
+  } finally {
+    clearTimeout(timeout);
+    activeTasks.delete(taskId);
+  }
+}

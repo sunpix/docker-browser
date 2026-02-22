@@ -9,6 +9,7 @@ import { startProxy, getActiveConnections, stopProxy } from './services/cdpProxy
 import { startCleanup as startSessionCleanup, stopCleanup as stopSessionCleanup, disconnectAll } from './services/sessionManager.js';
 import { startCleanup as startTenantCleanup, stopCleanup as stopTenantCleanup, destroyAll, getTenantsHealth } from './services/tenantBrowser.js';
 import { initSessionStore } from './services/sessionStore.js';
+import { initAgentStore } from './services/agentStore.js';
 import { config } from './services/config.js';
 import { createLogger } from './services/logger.js';
 import type { HealthInfo } from './services/types.js';
@@ -25,8 +26,9 @@ async function main(): Promise<void> {
   log.info('==========================================');
   log.info('');
 
-  // 1. Initialize session persistence store
+  // 1. Initialize persistence stores
   initSessionStore();
+  initAgentStore();
 
   // 2. Start the auth proxy (browsers are launched on-demand per tenant)
   startProxy(() => getHealthInfo());

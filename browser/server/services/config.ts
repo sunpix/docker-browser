@@ -29,6 +29,11 @@ interface Config {
   timezone: string;
   openaiApiKey: string | undefined;
   aiModel: string;
+  agentEnabled: boolean;
+  agentModel: string;
+  agentMaxSteps: number;
+  agentTimeoutMs: number;
+  anthropicApiKey: string | undefined;
   rateLimits: Record<string, RateLimitConfig>;
 }
 
@@ -55,10 +60,16 @@ export const config: Config = Object.freeze({
   timezone: process.env.TZ || 'Europe/Amsterdam',
   openaiApiKey: process.env.OPENAI_API_KEY,
   aiModel: process.env.AI_MODEL || 'gpt-4o-mini',
+  agentEnabled: process.env.AGENT_ENABLED !== 'false',
+  agentModel: process.env.AGENT_MODEL || 'gpt-5.2',
+  agentMaxSteps: parseInt(process.env.AGENT_MAX_STEPS || '') || 25,
+  agentTimeoutMs: parseInt(process.env.AGENT_TIMEOUT_MS || '') || 300000,
+  anthropicApiKey: process.env.ANTHROPIC_API_KEY,
   rateLimits: {
     admin: { windowMs: 60000, max: 30 },
     run: { windowMs: 60000, max: 20 },
     vpnSwitch: { windowMs: 60000, max: 5 },
     aiGenerate: { windowMs: 60000, max: 10 },
+    agentRun:   { windowMs: 60000, max: 5 },
   },
 });

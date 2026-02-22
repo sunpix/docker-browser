@@ -27,6 +27,7 @@ import { handleListSessions, handleFocusSession, handleDeleteSession } from '../
 import { handleRunScript, handleDemos, handleAiGenerate } from '../routes/scripts.js';
 import { handleGetContent, handleScreenshot } from '../routes/content.js';
 import { handleJsonProxy, handleCdpInfo } from '../routes/cdp.js';
+import { handleAgentRun, handleAgentStream, handleAgentStatus, handleAgentAbort, handleAgentTasks } from '../routes/agent.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const log = createLogger('Proxy');
@@ -266,6 +267,22 @@ export function startProxy(getHealthInfo: () => HealthInfo): void {
       const action = sessionMatch[2];
       if (action === 'focus' && req.method === 'POST') return handleFocusSession(req, res, ctx, sessionId);
       if (!action && req.method === 'DELETE') return handleDeleteSession(req, res, ctx, sessionId);
+    }
+
+    // Agent routes
+    if (path === '/agent/run' && req.method === 'POST') {
+      if (applyRateLimit(res, `${tenantId}:/agent/run`, config.rateLimits.agentRun)) return;
+      return handleAgentRun(req, res, ctx);
+    }
+    if (path === '/agent/tasks' && req.method === 'GET') {
+      return handleAgentTasks(req, res, ctx);
+    }
+    const agentMatch = path.match(/^\/agent\/(stream|status|abort)\/(.+)$/);
+    if (agentMatch) {
+      const [, action, agentTaskId] = agentMatch;
+      if (action === 'stream' && req.method === 'GET') return handleAgentStream(req, res, ctx, agentTaskId);
+      if (action === 'status' && req.method === 'GET') return handleAgentStatus(req, res, ctx, agentTaskId);
+      if (action === 'abort' && req.method === 'POST') return handleAgentAbort(req, res, ctx, agentTaskId);
     }
 
     if (path === '/run' && req.method === 'POST') {

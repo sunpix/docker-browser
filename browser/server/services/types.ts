@@ -177,6 +177,37 @@ export interface HealthInfo {
   uptime: number;
 }
 
+// --- Agent ---
+
+export type AgentTaskStatus = 'running' | 'completed' | 'failed' | 'aborted';
+
+export interface AgentTask {
+  taskId: string;
+  tenantId: string;
+  sessionId: string;
+  instruction: string;
+  status: AgentTaskStatus;
+  result: string | null;
+  error: string | null;
+  stepCount: number;
+  model: string;
+  createdAt: number;
+  completedAt: number | null;
+}
+
+export interface AgentStepEvent {
+  stepNumber: number;
+  thinking: string | null;
+  tools: Array<{ name: string; args: Record<string, unknown> }>;
+  results: Array<{ name: string; success: boolean; summary: string }>;
+}
+
+export interface AgentEvent {
+  type: 'started' | 'action' | 'error' | 'result' | 'done';
+  taskId: string;
+  data: Record<string, unknown>;
+}
+
 // --- VPN Switch Result ---
 
 export interface VpnSwitchResult {
