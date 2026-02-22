@@ -1,12 +1,12 @@
 # Autonomous Scraper — Auto-Healing
 
-> How the scraper detects broken scripts and automatically repairs them when websites change.
+> How the scraper detects broken strategies and automatically repairs them when websites change.
 
 ---
 
 ## The Problem
 
-Websites change frequently: redesigns, new CSS frameworks, restructured HTML, different pagination, moved URLs. A generated Playwright script that worked yesterday may fail today because:
+Websites change frequently: redesigns, new CSS frameworks, restructured HTML, different pagination, moved URLs. A generated strategy that worked yesterday may fail today because:
 
 1. **Selectors broke** — `.job-card` became `.vacancy-item`
 2. **Layout changed** — Grid→list, or cards→table
@@ -14,62 +14,120 @@ Websites change frequently: redesigns, new CSS frameworks, restructured HTML, di
 4. **Content structure changed** — Different fields, moved elements
 5. **URL/routing changed** — `/careers` → `/jobs`, SPA route changes
 
-## Detection: When Does Healing Trigger?
+## Detection: Three Layers
 
-The `outputValidator.ts` service runs after every script execution and checks:
+The system uses three layers of validation to detect problems:
+
+### Layer 1: Agent-Written `validate()` Function
+
+During strategy generation, the agent also writes a **custom validation function** that knows the specific output shape and can detect domain-specific errors.
+
+```javascript
+// Agent-generated validate() for a jobs scraper
+function validate(output) {
+  const errors = [];
+
+  // Must have jobs array
+  if (!output.jobs || !Array.isArray(output.jobs)) {
+    errors.push({ type: 'missing_data', message: 'Output has no jobs array' });
+    return { valid: false, errors };
+  }
+
+  // Must not be empty
+  if (output.jobs.length === 0) {
+    errors.push({ type: 'empty_results', message: 'Jobs array is empty' });
+    return { valid: false, errors };
+  }
+
+  // Check for error items from llm.extract()
+  const errorItems = output.jobs.filter(j => j._error);
+  if (errorItems.length > output.jobs.length * 0.5) {
+    errors.push({
+      type: 'extraction_errors',
+      message: `${errorItems.length}/${output.jobs.length} items are errors: ${errorItems[0].message}`,
+    });
+    return { valid: false, errors };
+  }
+
+  // Check required fields are populated
+  const missingTitle = output.jobs.filter(j => !j._error && !j.title);
+  if (missingTitle.length > output.jobs.length * 0.3) {
+    errors.push({
+      type: 'missing_fields',
+      message: `${missingTitle.length} jobs missing title`,
+    });
+  }
+
+  // Sanity check: titles should look like job titles, not error messages
+  const suspiciousItems = output.jobs.filter(j =>
+    j.title && (j.title.length > 200 || j.title.includes('<') || j.title === 'undefined')
+  );
+  if (suspiciousItems.length > 2) {
+    errors.push({
+      type: 'data_quality',
+      message: `${suspiciousItems.length} items have suspicious titles`,
+    });
+  }
+
+  return {
+    valid: errors.filter(e => e.type !== 'data_quality').length === 0,
+    errors,
+  };
+}
+```
+
+The agent writes this function because it understands the expected output shape better than a generic validator. It can check:
+- Empty arrays
+- `_error` items from `llm.extract()` failures
+- Domain-specific sanity checks (job titles should be short, prices should be numbers, etc.)
+
+### Layer 2: Schema Validation
+
+The stored JSON Schema is checked against the output:
 
 ```
 Script Output
      │
      ▼
 ┌─────────────────────────────────────────────┐
-│            Validation Checks                 │
+│            Schema Validation                 │
 │                                             │
 │  1. Parse check    — Is output valid JSON?  │
-│  2. Empty check    — Is items array empty?  │
-│  3. Schema check   — Do items match schema? │
-│  4. Count check    — Similar count to last  │
-│                      successful run?         │
-│  5. Quality check  — Are required fields    │
-│                      populated (non-null)?   │
-│  6. Error check    — Did script throw?      │
+│  2. Schema check   — Does output match?     │
+│  3. Required check — All required present?  │
+│  4. Type check     — Correct types?         │
 └──────────────────┬──────────────────────────┘
                    │
           ┌────────┴────────┐
           │                 │
        PASS ✓          FAIL ✗
-          │                 │
-     Return results    Trigger healing
 ```
 
-### Validation Rules
+### Layer 3: Historical Comparison
 
-```typescript
-interface ValidationResult {
-  valid: boolean;
-  issues: ValidationIssue[];
-  severity: 'none' | 'warning' | 'error';
-}
-
-interface ValidationIssue {
-  type: 'parse_error' | 'empty_results' | 'schema_mismatch' |
-        'count_anomaly' | 'missing_fields' | 'script_error';
-  message: string;
-  severity: 'warning' | 'error';
-}
-```
-
-**Rules:**
+Compare current run to previous successful runs:
 
 | Check | Condition | Severity | Action |
 |-------|-----------|----------|--------|
-| Parse error | Output is not valid JSON | error | Heal |
-| Script error | Script threw an exception | error | Heal |
-| Empty results | Items array is empty `[]` | error | Heal |
-| Schema mismatch | Items don't match stored schema | error | Heal |
-| Missing required fields | >50% of items lack required fields | error | Heal |
 | Count drop | Item count < 30% of last success | warning | Heal if < 10% |
 | Count spike | Item count > 300% of last success | warning | Log only |
+| New errors | Error items where there were none before | warning | Heal if > 50% errors |
+
+### Validation Flow
+
+```
+Strategy Output
+     │
+     ├──> Layer 1: validate()     ──> { valid, errors }
+     │
+     ├──> Layer 2: Schema check   ──> { valid, errors }
+     │
+     ├──> Layer 3: History check  ──> { valid, warnings }
+     │
+     ▼
+  ANY layer invalid? ──> Trigger healing
+  ALL layers pass?   ──> Return results
+```
 
 ## Healing Strategy: Two-Tier
 
@@ -87,33 +145,30 @@ For when the page structure changed slightly (new class names, moved elements) b
 │     - Get markdown content                              │
 │                                                         │
 │  2. Load stored context                                 │
-│     - Original script                                   │
+│     - Original strategy                                 │
 │     - Stored page fingerprint                           │
 │     - Last successful output sample                     │
 │     - Validation errors from failed run                 │
 │                                                         │
-│  3. Ask medium LLM to patch the script                  │
+│  3. Ask medium LLM to patch the strategy                │
 │     Model: GPT-4o-mini / Haiku                          │
-│     Prompt: "Here's the current page and the script     │
-│     that used to work. The script now fails with        │
-│     these errors. Update the selectors/logic to match   │
-│     the current page structure."                        │
+│     See prompt below                                    │
 │                                                         │
-│  4. Run patched script                                  │
-│  5. Validate output                                     │
-│  6. If valid → save patched script + new fingerprint    │
+│  4. Run patched strategy                                │
+│  5. Run validate() + schema check                       │
+│  6. If valid → save patched strategy + new fingerprint  │
 │     If invalid → escalate to Tier 2                     │
 └─────────────────────────────────────────────────────────┘
 ```
 
 **LLM prompt for quick heal:**
 ```
-You are a Playwright script repair assistant. A web scraping script has stopped working
-because the target website changed its structure.
+You are a Playwright strategy repair assistant. A web scraping strategy has stopped
+working because the target website changed its structure.
 
-## Original Script (was working)
+## Original Strategy (was working)
 ```javascript
-{originalScript}
+{originalStrategy}
 ```
 
 ## Current Page Accessibility Tree
@@ -135,88 +190,72 @@ because the target website changed its structure.
 ```
 
 ## Task
-Update the script to work with the current page structure. The output format must remain
-the same. Only change selectors, navigation logic, or extraction patterns as needed.
+Update the strategy to work with the current page structure. The output format must
+remain the same. Only change selectors, navigation logic, or extraction patterns as
+needed. Keep all llm.extract() calls and their schemas intact.
 
-Return ONLY the updated script code, no explanation.
+Also update the validate() function if the output structure changed.
+
+Return the updated strategy code, then --- on a new line, then the updated validate()
+function.
 ```
 
 ### Tier 2: Full Regeneration (Expensive, ~$0.10–0.20)
 
-When quick heal fails (page has fundamentally changed), fall back to running Phase 1 again.
+When quick heal fails (page has fundamentally changed), fall back to running Phase 1 again with the original prompt and schema.
 
 ```
 ┌─────────────────────────────────────────────────────────┐
 │                 Full Regeneration Flow                    │
 │                                                         │
-│  1. Load scraper config (url, type, schema)             │
+│  1. Load scraper config (url, prompt, schema)           │
 │  2. Run Phase 1 agent (scraperAgent.ts)                 │
 │     - Navigate to URL                                   │
 │     - Analyze page structure                            │
-│     - Generate new script                               │
+│     - Generate new strategy + validate()                │
 │     - Test and validate                                 │
-│  3. Replace stored script with new one                  │
-│  4. Update fingerprint                                  │
-│  5. Increment heal_count                                │
-│  6. Return new run results                              │
+│  3. Replace stored strategy with new one                │
+│  4. New strategy_id assigned                            │
+│  5. Update fingerprint                                  │
+│  6. Save old strategy to history                        │
+│  7. Increment heal_count                                │
+│  8. Return new run results                              │
 └─────────────────────────────────────────────────────────┘
 ```
 
 ## Page Fingerprinting
 
-A "fingerprint" captures the structural essence of a page, enabling quick change detection.
+A "fingerprint" captures the structural essence of a page for quick change detection.
 
 ```typescript
 interface PageFingerprint {
   url: string;
   title: string;
-  // Structural signals
-  headingStructure: string[];        // ['h1:Jobs', 'h2:Engineering', 'h2:Design', ...]
-  interactiveElementCount: number;   // Total clickable/input elements
+  headingStructure: string[];        // ['h1:Jobs', 'h2:Engineering', ...]
+  interactiveElementCount: number;
   linkCount: number;
   formCount: number;
-  // Content signals
-  listPatterns: {                    // Detected repeating structures
+  listPatterns: {
     selector: string;               // '.job-card', 'tr.vacancy', etc.
-    count: number;                   // Number of items matching
-    sampleText: string;             // First item's text (truncated)
+    count: number;
+    sampleText: string;
   }[];
-  // Hash
-  structuralHash: string;           // SHA-256 of above (quick comparison)
+  structuralHash: string;           // SHA-256 for quick comparison
 }
 ```
 
-**Fingerprint comparison:**
-```typescript
-function compareFingerprints(stored: PageFingerprint, current: PageFingerprint): ChangeLevel {
-  // Same hash → no change
-  if (stored.structuralHash === current.structuralHash) return 'none';
+**Change level detection:**
 
-  // Check what changed
-  const headingsChanged = stored.headingStructure.join(',') !== current.headingStructure.join(',');
-  const listCountChanged = Math.abs(
-    (stored.listPatterns[0]?.count || 0) - (current.listPatterns[0]?.count || 0)
-  ) > 2;
-  const listSelectorExists = current.listPatterns.some(
-    p => stored.listPatterns.some(sp => sp.selector === p.selector)
-  );
-
-  if (!listSelectorExists) return 'major';    // Layout fundamentally changed
-  if (headingsChanged && listCountChanged) return 'moderate';
-  return 'minor';                              // Small selector/text changes
-}
-```
-
-| Change Level | Quick Heal? | Full Regen? |
-|-------------|-------------|-------------|
-| `none` | No healing needed | — |
-| `minor` | Yes, likely succeeds | — |
-| `moderate` | Try first | Fall back if fails |
-| `major` | Skip (waste of money) | Yes, directly |
+| Change Level | Condition | Quick Heal? | Full Regen? |
+|-------------|-----------|-------------|-------------|
+| `none` | Same hash | No healing needed | — |
+| `minor` | Same selectors, different content | Yes, likely succeeds | — |
+| `moderate` | Some selectors changed | Try first | Fall back |
+| `major` | Layout fundamentally different | Skip | Yes, directly |
 
 ## Healing Limits
 
-To prevent infinite healing loops and cost spirals:
+Prevent infinite healing loops and cost spirals:
 
 ```typescript
 const HEALING_LIMITS = {
@@ -224,147 +263,91 @@ const HEALING_LIMITS = {
   maxFullRegenAttempts: 1,     // Per failure event
   maxTotalHeals: 10,           // Lifetime per scraper
   cooldownMinutes: 60,         // Min time between heal attempts
-  markBrokenAfter: 3,          // Consecutive failed heals → mark as 'broken'
+  markBrokenAfter: 3,          // Consecutive failed heals → 'broken' status
 };
 ```
 
 **When a scraper is marked `broken`:**
-1. Runs stop executing automatically
-2. Tenant is notified (via API response + optional webhook)
-3. Manual intervention needed: update script via `PUT /scraper/:id/script` or delete and recreate
-
-## Implementation: `scraperHealer.ts`
-
-```typescript
-/**
- * Scraper Healer
- * Detects and repairs broken scraper scripts when websites change.
- */
-
-export async function healScraper(
-  scraperId: string,
-  failedOutput: any,
-  validationResult: ValidationResult,
-  tenantId: string,
-): Promise<HealResult> {
-  const scraper = getScraper(scraperId);
-  if (!scraper) throw new Error('Scraper not found');
-
-  // Check healing limits
-  if (scraper.heal_count >= HEALING_LIMITS.maxTotalHeals) {
-    markScraperBroken(scraperId, 'Maximum healing attempts exceeded');
-    return { healed: false, reason: 'max_heals_exceeded' };
-  }
-
-  const lastHeal = getLastHealAttempt(scraperId);
-  if (lastHeal && Date.now() - lastHeal < HEALING_LIMITS.cooldownMinutes * 60000) {
-    return { healed: false, reason: 'cooldown_active' };
-  }
-
-  // Get current page state
-  const page = await getPage(tenantId, `heal-${scraperId}`);
-  await page.goto(scraper.url, { waitUntil: 'domcontentloaded', timeout: 30000 });
-  await page.waitForTimeout(2000);
-
-  const currentFingerprint = await generateFingerprint(page);
-  const storedFingerprint = JSON.parse(scraper.page_fingerprint || '{}');
-  const changeLevel = compareFingerprints(storedFingerprint, currentFingerprint);
-
-  // Tier 1: Quick Heal
-  if (changeLevel !== 'major') {
-    const quickResult = await quickHeal(scraper, page, validationResult, currentFingerprint);
-    if (quickResult.success) {
-      updateScraper(scraperId, {
-        script: quickResult.patchedScript,
-        page_fingerprint: JSON.stringify(currentFingerprint),
-        heal_count: scraper.heal_count + 1,
-        status: 'active',
-      });
-      return { healed: true, tier: 'quick', newScript: quickResult.patchedScript };
-    }
-  }
-
-  // Tier 2: Full Regeneration
-  const regenResult = await fullRegeneration(scraper, tenantId);
-  if (regenResult.success) {
-    updateScraper(scraperId, {
-      script: regenResult.newScript,
-      page_fingerprint: JSON.stringify(regenResult.fingerprint),
-      output_schema: JSON.stringify(regenResult.schema),
-      heal_count: scraper.heal_count + 1,
-      status: 'active',
-    });
-    return { healed: true, tier: 'full', newScript: regenResult.newScript };
-  }
-
-  // Both tiers failed
-  if (scraper.heal_count + 1 >= HEALING_LIMITS.markBrokenAfter) {
-    markScraperBroken(scraperId, 'Consecutive healing failures');
-  }
-
-  return { healed: false, reason: 'all_tiers_failed' };
-}
-```
+1. Subsequent runs return `{ status: "broken" }` immediately
+2. Admin/tenant must fix it: edit strategy via `PUT /scraper/:id/strategy` or delete and recreate
+3. Setting status back to `active` via API re-enables runs
 
 ## Auto-Heal in the Run Flow
 
 ```typescript
-// In the /scraper/:id/run handler:
-
 async function handleScraperRun(scraperId: string, tenantId: string) {
   const scraper = getScraper(scraperId);
+  if (scraper.status === 'broken') {
+    return { status: 'broken', error: 'Strategy is broken, requires manual fix' };
+  }
 
-  // Execute stored script
-  const result = await runScript(scraper.script, scraper.config.timeout, sessionId, tenantId);
-
-  // Parse output
+  // Execute stored strategy
+  const result = await runScript(scraper.strategy, timeout, sessionId, tenantId);
   const output = parseScriptOutput(result.output);
 
-  // Validate
-  const validation = validateOutput(output, JSON.parse(scraper.output_schema));
+  // Layer 1: Agent-written validate()
+  const customValidation = runValidateFunction(scraper.validate_fn, output);
 
-  if (validation.valid) {
-    // Success — record run and return
+  // Layer 2: Schema validation
+  const schemaValidation = validateAgainstSchema(output, scraper.output_schema);
+
+  // Layer 3: History comparison
+  const historyValidation = compareWithHistory(scraperId, output);
+
+  if (customValidation.valid && schemaValidation.valid) {
+    // Success
     recordRun(scraperId, 'success', output, result.duration);
-    updateScraper(scraperId, {
-      last_run_at: Date.now(),
-      last_success_at: Date.now(),
-    });
-    return { status: 'success', items: output, metadata: { ... } };
+    return { status: 'success', ...output, metadata: { ... } };
   }
 
-  // Validation failed — attempt healing
-  if (scraper.status === 'broken') {
-    return { status: 'broken', error: 'Scraper is broken and requires manual intervention' };
-  }
+  // Combine all validation errors
+  const allErrors = [
+    ...customValidation.errors,
+    ...schemaValidation.errors,
+    ...historyValidation.warnings,
+  ];
 
-  const healResult = await healScraper(scraperId, output, validation, tenantId);
+  // Attempt healing
+  const healResult = await healScraper(scraperId, output, allErrors, tenantId);
 
   if (healResult.healed) {
-    // Re-run with healed script
-    const retryResult = await runScript(healResult.newScript, scraper.config.timeout, sessionId, tenantId);
+    // Re-run with healed strategy
+    const retryResult = await runScript(healResult.newStrategy, timeout, sessionId, tenantId);
     const retryOutput = parseScriptOutput(retryResult.output);
-    const retryValidation = validateOutput(retryOutput, JSON.parse(scraper.output_schema));
-
-    if (retryValidation.valid) {
-      recordRun(scraperId, 'healed', retryOutput, retryResult.duration);
-      return { status: 'healed', items: retryOutput, metadata: { ... } };
-    }
+    // ... validate again, return if valid
   }
 
-  // Healing failed
-  recordRun(scraperId, 'failed', null, result.duration, validation.issues);
-  return { status: 'failed', error: 'Script failed and healing was unsuccessful', issues: validation.issues };
+  return { status: 'failed', error: 'Healing unsuccessful', validation_errors: allErrors };
 }
 ```
 
-## Monitoring & Alerting
+## `llm.extract()` Error Items as Healing Signal
 
-Track healing metrics for observability:
+When `llm.extract()` returns `{ _error: true, message: "..." }`, this is a strong signal that the page content doesn't match expectations. The validate function catches these:
+
+```javascript
+// In validate():
+const errorItems = output.jobs.filter(j => j._error);
+if (errorItems.length > output.jobs.length * 0.5) {
+  // More than half of items are errors → the strategy is feeding
+  // wrong content to llm.extract() → needs healing
+  return { valid: false, errors: [{ type: 'extraction_errors', ... }] };
+}
+```
+
+This creates a tight feedback loop:
+1. Strategy extracts markdown from wrong section
+2. `llm.extract()` sees irrelevant content, returns `_error`
+3. `validate()` detects too many errors
+4. Auto-healing fixes the selectors/content source
+
+## Monitoring
 
 ```json
 {
-  "scraper_id": "scr_abc123",
+  "scraper_id": "scr_k7x9m2p4q1",
+  "status": "active",
+  "strategy_id": "str_v3n8f5j2w6",
   "metrics": {
     "total_runs": 142,
     "successful_runs": 135,
@@ -374,9 +357,8 @@ Track healing metrics for observability:
     "last_heal_at": "2026-02-20T14:30:00Z",
     "success_rate": 0.986,
     "avg_items_per_run": 12.3,
-    "avg_duration_ms": 42000
+    "avg_duration_ms": 42000,
+    "cache_hit_rate": 0.73
   }
 }
 ```
-
-The `GET /scraper/:id` endpoint returns these metrics alongside the scraper details, letting JobNext (or any client) monitor scraper health and act on degradation.

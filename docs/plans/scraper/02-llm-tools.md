@@ -1,258 +1,203 @@
-# Autonomous Scraper — LLM Tools for Scripts
+# Autonomous Scraper — LLM Tool: `llm.extract()`
 
-> Cheap LLM tools injected into the Playwright script sandbox, enabling AI-assisted extraction without expensive reasoning.
+> A single, cached LLM tool injected into the Playwright strategy sandbox. Does everything: extraction, summarization, tagging, classification — all via the schema you pass it.
 
 ---
 
-## Why LLM Tools in Scripts?
+## Why One Tool?
 
-Pure CSS selectors break when sites change. Pure LLM reasoning is expensive on every run. The sweet spot: **Playwright handles navigation and DOM access, cheap LLM handles text→structure conversion.**
+Multiple specialized tools (`llm.summarize()`, `llm.generateTags()`, etc.) add complexity without benefit. A single `llm.extract()` with a flexible schema can do all of it:
+
+- **Extract structured data**: `llm.extract(text, { title: 'string', company: 'string' })`
+- **Summarize**: `llm.extract(text, { summary: 'string' }, 'Summarize in 2 paragraphs')`
+- **Generate tags**: `llm.extract(text, { tags: 'string[]' }, 'Generate relevant tags')`
+- **Classify**: `llm.extract(text, { category: 'string', enum: [...] })`
+- **All at once**: `llm.extract(text, { title: 'string', summary: 'string', tags: 'string[]' })`
+
+One tool, one cache, one interface.
+
+## How It Works
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│              Generated Playwright Script                 │
+│              Generated Strategy Script                   │
 │                                                         │
 │  // Playwright: navigate + get text (free)              │
 │  await page.goto(url);                                  │
-│  const markdown = await page.getContent({format:'md'}); │
+│  const md = await page.getContent({format:'markdown'}); │
 │                                                         │
-│  // LLM: convert text to JSON (cheap, ~$0.0005)        │
-│  const data = await llm.extract(markdown, schema);      │
+│  // LLM: extract everything in one call (~$0.0005)     │
+│  const data = await llm.extract(md.content, {           │
+│    title: 'string',                                     │
+│    summary: { type: 'string',                           │
+│               description: '2 paragraph summary' },     │
+│    tags: { type: 'array', items: 'string' },            │
+│    requirements: { type: 'array', items: 'string' },    │
+│  });                                                    │
 │                                                         │
-│  // LLM: add tags (cheap, ~$0.0002)                    │
-│  const tags = await llm.generateTags(markdown);         │
-│                                                         │
-│  // Pure JS: combine and output (free)                  │
-│  console.log(JSON.stringify({ ...data, tags }));        │
+│  // Pure JS: output (free)                              │
+│  console.log(JSON.stringify(data));                      │
 └─────────────────────────────────────────────────────────┘
 ```
 
-## Tool Definitions
-
-### `llm.extract(content, schema, instruction?)`
-
-Extract structured data from text content according to a JSON schema.
+## `llm.extract(content, schema, instruction?)`
 
 ```typescript
-interface ExtractOptions {
-  content: string;       // Markdown, HTML, or plain text to extract from
-  schema: object;        // JSON Schema describing desired output structure
-  instruction?: string;  // Optional additional instruction for the LLM
+interface ExtractCall {
+  content: string;       // Markdown, a11y tree, or plain text
+  schema: object;        // JSON Schema describing desired output
+  instruction?: string;  // Optional additional guidance
 }
 
 // Returns: parsed JSON matching the schema
+// OR: { _error: true, message: "explanation" } if extraction fails
 ```
 
-**Example in generated script:**
+### Return Value: Success or Error
+
+The LLM can **refuse extraction** when it doesn't have the right data. Instead of hallucinating, it returns an error object:
+
 ```javascript
-const markdown = (await page.getContent({ format: 'markdown', scope: 'article' })).content;
+// Success case:
+const result = await llm.extract(markdown, jobSchema);
+// → { title: "Senior Dev", company: "TechCorp", ... }
 
-const job = await llm.extract(markdown, {
-  type: 'object',
-  properties: {
-    title: { type: 'string', description: 'Job title' },
-    company: { type: 'string', description: 'Company name' },
-    location: { type: 'string', description: 'Job location' },
-    salary: { type: 'string', description: 'Salary range if mentioned' },
-    type: { type: 'string', enum: ['Full-time', 'Part-time', 'Contract', 'Freelance'] },
-    description: { type: 'string', description: 'Job description (first 500 chars)' },
-    requirements: {
-      type: 'array',
-      items: { type: 'string' },
-      description: 'List of requirements/qualifications'
-    },
-    posted_date: { type: 'string', description: 'Date posted (ISO 8601 if possible)' }
-  },
-  required: ['title']
-});
+// Error case (page doesn't contain job data):
+const result = await llm.extract(markdown, jobSchema);
+// → { _error: true, message: "This page contains a blog post, not a job listing" }
 ```
 
-**LLM prompt template (system):**
+The strategy can check for `result._error` and handle it (skip, log, trigger healing). The agent-written validation function also watches for error items in the output.
+
+### Agent Guidelines for LLM Usage
+
+The agent generating the strategy must understand these principles:
+
+1. **Use Playwright for simple, reliable extraction** — If a title is in an `<h1>` tag, use `page.textContent('h1')`, don't waste an LLM call
+2. **Use `llm.extract()` for unstructured content** — Free-text descriptions, mixed-format requirements lists, dates in various formats
+3. **Use `llm.extract()` for semantic tasks** — Summarization, tagging, classification (things selectors can't do)
+4. **Combine in one call** — Instead of separate calls for summary + tags + requirements, put them all in one schema
+5. **Pass compact content** — Markdown or accessibility tree, not full HTML. Smaller input = cheaper + faster
+6. **Don't use LLM for link filtering if a URL pattern works** — If all job links are `/vacature/*`, filter with JS, not LLM
+
+### Caching
+
+Same `content + schema + instruction` = same output. Cached responses skip the LLM entirely.
+
 ```
-You are a data extraction assistant. Extract structured information from the provided text
-according to the JSON schema. Return ONLY valid JSON, no explanation.
-
-Schema: {schema}
-{instruction ? `Additional instruction: ${instruction}` : ''}
-```
-
-**LLM prompt template (user):**
-```
-Extract data from this content:
-
-{content}
-```
-
-**Model**: GPT-5 Nano ($0.05/$0.40 per M tokens) or Haiku ($1.00/$5.00 per M tokens)
-**Cost per call**: ~$0.0003–0.001 (typical job listing is ~500–2000 tokens)
-
-### `llm.extractList(content, itemSchema, instruction?)`
-
-Extract a list of items from text (e.g., a listing page with multiple job cards).
-
-```typescript
-interface ExtractListOptions {
-  content: string;       // Page content with multiple items
-  itemSchema: object;    // JSON Schema for each individual item
-  instruction?: string;  // Optional context
-}
-
-// Returns: array of items matching itemSchema
-```
-
-**Example:**
-```javascript
-const markdown = (await page.getContent({ format: 'markdown', scope: 'full' })).content;
-
-const jobPreviews = await llm.extractList(markdown, {
-  type: 'object',
-  properties: {
-    title: { type: 'string' },
-    company: { type: 'string' },
-    location: { type: 'string' },
-    url: { type: 'string', description: 'Link to the full job posting' }
-  }
-}, 'Extract all job postings visible on this page');
+  llm.extract(content, schema, instruction)
+       │
+       ▼
+  Hash(content + schema + instruction) → cache_key
+       │
+       ▼
+  ┌─────────────┐     ┌──────────────┐
+  │ Cache lookup │────>│ Cache HIT    │──> Return cached response
+  │             │     │ (SQLite)     │    (increment hit_count)
+  └──────┬──────┘     └──────────────┘
+         │
+    Cache MISS
+         │
+         ▼
+  ┌──────────────┐
+  │ Call LLM     │
+  │ (GPT-5 Nano) │
+  └──────┬───────┘
+         │
+         ▼
+  ┌──────────────┐
+  │ Store in     │
+  │ cache table  │──> Return fresh response
+  └──────────────┘
 ```
 
-**Why separate from `llm.extract()`**: Listing pages have multiple items. A single `extract()` call with `type: array` works, but `extractList()` provides a cleaner API and better prompting.
+**Cache management** is available via the admin page:
+- View all cached entries with content preview, schema, hit count, age
+- Delete individual entries
+- Clear all cache
+- See cache hit rate and cost savings
 
-### `llm.summarize(content, maxWords?)`
+### LLM Prompt
 
-Summarize text content.
+```
+System: You are a data extraction assistant. Extract structured information from the
+provided text according to the JSON schema below.
 
-```typescript
-interface SummarizeOptions {
-  content: string;       // Text to summarize
-  maxWords?: number;     // Max words in summary (default: 100)
-}
+RULES:
+- Return ONLY valid JSON matching the schema, no explanation, no markdown fences
+- If the text does NOT contain the requested information, return:
+  {"_error": true, "message": "brief explanation of why extraction failed"}
+- Do not hallucinate or guess missing data — use null for missing optional fields
+- Be precise with dates (ISO 8601 when possible)
 
-// Returns: string summary
+Schema:
+{schema}
+{instruction ? `\nAdditional instruction: ${instruction}` : ''}
+
+User: {content}
 ```
 
-**Example:**
-```javascript
-const fullDescription = (await page.getContent({ format: 'markdown' })).content;
-const summary = await llm.summarize(fullDescription, 80);
-// "Senior React developer role at TechCorp Amsterdam, focusing on building..."
-```
-
-**Model**: GPT-5 Nano
-**Cost**: ~$0.0002 per call
-
-### `llm.generateTags(content, existingTags?)`
-
-Generate relevant tags/keywords for content.
-
-```typescript
-interface GenerateTagsOptions {
-  content: string;          // Text to tag
-  existingTags?: string[];  // Known tag vocabulary to prefer
-}
-
-// Returns: string[] of tags (3-8 tags)
-```
-
-**Example:**
-```javascript
-const tags = await llm.generateTags(jobDescription, [
-  'frontend', 'backend', 'fullstack', 'devops', 'data',
-  'remote', 'hybrid', 'onsite', 'senior', 'junior', 'mid'
-]);
-// ["frontend", "senior", "react", "typescript", "amsterdam", "hybrid"]
-```
-
-**Model**: GPT-5 Nano
-**Cost**: ~$0.0002 per call
-
-### `llm.classify(content, categories, instruction?)`
-
-Classify content into one or more predefined categories.
-
-```typescript
-interface ClassifyOptions {
-  content: string;         // Text to classify
-  categories: string[];    // Available categories
-  instruction?: string;    // Additional context
-  multi?: boolean;         // Allow multiple categories (default: false)
-}
-
-// Returns: string (single) or string[] (multi)
-```
-
-**Example:**
-```javascript
-const department = await llm.classify(jobDescription, [
-  'Engineering', 'Design', 'Marketing', 'Sales', 'Operations', 'HR', 'Finance'
-]);
-// "Engineering"
-```
-
-**Model**: GPT-5 Nano
-**Cost**: ~$0.0001 per call
+**Model**: GPT-5 Nano ($0.05/$0.40 per M tokens) — cheapest available
+**Temperature**: 0.1 (deterministic, consistent)
 
 ## Implementation: `llmTools.ts`
 
 ```typescript
 /**
- * LLM Tools — Cheap AI-powered text processing tools
+ * LLM Tools — Single llm.extract() with response caching.
  * Injected into the scriptRunner sandbox as the `llm` global.
- * All calls use the cheapest available model (GPT-5 Nano / Haiku).
  */
 
 import { routeCompletion } from './modelRouter.js';
+import { getCachedResponse, setCachedResponse } from './scraperStore.js';
+import { createHash } from 'crypto';
 import { createLogger } from './logger.js';
 
 const log = createLogger('LLMTools');
 
-// Track calls per script execution for cost reporting
 interface LLMCallTracker {
   calls: number;
+  cacheHits: number;
   totalInputTokens: number;
   totalOutputTokens: number;
 }
 
-export function createLLMTools(tenantId: string): { tools: LLMToolSet; tracker: LLMCallTracker } {
-  const tracker: LLMCallTracker = { calls: 0, totalInputTokens: 0, totalOutputTokens: 0 };
+export function createLLMTools(tenantId: string): { tools: { extract: Function }; tracker: LLMCallTracker } {
+  const tracker: LLMCallTracker = {
+    calls: 0,
+    cacheHits: 0,
+    totalInputTokens: 0,
+    totalOutputTokens: 0,
+  };
 
-  const tools: LLMToolSet = {
+  const tools = {
     async extract(content: string, schema: object, instruction?: string): Promise<any> {
-      // Truncate content to avoid excessive costs
+      // Truncate to control cost (15k chars ≈ ~4k tokens)
       const truncated = content.slice(0, 15000);
 
-      const systemPrompt = `You are a data extraction assistant. Extract structured information from the provided text according to the JSON schema. Return ONLY valid JSON, no explanation, no markdown fences.
+      // Check cache
+      const cacheKey = createHash('sha256')
+        .update(truncated + JSON.stringify(schema) + (instruction || ''))
+        .digest('hex');
 
-JSON Schema:
-${JSON.stringify(schema, null, 2)}
-${instruction ? `\nAdditional instruction: ${instruction}` : ''}`;
-
-      const result = await routeCompletion({
-        task: 'content-extraction',
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: truncated },
-        ],
-        maxTokens: 2048,
-        temperature: 0.1,
-      });
-
-      tracker.calls++;
-      if (result.usage) {
-        tracker.totalInputTokens += result.usage.promptTokens;
-        tracker.totalOutputTokens += result.usage.completionTokens;
+      const cached = getCachedResponse(cacheKey);
+      if (cached) {
+        tracker.cacheHits++;
+        return cached;
       }
 
-      return parseJSON(result.content);
-    },
+      // Build prompt
+      const systemPrompt = `You are a data extraction assistant. Extract structured information from the provided text according to the JSON schema below.
 
-    async extractList(content: string, itemSchema: object, instruction?: string): Promise<any[]> {
-      const truncated = content.slice(0, 20000);
+RULES:
+- Return ONLY valid JSON matching the schema, no explanation, no markdown fences
+- If the text does NOT contain the requested information, return:
+  {"_error": true, "message": "brief explanation of why extraction failed"}
+- Do not hallucinate or guess missing data — use null for missing optional fields
+- Be precise with dates (ISO 8601 when possible)
 
-      const systemPrompt = `You are a data extraction assistant. Extract ALL items from the provided text as a JSON array. Each item must match the schema below. Return ONLY a valid JSON array, no explanation.
-
-Item schema:
-${JSON.stringify(itemSchema, null, 2)}
-${instruction ? `\nAdditional instruction: ${instruction}` : ''}`;
+Schema:
+${JSON.stringify(schema, null, 2)}${instruction ? `\n\nAdditional instruction: ${instruction}` : ''}`;
 
       const result = await routeCompletion({
         task: 'content-extraction',
@@ -271,87 +216,17 @@ ${instruction ? `\nAdditional instruction: ${instruction}` : ''}`;
       }
 
       const parsed = parseJSON(result.content);
-      return Array.isArray(parsed) ? parsed : [parsed];
-    },
 
-    async summarize(content: string, maxWords: number = 100): Promise<string> {
-      const truncated = content.slice(0, 10000);
-
-      const result = await routeCompletion({
-        task: 'content-extraction',
-        messages: [
-          { role: 'system', content: `Summarize the following text in at most ${maxWords} words. Return only the summary, no explanation.` },
-          { role: 'user', content: truncated },
-        ],
-        maxTokens: 256,
-        temperature: 0.3,
+      // Cache the response
+      setCachedResponse(cacheKey, parsed, {
+        contentPreview: truncated.slice(0, 200),
+        schemaPreview: JSON.stringify(schema).slice(0, 200),
+        model: result.model,
+        inputTokens: result.usage?.promptTokens || 0,
+        outputTokens: result.usage?.completionTokens || 0,
       });
 
-      tracker.calls++;
-      if (result.usage) {
-        tracker.totalInputTokens += result.usage.promptTokens;
-        tracker.totalOutputTokens += result.usage.completionTokens;
-      }
-
-      return result.content.trim();
-    },
-
-    async generateTags(content: string, existingTags?: string[]): Promise<string[]> {
-      const truncated = content.slice(0, 5000);
-
-      let systemPrompt = 'Generate 3-8 relevant tags/keywords for the following content. Return ONLY a JSON array of lowercase strings, no explanation.';
-      if (existingTags?.length) {
-        systemPrompt += `\n\nPrefer these existing tags when applicable: ${existingTags.join(', ')}`;
-      }
-
-      const result = await routeCompletion({
-        task: 'classification',
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: truncated },
-        ],
-        maxTokens: 128,
-        temperature: 0.3,
-      });
-
-      tracker.calls++;
-      if (result.usage) {
-        tracker.totalInputTokens += result.usage.promptTokens;
-        tracker.totalOutputTokens += result.usage.completionTokens;
-      }
-
-      const parsed = parseJSON(result.content);
-      return Array.isArray(parsed) ? parsed : [];
-    },
-
-    async classify(content: string, categories: string[], instruction?: string, multi?: boolean): Promise<string | string[]> {
-      const truncated = content.slice(0, 5000);
-
-      const systemPrompt = `Classify the following text into ${multi ? 'one or more of' : 'exactly one of'} these categories: ${categories.join(', ')}.
-Return ONLY ${multi ? 'a JSON array of matching categories' : 'the category name as a plain string'}, no explanation.
-${instruction ? `\nContext: ${instruction}` : ''}`;
-
-      const result = await routeCompletion({
-        task: 'classification',
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: truncated },
-        ],
-        maxTokens: 64,
-        temperature: 0.1,
-      });
-
-      tracker.calls++;
-      if (result.usage) {
-        tracker.totalInputTokens += result.usage.promptTokens;
-        tracker.totalOutputTokens += result.usage.completionTokens;
-      }
-
-      if (multi) {
-        const parsed = parseJSON(result.content);
-        return Array.isArray(parsed) ? parsed : [result.content.trim()];
-      }
-      return result.content.trim().replace(/^["']|["']$/g, '');
+      return parsed;
     },
   };
 
@@ -376,10 +251,8 @@ function parseJSON(text: string): any {
 
 ## Integration with scriptRunner.ts
 
-The `llm` tools are injected into the VM sandbox alongside `page`, `console`, etc.
-
 ```typescript
-// In scriptRunner.ts — modifications needed:
+// In scriptRunner.ts — inject llm into sandbox:
 
 import { createLLMTools } from './llmTools.js';
 
@@ -390,63 +263,122 @@ const sandbox = {
   page: pageWrapper,
   console: sandboxConsole,
   getContent,
-  llm: llmTools,        // <── NEW: inject LLM tools
+  llm: llmTools,         // <── Single llm.extract() tool
   setTimeout, clearTimeout,
   URL, JSON, Object, Array, Map, Set, Date, Math, RegExp, Promise,
   // ... existing globals
 };
 
-// After script execution:
+// After script execution, return enriched result:
 return {
   output,
   error,
   duration,
-  llmCalls: llmTracker.calls,             // NEW
-  llmTokens: {                            // NEW
+  llmCalls: llmTracker.calls,
+  cacheHits: llmTracker.cacheHits,
+  llmTokens: {
     input: llmTracker.totalInputTokens,
     output: llmTracker.totalOutputTokens,
   },
 };
 ```
 
+## Example Strategies Using `llm.extract()`
+
+### Extraction + Summary + Tags in One Call
+```javascript
+const md = await page.getContent({ format: 'markdown', scope: 'article' });
+const data = await llm.extract(md.content, {
+  type: 'object',
+  properties: {
+    title: { type: 'string' },
+    company: { type: 'string' },
+    location: { type: 'string' },
+    requirements: { type: 'array', items: { type: 'string' } },
+    summary: { type: 'string', description: 'Always exactly 2 paragraphs' },
+    tags: { type: 'array', items: { type: 'string' }, description: '5-8 relevant tags' },
+  },
+  required: ['title'],
+});
+```
+
+### Simple Extraction Where Playwright Does the Heavy Lifting
+```javascript
+// Use Playwright for what it's good at (selectors)
+const title = await page.textContent('h1.job-title');
+const location = await page.$eval('.location', el => el.textContent.trim());
+
+// Use LLM only for what needs intelligence
+const md = await page.getContent({ format: 'markdown', scope: '.job-description' });
+const extracted = await llm.extract(md.content, {
+  type: 'object',
+  properties: {
+    summary: { type: 'string', description: '2 paragraph summary' },
+    requirements: { type: 'array', items: { type: 'string' } },
+    salary: { type: 'string', description: 'Salary range if mentioned anywhere' },
+    tags: { type: 'array', items: { type: 'string' } },
+  },
+});
+
+// Combine Playwright + LLM results
+items.push({ title, location, ...extracted, url: page.url() });
+```
+
+### Handling LLM Errors in Strategy
+```javascript
+const result = await llm.extract(md.content, jobSchema);
+if (result._error) {
+  console.log(`Skipping ${url}: ${result.message}`);
+  errors.push({ url, error: result.message });
+  continue;
+}
+items.push(result);
+```
+
+### Listing Page: URL Pattern Filtering (No LLM)
+```javascript
+// Agent detected that job links match /vacature/* pattern
+const allLinks = await page.evaluate(() =>
+  Array.from(document.querySelectorAll('a[href]'))
+    .map(a => ({ url: a.href, text: a.textContent?.trim() }))
+    .filter(l => /\/vacature\//.test(l.url))
+);
+// No LLM needed — pure URL pattern matching
+```
+
+### Listing Page: LLM Filtering (When Patterns Don't Work)
+```javascript
+// Page has many mixed links, no clear URL pattern
+const md = await page.getContent({ format: 'markdown', scope: 'full' });
+const links = await llm.extract(md.content, {
+  type: 'object',
+  properties: {
+    job_links: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          url: { type: 'string' },
+          title: { type: 'string' },
+        },
+      },
+      description: 'Only links that point to actual job vacancy pages, not navigation/footer/social links',
+    },
+  },
+});
+```
+
 ## Cost Analysis
 
 For a typical job scraping run (12 vacancies, 3 listing pages):
 
-| Operation | Count | Model | ~Tokens | ~Cost |
-|-----------|-------|-------|---------|-------|
-| Navigate/click | 18 | — | 0 | $0 |
-| getContent (markdown) | 15 | — | 0 | $0 |
-| llm.extract (per job) | 12 | GPT-5 Nano | ~1500 in + ~500 out | $0.0033 |
-| llm.summarize (per job) | 12 | GPT-5 Nano | ~1000 in + ~100 out | $0.0008 |
-| llm.generateTags (per job) | 12 | GPT-5 Nano | ~800 in + ~50 out | $0.0006 |
-| **Total per run** | | | | **~$0.005** |
+| Operation | Count | Model | ~Cost |
+|-----------|-------|-------|-------|
+| Navigate/click/selectors | ~20 | — | $0 |
+| getContent (markdown) | ~15 | — | $0 |
+| llm.extract (per job detail) | 12 | GPT-5 Nano | $0.004 |
+| llm.extract (cache hits on re-run) | 12 | cache | $0 |
+| **First run total** | | | **~$0.004** |
+| **Subsequent runs (if pages unchanged)** | | | **~$0** |
 
-Compare to running the full agent every time: ~$0.10–0.20 per run. That's a **20–40x cost reduction**.
-
-## Prompt Engineering Notes
-
-### Content Truncation Strategy
-
-LLM tools receive page content that may be very large. Truncation limits:
-
-| Tool | Max input chars | Reason |
-|------|-----------------|--------|
-| `extract` | 15,000 | Single item — full article is rarely >15k |
-| `extractList` | 20,000 | Multiple items on listing page |
-| `summarize` | 10,000 | Summary doesn't need full text |
-| `generateTags` | 5,000 | Tags from key content, not full text |
-| `classify` | 5,000 | Classification from key signals |
-
-### JSON Output Reliability
-
-Cheap models sometimes wrap JSON in markdown fences or add explanatory text. The `parseJSON()` helper handles:
-1. Strip `\`\`\`json ... \`\`\`` fences
-2. Try direct `JSON.parse()`
-3. Fall back to regex extraction of `[...]` or `{...}` blocks
-4. Throw descriptive error if all fails
-
-### Temperature Settings
-
-- `extract`, `classify`: 0.1 (deterministic, consistent)
-- `summarize`, `generateTags`: 0.3 (slight creativity, natural language)
+Compare to full agent every time: ~$0.10–0.20 per run. That's a **25–50x cost reduction**, approaching $0 with caching.

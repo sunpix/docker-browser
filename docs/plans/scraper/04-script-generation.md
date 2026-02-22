@@ -1,89 +1,101 @@
-# Autonomous Scraper — Script Generation Agent
+# Autonomous Scraper — Strategy Generation Agent
 
-> How the AI agent analyzes a website and generates a reusable Playwright extraction script.
+> How the AI agent analyzes a website and generates a reusable Playwright extraction strategy.
 
 ---
 
 ## Overview
 
-Script generation is the most critical phase. The agent must understand the website's structure deeply enough to produce a script that:
+Strategy generation is the most critical phase. The agent must understand the website's structure deeply enough to produce a strategy that:
 
 1. Navigates to the right pages
 2. Handles pagination (if any)
-3. Extracts the right data using a mix of selectors and LLM tools
-4. Is resilient to minor page variations
+3. Extracts the right data using a smart mix of Playwright selectors and `llm.extract()` calls
+4. Filters links by URL pattern when possible, by LLM when necessary
 5. Produces output matching the expected schema
+6. Includes a `validate()` function that catches broken output
 
 ## Agent Design: scraperAgent.ts
 
-The scraper agent builds on the `agentOrchestrator` pattern from the agent research, but with a specialized goal: instead of performing arbitrary browser tasks, it **generates a Playwright script**.
+The scraper agent builds on the `agentOrchestrator` pattern from the agent research, but with a specialized goal: it **generates a strategy** (Playwright script + validation function).
 
 ### Agent Loop
 
 ```
-┌───────────────────────────────────────────────────────────────┐
-│  scraperAgent: Create Extraction Script                       │
-│                                                               │
-│  Input: { url, type, schema?, config }                       │
-│  Output: { script, inferredSchema, fingerprint, testOutput } │
-│                                                               │
-│  Step 1: NAVIGATE & OBSERVE                                  │
-│  ├─ Navigate to URL                                          │
-│  ├─ Wait for page load                                       │
-│  ├─ Get accessibility tree                                   │
-│  ├─ Get markdown content                                     │
-│  └─ Get page links                                           │
-│                                                               │
-│  Step 2: ANALYZE PAGE TYPE                                   │
-│  ├─ Is this a listing page? (multiple similar items)         │
-│  ├─ Is this a single item page?                              │
-│  ├─ Is there pagination?                                     │
-│  ├─ Are there detail page links?                             │
-│  └─ What data fields are available?                          │
-│                                                               │
-│  Step 3: EXPLORE (if needed)                                 │
-│  ├─ Click into first detail page                             │
-│  ├─ Analyze detail page structure                            │
-│  ├─ Go back to listing                                       │
-│  ├─ Check pagination (click "next" or page 2)               │
-│  └─ Analyze second page structure                            │
-│                                                               │
-│  Step 4: GENERATE SCRIPT                                     │
-│  ├─ Build Playwright script with llm.* calls                 │
-│  ├─ Include pagination handling                              │
-│  ├─ Include detail page navigation                           │
-│  └─ Include JSON output via console.log                      │
-│                                                               │
-│  Step 5: TEST & VALIDATE                                     │
-│  ├─ Execute generated script via scriptRunner                │
-│  ├─ Parse output, validate against schema                    │
-│  ├─ If failed: analyze error, fix script, retry (max 3x)    │
-│  └─ Return validated script + test output                    │
-│                                                               │
-│  Step 6: STORE                                               │
-│  ├─ Save script to scraperStore                              │
-│  ├─ Save inferred/provided schema                            │
-│  ├─ Save page fingerprint                                    │
-│  └─ Save test output as reference                            │
-└───────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────┐
+│  scraperAgent: Create Extraction Strategy                      │
+│                                                                │
+│  Input: { url, prompt, schema?, config }                      │
+│  Output: { strategy, validate_fn, schema, fingerprint,        │
+│            testOutput }                                        │
+│                                                                │
+│  Step 1: NAVIGATE & OBSERVE                                   │
+│  ├─ Navigate to URL                                           │
+│  ├─ Wait for page load                                        │
+│  ├─ Get accessibility tree                                    │
+│  ├─ Get markdown content                                      │
+│  ├─ Get all links + analyze URL patterns                      │
+│  └─ Identify page structure                                   │
+│                                                                │
+│  Step 2: ANALYZE PAGE                                         │
+│  ├─ Is this a listing page? (multiple similar items)          │
+│  ├─ Is this a single item page?                               │
+│  ├─ Is there pagination? (next button, page numbers, scroll)  │
+│  ├─ Are there detail page links?                              │
+│  ├─ Can detail links be filtered by URL pattern?              │
+│  │   (e.g., all match /vacature/*)                            │
+│  ├─ What data can be extracted via selectors? (cheap)         │
+│  └─ What needs llm.extract()? (necessary only)               │
+│                                                                │
+│  Step 3: EXPLORE (if needed)                                  │
+│  ├─ Click into first detail page                              │
+│  ├─ Analyze detail page structure                             │
+│  ├─ Identify which fields need LLM vs selectors              │
+│  ├─ Go back to listing                                        │
+│  ├─ Check pagination (click "next" or page 2)                │
+│  └─ Verify listing structure is consistent                    │
+│                                                                │
+│  Step 4: GENERATE STRATEGY + VALIDATE                         │
+│  ├─ Build Playwright strategy with llm.extract() calls        │
+│  ├─ Use URL patterns for link filtering where possible        │
+│  ├─ Use Playwright selectors for simple data (titles, links)  │
+│  ├─ Use llm.extract() for unstructured/semantic data          │
+│  ├─ Write validate() function for the expected output         │
+│  └─ Include JSON output via console.log                       │
+│                                                                │
+│  Step 5: TEST & VALIDATE                                      │
+│  ├─ Execute generated strategy via scriptRunner               │
+│  ├─ Run validate() on the output                              │
+│  ├─ Parse output, validate against schema                     │
+│  ├─ If failed: analyze error, fix strategy, retry (max 3x)   │
+│  └─ Return validated strategy + test output                   │
+│                                                                │
+│  Step 6: STORE                                                │
+│  ├─ Save strategy to scraperStore                             │
+│  ├─ Save validate() function                                  │
+│  ├─ Save inferred/provided schema                             │
+│  ├─ Save page fingerprint                                     │
+│  └─ Save test output as reference                             │
+└────────────────────────────────────────────────────────────────┘
 ```
 
-### System Prompt for Script Generation
+### System Prompt for Strategy Generation
 
 ```
 You are a web scraping expert. Your task is to analyze a website and generate a
-Playwright script that extracts structured data from it.
+Playwright strategy (script) that extracts structured data from it.
 
 ## Context
 
 You are operating inside FrontBrowser, a browser automation system. You will:
 1. Observe the page structure (via accessibility tree and markdown)
 2. Understand the layout (listing, pagination, detail pages)
-3. Generate a Playwright script that extracts data
+3. Generate a Playwright strategy that extracts data
+4. Generate a validate() function that checks for bad output
 
-## Available in Generated Scripts
+## Available in Generated Strategies
 
-The generated script runs in a sandboxed environment with these globals:
+The strategy runs in a sandboxed environment with these globals:
 
 ### Page interaction (Playwright Page object)
 - `page.goto(url)` — Navigate
@@ -104,232 +116,269 @@ The generated script runs in a sandboxed environment with these globals:
 - `page.getContent({ format, scope })` — Get page content
   - format: 'markdown' | 'html' | 'json' | 'links' | 'atree'
   - scope: 'article' | 'full' | CSS selector
+  - Returns: { content, format, scope, url, title }
 
-### LLM tools (cheap, for text→JSON conversion)
-- `llm.extract(content, schema, instruction?)` — Extract structured data from text
-- `llm.extractList(content, itemSchema, instruction?)` — Extract array of items
-- `llm.summarize(content, maxWords?)` — Summarize text
-- `llm.generateTags(content, existingTags?)` — Generate tags
-- `llm.classify(content, categories)` — Classify text
+### LLM tool (cheap, cached, for text→JSON conversion)
+- `llm.extract(content, schema, instruction?)` — Single tool for all extraction needs
+  - Can extract structured data, summarize, generate tags, classify — all via schema
+  - Returns JSON matching schema, OR { _error: true, message: "why" } if extraction fails
+  - CACHED: same content + schema + instruction = same response (free)
+  - Uses cheapest model (GPT-5 Nano)
 
 ### Output
 - `console.log(JSON.stringify(result))` — Output final JSON (MUST be the last line)
 
-## Script Generation Rules
+## Strategy Generation Rules
 
-1. **Prefer getContent() + llm.extract() over complex CSS selectors**
-   - CSS selectors break when sites change
-   - `page.getContent({ format: 'markdown' })` + `llm.extract()` is more resilient
-   - Use CSS selectors only for: navigation (clicking links), finding container elements,
-     and distinguishing list items from each other
+### Cost Optimization (Critical!)
+1. **Use Playwright for simple, reliable extraction** — If a title is in `<h1>`, use
+   `page.textContent('h1')`. Don't waste an LLM call on things selectors can handle.
+2. **Use llm.extract() ONLY for**:
+   - Unstructured text → structured data (e.g., free-text requirements → array)
+   - Semantic tasks (summarization, tagging, classification)
+   - Content that has no reliable selector
+3. **Combine multiple fields in ONE llm.extract() call** — Instead of calling it 3 times
+   for summary, tags, and requirements, pass one schema with all three fields.
+4. **Pass compact content** — Use markdown or accessibility tree, not full HTML.
+   Smaller input = cheaper + faster.
 
-2. **For listing pages**: Use CSS selectors to identify repeating items, then use
-   `llm.extract()` on each item's content
+### Link Filtering
+5. **Prefer URL pattern matching over LLM for gathering links**:
+   - If detail page links follow a pattern (e.g., `/vacature/*`, `/job/*`), filter with
+     JavaScript: `links.filter(l => /\/vacature\//.test(l.href))`
+   - Only use `llm.extract()` for link filtering when there's no clear URL pattern and
+     the page has many mixed/unrelated links
+6. **Document the URL pattern** in a comment so healing can check if it still applies
 
-3. **For detail pages**: Navigate to each detail URL, use `page.getContent()` to get
-   the full article, then `llm.extract()` to parse it
-
-4. **Pagination**: Detect pagination pattern and iterate. Common patterns:
+### Page Navigation
+7. **For listing pages**: Use CSS selectors to identify repeating items or extract links,
+   then navigate to detail pages
+8. **For detail pages**: Use `page.getContent()` to get article content, then
+   `llm.extract()` for semantic fields
+9. **Pagination**: Detect pattern and iterate:
    - "Next" button: `page.click('a[rel="next"]')` or similar
    - Page numbers: iterate URLs `?page=1`, `?page=2`, etc.
-   - Infinite scroll: `page.mouse.wheel(0, 5000)` + wait + check for new items
-   - "Load more" button: click it in a loop
+   - Infinite scroll: `page.mouse.wheel(0, 5000)` + wait
+   - "Load more" button: click in a loop
 
-5. **Output format**: Always output a JSON object with this structure:
-   ```json
-   {
-     "items": [...],
-     "metadata": {
-       "url": "source URL",
-       "scraped_at": "ISO date",
-       "pages_scraped": N,
-       "total_items": N
-     }
-   }
-   ```
+### Output Format
+10. **Output must match the user's schema**. If no schema provided, infer one from the
+    page content and the user's prompt.
+11. **Always include metadata**:
+    ```json
+    { ...user_schema_fields, "metadata": { "url", "scraped_at", "pages_scraped", "total_items" } }
+    ```
+12. **Error resilience**: Wrap detail page visits in try/catch. If one item fails,
+    log the error and continue. If llm.extract() returns `_error`, collect it but continue.
 
-6. **Error resilience**: Wrap detail page visits in try/catch. If one item fails,
-   log the error and continue to the next item.
+## validate() Function Rules
 
-7. **Be efficient**: Don't extract more pages than configured `maxPages`.
+After generating the strategy, also generate a `validate(output)` function that returns
+`{ valid: boolean, errors: Array<{ type: string, message: string }> }`.
+
+The validate function should check:
+- The main data array exists and is not empty
+- llm.extract() error items (`_error: true`) are less than 50% of results
+- Required fields are populated in most items
+- Data looks reasonable (titles aren't too long, prices are numbers, etc.)
+
+## User's Prompt
+{prompt}
 
 ## Output Schema
-{schema ? JSON.stringify(schema, null, 2) : 'Infer an appropriate schema from the page content.'}
-
-## Scraper Type
-Type: {type}
-{type === 'jobs' ? 'Focus on: title, company, location, description, requirements, salary, type (full-time/part-time), posted date, URL' : ''}
-{type === 'products' ? 'Focus on: name, price, description, images, category, availability, URL' : ''}
-{type === 'articles' ? 'Focus on: title, author, date, content, summary, tags, URL' : ''}
+{schema ? JSON.stringify(schema, null, 2) : 'Infer an appropriate schema from the page content and the prompt.'}
 ```
 
-## Example Generated Script (Jobs)
+## Example Generated Strategy
 
 This is what the agent would produce for a typical job listing site:
 
 ```javascript
-// Scraper: TechCorp Careers
+// Strategy: TechCorp Careers
 // Generated: 2026-02-22
 // URL: https://techcorp.com/careers
+// Link pattern: /careers/{slug} (URL filter, no LLM needed)
 
-const MAX_PAGES = 3;
+const MAX_PAGES = 5;
 const BASE_URL = 'https://techcorp.com/careers';
 const items = [];
+const errors = [];
 
-// Navigate to listing page
 await page.goto(BASE_URL);
 await page.waitForLoadState('networkidle');
 
-for (let pageNum = 1; pageNum <= MAX_PAGES; pageNum++) {
-  // Get all job card links on current page
-  const jobLinks = await page.evaluate(() => {
-    const cards = document.querySelectorAll('.careers-list .job-card');
-    return Array.from(cards).map(card => ({
-      url: card.querySelector('a')?.href,
-      title: card.querySelector('.job-title')?.textContent?.trim(),
-    }));
-  });
+let pageNum = 0;
+while (pageNum < MAX_PAGES) {
+  pageNum++;
+
+  // Get job links using URL pattern (no LLM needed)
+  const jobLinks = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('a[href]'))
+      .map(a => ({ url: a.href, text: a.textContent?.trim() }))
+      .filter(l => /\/careers\/[^/]+$/.test(new URL(l.url).pathname))
+      .filter(l => l.text && l.text.length > 3)
+  );
 
   if (jobLinks.length === 0) break;
 
-  // Visit each job detail page
-  for (const { url, title } of jobLinks) {
-    if (!url) continue;
+  for (const { url } of jobLinks) {
     try {
       await page.goto(url);
       await page.waitForLoadState('domcontentloaded');
 
-      // Get page content as markdown
-      const content = await page.getContent({ format: 'markdown', scope: 'article' });
+      // Playwright for simple fields
+      const title = await page.textContent('h1').catch(() => null);
+      const location = await page.$eval('.job-location', el => el.textContent.trim()).catch(() => null);
 
-      // Extract structured data using cheap LLM
-      const job = await llm.extract(content.content, {
+      // LLM for semantic extraction (one call for everything that needs intelligence)
+      const md = await page.getContent({ format: 'markdown', scope: 'article' });
+      const extracted = await llm.extract(md.content, {
         type: 'object',
         properties: {
-          title: { type: 'string' },
           company: { type: 'string' },
-          location: { type: 'string' },
-          salary: { type: 'string' },
+          salary: { type: 'string', description: 'Salary range if mentioned' },
           type: { type: 'string', enum: ['Full-time', 'Part-time', 'Contract', 'Internship'] },
-          description: { type: 'string', description: 'First 500 chars of job description' },
           requirements: { type: 'array', items: { type: 'string' } },
-          posted_date: { type: 'string' },
+          summary: { type: 'string', description: 'Exactly 2 paragraphs summarizing the role' },
+          tags: { type: 'array', items: { type: 'string' }, description: '5-8 relevant tags' },
+          posted_date: { type: 'string', description: 'ISO 8601 date if found' },
         },
-        required: ['title'],
       });
 
-      // Add summary and tags
-      const summary = await llm.summarize(content.content, 80);
-      const tags = await llm.generateTags(content.content, [
-        'frontend', 'backend', 'fullstack', 'devops', 'data', 'mobile',
-        'remote', 'hybrid', 'onsite', 'senior', 'junior', 'mid',
-      ]);
+      if (extracted._error) {
+        errors.push({ url, error: extracted.message });
+        continue;
+      }
 
       items.push({
-        ...job,
-        summary,
-        tags,
+        title: title || extracted.title,
+        location,
+        ...extracted,
         url,
-        scraped_title: title,
       });
     } catch (err) {
-      console.log(`Error scraping ${url}: ${err.message}`);
+      errors.push({ url, error: err.message });
     }
   }
 
-  // Pagination: click next page
-  const nextButton = await page.$('a.pagination-next, a[rel="next"], .next-page a');
-  if (!nextButton || pageNum >= MAX_PAGES) break;
-  await nextButton.click();
+  // Pagination
+  const nextBtn = await page.$('a.pagination-next, a[rel="next"]');
+  if (!nextBtn) break;
+  await nextBtn.click();
   await page.waitForLoadState('networkidle');
   await page.waitForTimeout(1000);
 }
 
-// Output results
 console.log(JSON.stringify({
-  items,
+  jobs: items,
   metadata: {
     url: BASE_URL,
     scraped_at: new Date().toISOString(),
     total_items: items.length,
-    pages_scraped: Math.min(pageNum, MAX_PAGES),
+    pages_scraped: pageNum,
+    errors: errors.length > 0 ? errors : undefined,
   },
 }));
 ```
 
-## Scraper Types & Presets
+**Corresponding validate() function:**
+```javascript
+function validate(output) {
+  const errors = [];
 
-The `type` parameter provides domain-specific guidance to the agent:
+  if (!output.jobs || !Array.isArray(output.jobs)) {
+    errors.push({ type: 'missing_data', message: 'No jobs array in output' });
+    return { valid: false, errors };
+  }
 
-| Type | Default Schema Fields | Exploration Strategy |
-|------|----------------------|---------------------|
-| `jobs` | title, company, location, salary, type, description, requirements, tags | List→detail, paginate |
-| `products` | name, price, currency, description, images, category, url | Grid→detail or list, paginate |
-| `articles` | title, author, date, content, summary, tags, url | List→detail, paginate |
-| `events` | title, date, location, description, url, price | List, maybe detail |
-| `generic` | Inferred from page content | Auto-detect |
+  if (output.jobs.length === 0) {
+    errors.push({ type: 'empty_results', message: 'Jobs array is empty' });
+    return { valid: false, errors };
+  }
 
-For `generic` type, the agent infers the schema from what it sees on the page. This makes the system usable for any website, not just predefined types.
+  // Check for llm.extract() error items
+  const errorItems = output.jobs.filter(j => j._error);
+  if (errorItems.length > output.jobs.length * 0.5) {
+    errors.push({
+      type: 'extraction_errors',
+      message: `${errorItems.length}/${output.jobs.length} items failed extraction`,
+    });
+    return { valid: false, errors };
+  }
 
-## Testing & Validation During Generation
+  // Required fields check
+  const validJobs = output.jobs.filter(j => !j._error);
+  const missingTitle = validJobs.filter(j => !j.title);
+  if (missingTitle.length > validJobs.length * 0.3) {
+    errors.push({ type: 'missing_fields', message: `${missingTitle.length} jobs missing title` });
+  }
 
-The agent tests its generated script up to 3 times:
+  // Sanity checks
+  const suspicious = validJobs.filter(j =>
+    (j.title && j.title.length > 200) ||
+    (j.title && j.title.includes('<'))
+  );
+  if (suspicious.length > 2) {
+    errors.push({ type: 'data_quality', message: `${suspicious.length} items have suspicious data` });
+  }
 
+  return { valid: errors.length === 0, errors };
+}
 ```
-Generate Script (attempt 1)
-        │
-        ▼
-   Run Script
-        │
-        ▼
-  Validate Output
-        │
-   ┌────┴────┐
-   │         │
- PASS      FAIL
-   │         │
-   │    Analyze error
-   │    Adjust script
-   │         │
-   │    Run Script (attempt 2)
-   │         │
-   │    Validate Output
-   │         │
-   │    ┌────┴────┐
-   │    │         │
-   │  PASS      FAIL
-   │    │         │
-   │    │    Last attempt (3)
-   │    │    Major script rewrite
-   │    │         │
-   ▼    ▼         ▼
-  Store script   Return error
-  + fingerprint  + partial results
-```
-
-The agent receives the error/validation feedback and can modify the script. Typical fixes:
-- Wrong selector → try broader/different selector
-- Timeout → add `waitForSelector` or increase timeout
-- Empty content → switch from `scope: 'article'` to `scope: 'full'`
-- JSON parse error → fix `llm.extract` schema or add error handling
 
 ## Integration with agentOrchestrator
 
-The scraper agent reuses the existing agent infrastructure:
+The scraper agent reuses existing infrastructure:
 
 ```typescript
 // scraperAgent.ts leverages:
-import { routeCompletion } from './modelRouter.js';  // Model routing (existing)
-import { getContent, getEnrichedSnapshot } from './contentExtractor.js';  // Page reading (existing)
-import { runScript } from './scriptRunner.js';  // Script execution (existing)
-import { getPage } from './sessionManager.js';  // Browser access (existing)
+import { routeCompletion } from './modelRouter.js';           // LLM routing
+import { getContent, getEnrichedSnapshot } from './contentExtractor.js';  // Page reading
+import { runScript } from './scriptRunner.js';                // Strategy execution
+import { getPage } from './sessionManager.js';                // Browser access
 ```
 
-It does NOT use the full `agentOrchestrator.ts` observe-think-act loop because the scraper agent has a more specific, structured workflow (not open-ended browsing). Instead, it runs a fixed sequence of LLM calls:
+It uses a **fixed sequence of LLM calls** (not an open-ended agent loop):
 
-1. **Observe call**: Send page atree + markdown to LLM, ask for analysis
-2. **Explore call** (optional): Based on analysis, navigate to detail page, observe again
-3. **Generate call**: Send analysis + observations to LLM, ask for script
-4. **Fix call** (if needed): Send script + error to LLM, ask for fix
+1. **Observe call**: Send page atree + markdown + links to LLM, ask for analysis
+2. **Explore call** (optional): Navigate to detail page, observe again, go back
+3. **Generate call**: Send analysis + observations to LLM, ask for strategy + validate()
+4. **Fix call** (if testing fails): Send strategy + error to LLM, ask for fix
 
 This is more token-efficient than a general-purpose agent loop (4–6 LLM calls vs. potentially 25+).
+
+### SSE Events During Generation
+
+```
+event: status    — Phase/progress updates
+event: thought   — Agent's reasoning + emotion
+event: complete  — Final result
+event: error     — If generation fails
+```
+
+**Thought events** expose the agent's reasoning to the user:
+
+```
+event: thought
+data: {
+  "phase": "analyzing",
+  "message": "I see 24 links on this page. 15 of them match /vacature/{slug} — I'll use URL filtering.",
+  "emotion": "confident"
+}
+
+event: thought
+data: {
+  "phase": "exploring",
+  "message": "The detail page has job info in a <div class='vacancy-detail'> but requirements are in free text. I'll use page.textContent() for title/location and llm.extract() for requirements, summary and tags.",
+  "emotion": "focused"
+}
+
+event: thought
+data: {
+  "phase": "testing",
+  "message": "First test run extracted 15 jobs. 14 passed validation, 1 returned _error because it was a 'general info' page, not a job. That's fine — the validate() function catches this.",
+  "emotion": "satisfied"
+}
+```
+
+**Emotion vocabulary**: `curious`, `confident`, `focused`, `confused`, `hopeful`, `satisfied`, `concerned`, `determined`, `surprised`
