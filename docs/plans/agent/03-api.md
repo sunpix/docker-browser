@@ -22,7 +22,7 @@ Start an agent task. Returns immediately with a taskId. The agent runs asynchron
   "session": "research-1",
   "vpn": "nl-ams-wg-003",
   "maxSteps": 15,
-  "model": "claude-sonnet-4-20250514"
+  "model": "gpt-5.2"
 }
 ```
 
@@ -97,7 +97,7 @@ data: {
 }
 
 event: done
-data: {"status":"completed","steps":5,"model":"claude-sonnet-4-20250514"}
+data: {"status":"completed","steps":5,"model":"gpt-5.2"}
 ```
 
 ### Event Schema
@@ -158,7 +158,7 @@ Poll-based status check. Use when SSE is not available.
     { "stepNumber": 4, "tools": ["extract_content"], "duration": 1200 },
     { "stepNumber": 5, "tools": ["done"], "duration": 100 }
   ],
-  "model": "claude-sonnet-4-20250514",
+  "model": "gpt-5.2",
   "createdAt": 1740230400000,
   "completedAt": 1740230415000
 }

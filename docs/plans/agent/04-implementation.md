@@ -8,14 +8,14 @@ Add to `browser/server/package.json`:
 {
   "dependencies": {
     "ai": "^4.x",
-    "@ai-sdk/anthropic": "^1.x",
     "@ai-sdk/openai": "^1.x",
+    "@ai-sdk/anthropic": "^1.x",
     "zod": "^3.x"
   }
 }
 ```
 
-Note: `openai` (the raw SDK) is already installed but we won't use it directly — the Vercel AI SDK's `@ai-sdk/openai` wraps it with a unified interface.
+Note: `openai` (the raw SDK) is already installed but we won't use it directly — the Vercel AI SDK's `@ai-sdk/openai` wraps it with a unified interface. `@ai-sdk/anthropic` is optional (only needed if using Claude models).
 
 ## Environment Variables
 
@@ -24,20 +24,20 @@ Add to `.env`:
 ```bash
 # Agent
 AGENT_ENABLED=true
-AGENT_MODEL=claude-sonnet-4-20250514     # Default LLM for agent reasoning
+AGENT_MODEL=gpt-5.2                       # Default LLM for agent reasoning
 AGENT_MAX_STEPS=25                        # Max iterations per task
 AGENT_TIMEOUT_MS=300000                   # Total task timeout (5 min)
-ANTHROPIC_API_KEY=                        # Required for Claude models
+# ANTHROPIC_API_KEY=                      # Only needed for Claude models
 ```
 
 Add to `docker-compose.yml` browser service environment:
 
 ```yaml
 - AGENT_ENABLED=${AGENT_ENABLED:-true}
-- AGENT_MODEL=${AGENT_MODEL:-}
+- AGENT_MODEL=${AGENT_MODEL:-gpt-5.2}
 - AGENT_MAX_STEPS=${AGENT_MAX_STEPS:-25}
 - AGENT_TIMEOUT_MS=${AGENT_TIMEOUT_MS:-300000}
-- ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+- ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}  # optional
 ```
 
 ## Phase 1: Foundation
@@ -49,10 +49,10 @@ Add agent configuration fields:
 ```typescript
 // Add to Config interface and config object:
 agentEnabled: process.env.AGENT_ENABLED !== 'false',
-agentModel: process.env.AGENT_MODEL || 'claude-sonnet-4-20250514',
+agentModel: process.env.AGENT_MODEL || 'gpt-5.2',
 agentMaxSteps: parseInt(process.env.AGENT_MAX_STEPS || '') || 25,
 agentTimeoutMs: parseInt(process.env.AGENT_TIMEOUT_MS || '') || 300000,
-anthropicApiKey: process.env.ANTHROPIC_API_KEY || undefined,
+anthropicApiKey: process.env.ANTHROPIC_API_KEY || undefined,  // optional, for Claude models
 
 // Add to rateLimits:
 agentRun: { windowMs: 60000, max: 5 },
@@ -146,7 +146,7 @@ export function createAgentTools(ctx: ToolContext) {
 ~200 lines. Core agent loop using Vercel AI SDK.
 
 **Key responsibilities:**
-- Create model instance from config (anthropic/openai)
+- Create model instance from config (openai by default, anthropic optional)
 - Build system prompt
 - Call `generateText({ maxSteps, tools, onStepFinish })`
 - Emit SSE events via EventEmitter
@@ -156,8 +156,8 @@ export function createAgentTools(ctx: ToolContext) {
 **Structure:**
 ```typescript
 import { generateText } from 'ai';
-import { anthropic } from '@ai-sdk/anthropic';
 import { openai } from '@ai-sdk/openai';
+import { anthropic } from '@ai-sdk/anthropic';
 import { EventEmitter } from 'events';
 import { createAgentTools } from './agentTools.js';
 
@@ -212,8 +212,8 @@ export async function runAgentTask(options: {
 }
 
 function resolveModel(modelId: string) {
-  if (modelId.startsWith('claude')) return anthropic(modelId);
-  return openai(modelId);
+  if (modelId.startsWith('claude')) return anthropic(modelId);  // requires ANTHROPIC_API_KEY
+  return openai(modelId);  // default: gpt-5.2
 }
 ```
 

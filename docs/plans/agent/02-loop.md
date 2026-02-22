@@ -13,10 +13,10 @@ Instead of building a custom while-loop with manual message management, we use V
 
 ```typescript
 import { generateText, streamText, tool } from 'ai';
-import { anthropic } from '@ai-sdk/anthropic';
+import { openai } from '@ai-sdk/openai';
 
 const result = await generateText({
-  model: anthropic('claude-sonnet-4-20250514'),
+  model: openai('gpt-5.2'),
   system: SYSTEM_PROMPT,
   prompt: userInstruction,
   tools: agentTools,
@@ -249,17 +249,18 @@ The Vercel AI SDK supports both modes:
 ## Model Configuration
 
 ```typescript
-// Default: Claude Sonnet (best tool-calling accuracy)
+// Default: GPT-5.2 (best tool-calling accuracy, $1.75/$14 per 1M tokens)
+const model = openai('gpt-5.2');
+
+// Alternative: Claude Sonnet
 const model = anthropic('claude-sonnet-4-20250514');
 
-// Alternative: GPT-4o
-const model = openai('gpt-4o');
-
-// Budget: Claude Haiku (cheaper, still good for simple tasks)
+// Budget: GPT-5.2 with Flex tier or Claude Haiku
+const model = openai('gpt-5.2');  // Use Flex tier pricing
 const model = anthropic('claude-haiku-4-5-20251001');
 
 // Configurable via env
-const modelId = config.agentModel || 'claude-sonnet-4-20250514';
+const modelId = config.agentModel || 'gpt-5.2';
 const provider = modelId.startsWith('claude') ? 'anthropic' : 'openai';
 ```
 

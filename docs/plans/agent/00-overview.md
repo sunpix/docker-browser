@@ -52,7 +52,7 @@ SSE stream → client
 
 | Decision | Choice | Why |
 |----------|--------|-----|
-| **Framework** | Vercel AI SDK (`ai` + `@ai-sdk/anthropic` + `@ai-sdk/openai`) | Provider-agnostic, built-in tool loop via `maxSteps`, Zod schemas, TypeScript-native, streaming support |
+| **Framework** | Vercel AI SDK (`ai` + `@ai-sdk/openai` + `@ai-sdk/anthropic`) | Provider-agnostic, built-in tool loop via `maxSteps`, Zod schemas, TypeScript-native, streaming support |
 | **Page representation** | Enriched a11y tree from `snapshotBuilder.ts` | Already built, 80-90% token reduction, includes clickability detection, viewport filtering, ref system |
 | **Element targeting** | Ref IDs (`e1`, `e2`...) resolved via `backendNodeId` → CDP | Unambiguous, compact, already in refMap from snapshots |
 | **Tool execution** | CDP-level (Input.dispatchMouseEvent, DOM.focus) | More reliable than Playwright locators for ref-based targeting |
@@ -114,7 +114,7 @@ browser/server/
     config.ts             # Add agent env vars (ANTHROPIC_API_KEY, AGENT_MODEL, etc.)
     types.ts              # Add AgentTask, AgentStep, AgentEvent types
   index.ts                # Initialize agent store, import agent routes
-  package.json            # Add: ai, @ai-sdk/anthropic, @ai-sdk/openai, zod
+  package.json            # Add: ai, @ai-sdk/openai, @ai-sdk/anthropic (optional), zod
 ```
 
 ## Estimated Scope
