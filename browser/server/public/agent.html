@@ -1,0 +1,1052 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FrontBrowser — Agent</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <style>
+    .spinner { animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+    .pulse-dot { animation: pulse-dot 1.5s ease-in-out infinite; }
+    #step-log::-webkit-scrollbar { width: 6px; }
+    #step-log::-webkit-scrollbar-track { background: transparent; }
+    #step-log::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 3px; }
+    .task-item { transition: background 0.1s; }
+    .task-item:hover { background: #27272a; }
+    .task-item.active { background: #27272a; border-left-color: #7c3aed; }
+    .task-item:not(.active) { border-left-color: transparent; }
+    details > summary { list-style: none; }
+    details > summary::-webkit-details-marker { display: none; }
+    details.step-card > summary { cursor: pointer; }
+    details.step-card > summary .chevron { transition: transform 0.15s; }
+    details.step-card[open] > summary .chevron { transform: rotate(90deg); }
+    .thought-card { border-left: 3px solid; padding-left: 12px; margin-left: 4px; }
+    /* Markdown result styles */
+    .md-result h1, .md-result h2, .md-result h3 { font-weight: 600; margin: 0.75em 0 0.25em; }
+    .md-result h1 { font-size: 1.15em; }
+    .md-result h2 { font-size: 1.05em; }
+    .md-result h3 { font-size: 0.95em; }
+    .md-result p { margin: 0.4em 0; }
+    .md-result ul, .md-result ol { margin: 0.4em 0; padding-left: 1.5em; }
+    .md-result ul { list-style: disc; }
+    .md-result ol { list-style: decimal; }
+    .md-result li { margin: 0.15em 0; }
+    .md-result code { background: rgba(63,63,70,0.5); padding: 0.1em 0.35em; border-radius: 3px; font-size: 0.9em; }
+    .md-result pre { background: rgba(24,24,27,0.8); padding: 0.75em; border-radius: 6px; overflow-x: auto; margin: 0.5em 0; }
+    .md-result pre code { background: none; padding: 0; }
+    .md-result a { color: #a78bfa; text-decoration: underline; }
+    .md-result blockquote { border-left: 2px solid #3f3f46; padding-left: 0.75em; color: #a1a1aa; margin: 0.4em 0; }
+    .md-result table { border-collapse: collapse; margin: 0.5em 0; width: 100%; }
+    .md-result th, .md-result td { border: 1px solid #3f3f46; padding: 0.3em 0.6em; text-align: left; }
+    .md-result th { background: rgba(63,63,70,0.3); font-weight: 600; }
+    /* Sidebar resize handle */
+    .splitter-sidebar {
+      width: 5px;
+      cursor: col-resize;
+      background: transparent;
+      transition: background 0.15s;
+      flex-shrink: 0;
+    }
+    .splitter-sidebar:hover, .splitter-sidebar.active { background: #3f3f46; }
+    body.dragging-col { cursor: col-resize; user-select: none; }
+    /* Result area splitter */
+    .splitter-result {
+      height: 5px;
+      cursor: row-resize;
+      background: transparent;
+      transition: background 0.15s;
+      flex-shrink: 0;
+    }
+    .splitter-result:hover, .splitter-result.active { background: #3f3f46; }
+    body.dragging-row { cursor: row-resize; user-select: none; }
+  </style>
+</head>
+<body class="bg-zinc-950 text-zinc-100 font-sans antialiased h-screen overflow-hidden">
+
+  <!-- Login screen -->
+  <div id="login-screen" class="hidden flex items-center justify-center h-screen">
+    <div class="w-full max-w-sm px-6">
+      <div class="text-center mb-8">
+        <h1 class="text-lg font-semibold tracking-tight">FrontBrowser <span class="text-zinc-500 font-normal">Agent</span></h1>
+        <p class="text-sm text-zinc-500 mt-1">Enter your API key to continue</p>
+      </div>
+      <div class="space-y-3">
+        <input id="api-key-input" type="password" placeholder="API key"
+          class="w-full bg-zinc-900 border border-zinc-800 text-zinc-200 text-sm rounded-lg px-4 py-2.5 focus:outline-none focus:ring-1 focus:ring-zinc-600"
+          onkeydown="if(event.key==='Enter') submitApiKey()">
+        <button onclick="submitApiKey()" class="w-full bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium py-2.5 rounded-lg transition-colors">
+          Sign in
+        </button>
+        <p id="login-error" class="text-red-400 text-xs text-center hidden">Invalid API key</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- App -->
+  <div id="app" class="hidden flex flex-col h-full">
+
+  <!-- Header -->
+  <header class="h-10 flex-shrink-0 border-b border-zinc-800 bg-zinc-900 flex items-center justify-between px-4">
+    <div class="flex items-center gap-3">
+      <span class="text-sm font-semibold tracking-tight">FrontBrowser <span class="text-violet-400 font-normal">Agent</span></span>
+    </div>
+    <div class="flex items-center gap-3 text-xs">
+      <span id="user-label" class="text-zinc-500 truncate max-w-[150px]"></span>
+      <a href="/" class="text-zinc-500 hover:text-zinc-300 transition-colors" title="Dashboard">Dashboard</a>
+      <button onclick="logout()" class="text-zinc-500 hover:text-red-400 transition-colors" title="Sign out">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main layout -->
+  <main class="flex-1 flex flex-row min-h-0 overflow-hidden">
+
+    <!-- Task history sidebar -->
+    <div id="sidebar" class="flex-shrink-0 border-r border-zinc-800 bg-zinc-900/50 flex flex-col overflow-hidden" style="width: 280px; min-width: 140px;">
+      <div class="flex-shrink-0 px-3 py-2 border-b border-zinc-800 flex items-center justify-between">
+        <span class="text-xs font-medium text-zinc-400 uppercase tracking-wider">Task History</span>
+        <button onclick="newTask()" class="text-zinc-500 hover:text-violet-400 transition-colors" title="New task">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+        </button>
+      </div>
+      <div id="task-list" class="flex-1 overflow-y-auto">
+        <div class="px-3 py-4 text-xs text-zinc-600 text-center">No tasks yet</div>
+      </div>
+    </div>
+
+    <!-- Sidebar resize handle -->
+    <div id="sidebar-splitter" class="splitter-sidebar"></div>
+
+    <!-- Main content -->
+    <div class="flex-1 flex flex-col min-h-0 overflow-hidden">
+
+      <!-- Prompt area -->
+      <div class="flex-shrink-0 border-b border-zinc-800 bg-zinc-900/50 p-4">
+        <div class="flex gap-2">
+          <textarea id="instruction-input" rows="3" placeholder="Enter your instruction... (Ctrl+Enter to run)"
+            class="flex-1 bg-zinc-950 border border-zinc-800 text-zinc-200 text-sm rounded-lg px-3 py-2 focus:outline-none focus:ring-1 focus:ring-violet-600 focus:border-violet-600 resize-none"
+            onkeydown="if(event.key==='Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); startAgent(); }"></textarea>
+          <div class="flex flex-col gap-2">
+            <button id="run-btn" onclick="startAgent()" class="bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors whitespace-nowrap">
+              Run Agent
+            </button>
+            <button id="abort-btn" onclick="abortAgent()" class="hidden bg-red-600 hover:bg-red-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors whitespace-nowrap">
+              Abort
+            </button>
+          </div>
+        </div>
+        <div class="flex items-center gap-4 mt-2 text-xs">
+          <label class="flex items-center gap-1.5 text-zinc-400">
+            Session
+            <input id="session-input" type="text" value="default" class="bg-zinc-950 border border-zinc-800 text-zinc-200 rounded px-2 py-0.5 w-24 focus:outline-none focus:border-zinc-600" spellcheck="false">
+          </label>
+          <label class="flex items-center gap-1.5 text-zinc-400">
+            Model
+            <select id="model-select" class="bg-zinc-950 border border-zinc-800 text-zinc-200 rounded px-2 py-0.5 focus:outline-none focus:border-zinc-600">
+              <option value="gpt-5-nano">gpt-5-nano ($0.05 / $0.40)</option>
+              <option value="gpt-4o-mini">gpt-4o-mini ($0.15 / $0.60)</option>
+              <option value="o4-mini">o4-mini ($1.10 / $4.40)</option>
+              <option value="gpt-5">gpt-5 ($1.25 / $10)</option>
+              <option value="gpt-5.2" selected>gpt-5.2 ($1.75 / $14)</option>
+              <option value="gpt-4o">gpt-4o ($2.50 / $10)</option>
+              <option value="claude-haiku-4-5-20251001">claude-haiku-4.5 ($1 / $5)</option>
+              <option value="claude-sonnet-4-20250514">claude-sonnet-4 ($3 / $15)</option>
+            </select>
+          </label>
+          <label class="flex items-center gap-1.5 text-zinc-400">
+            Max steps
+            <input id="max-steps-input" type="number" value="25" min="1" max="70" class="bg-zinc-950 border border-zinc-800 text-zinc-200 rounded px-2 py-0.5 w-14 focus:outline-none focus:border-zinc-600">
+          </label>
+        </div>
+      </div>
+
+      <!-- Status bar -->
+      <div id="status-bar" class="hidden flex-shrink-0 px-4 py-2 border-b border-zinc-800 flex items-center gap-2 text-xs">
+        <span id="status-icon"></span>
+        <span id="status-text" class="text-zinc-400"></span>
+      </div>
+
+      <!-- Step log -->
+      <div id="step-log" class="flex-1 overflow-y-auto p-4 space-y-3">
+        <div id="empty-state" class="flex items-center justify-center h-full">
+          <div class="text-center text-zinc-600">
+            <svg class="w-12 h-12 mx-auto mb-3 text-zinc-700" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9.75 3.104v5.714a2.25 2.25 0 01-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 014.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0112 15a9.065 9.065 0 00-6.23.693L5 14.5m14.8.8l1.402 1.402c1.232 1.232.65 3.318-1.067 3.611A48.309 48.309 0 0112 21c-2.773 0-5.491-.235-8.135-.687-1.718-.293-2.3-2.379-1.067-3.61L5 14.5"/></svg>
+            <div class="text-sm">Enter an instruction and click Run Agent</div>
+            <div class="text-xs text-zinc-700 mt-1">The agent will control the browser autonomously</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- New steps indicator -->
+      <button id="scroll-btn" onclick="scrollToBottom(true)" class="hidden fixed bottom-4 right-4 bg-violet-600 hover:bg-violet-500 text-white text-xs font-medium px-3 py-1.5 rounded-full shadow-lg transition-colors z-10">
+        &#8595; New steps
+      </button>
+
+      <!-- Result area splitter -->
+      <div id="result-splitter" class="splitter-result hidden"></div>
+
+      <!-- Result area (resizable) -->
+      <div id="result-area" class="hidden flex-shrink-0 overflow-y-auto" style="height: 200px; min-height: 60px;">
+        <!-- Result box -->
+        <div id="result-box" class="hidden border-t border-emerald-800/50 bg-emerald-950/30 p-4">
+          <div class="flex items-start gap-2">
+            <span class="text-emerald-400 flex-shrink-0 mt-0.5">&#10003;</span>
+            <div class="min-w-0 flex-1">
+              <div class="text-xs font-medium text-emerald-400 mb-1">Result</div>
+              <div id="result-text" class="text-sm text-zinc-200 md-result"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Error box -->
+        <div id="error-box" class="hidden border-t border-red-800/50 bg-red-950/30 p-4">
+          <div class="flex items-start gap-2">
+            <span class="text-red-400 flex-shrink-0 mt-0.5">&#10007;</span>
+            <div>
+              <div class="text-xs font-medium text-red-400 mb-1">Error</div>
+              <pre id="error-text" class="text-sm text-zinc-200 whitespace-pre-wrap break-words"></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /main content -->
+  </main>
+  </div><!-- /app -->
+
+  <script>
+    // --- Auth ---
+    let API_KEY = new URLSearchParams(location.search).get('apiKey') || sessionStorage.getItem('fb-api-key') || '';
+    let authHeader = API_KEY ? { 'X-API-Key': API_KEY } : {};
+
+    function setApiKey(key) {
+      API_KEY = key;
+      authHeader = { 'X-API-Key': key };
+      sessionStorage.setItem('fb-api-key', key);
+    }
+
+    async function submitApiKey() {
+      const input = document.getElementById('api-key-input');
+      const key = input.value.trim();
+      if (!key) return;
+      try {
+        const res = await fetch('/sessions', { headers: { 'X-API-Key': key } });
+        if (!res.ok) throw new Error();
+        setApiKey(key);
+        document.getElementById('login-screen').classList.add('hidden');
+        initApp();
+      } catch {
+        document.getElementById('login-error').classList.remove('hidden');
+        input.select();
+      }
+    }
+
+    function logout() {
+      sessionStorage.removeItem('fb-api-key');
+      API_KEY = ''; authHeader = {};
+      if (historyInterval) clearInterval(historyInterval);
+      if (eventSource) { eventSource.close(); eventSource = null; }
+      document.getElementById('app').classList.add('hidden');
+      document.getElementById('login-screen').classList.remove('hidden');
+      document.getElementById('api-key-input').value = '';
+      document.getElementById('user-label').textContent = '';
+    }
+
+    // --- State ---
+    let currentTaskId = null;
+    let eventSource = null;
+    let running = false;
+    let userScrolledUp = false;
+    let historyInterval = null;
+    let taskHistory = [];
+    let runningTotalCost = 0;
+
+    // --- Emotion config ---
+    const EMOTIONS = {
+      curious:    { emoji: '\uD83E\uDDD0', color: 'text-sky-400',     bg: 'bg-sky-400/10',     border: 'border-l-sky-400' },
+      confident:  { emoji: '\uD83D\uDE0E', color: 'text-emerald-400', bg: 'bg-emerald-400/10', border: 'border-l-emerald-400' },
+      focused:    { emoji: '\uD83C\uDFAF', color: 'text-violet-400',  bg: 'bg-violet-400/10',  border: 'border-l-violet-400' },
+      confused:   { emoji: '\uD83E\uDD14', color: 'text-amber-400',   bg: 'bg-amber-400/10',   border: 'border-l-amber-400' },
+      hopeful:    { emoji: '\uD83E\uDD1E', color: 'text-teal-400',    bg: 'bg-teal-400/10',    border: 'border-l-teal-400' },
+      satisfied:  { emoji: '\u2705',       color: 'text-green-400',   bg: 'bg-green-400/10',   border: 'border-l-green-400' },
+      concerned:  { emoji: '\u26A0\uFE0F', color: 'text-orange-400',  bg: 'bg-orange-400/10',  border: 'border-l-orange-400' },
+      determined: { emoji: '\uD83D\uDCAA', color: 'text-rose-400',    bg: 'bg-rose-400/10',    border: 'border-l-rose-400' },
+      surprised:  { emoji: '\uD83D\uDE32', color: 'text-pink-400',    bg: 'bg-pink-400/10',    border: 'border-l-pink-400' },
+    };
+
+    // --- Helpers ---
+    function esc(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function timeAgo(ts) {
+      if (!ts) return '';
+      const secs = Math.floor((Date.now() - ts) / 1000);
+      if (secs < 60) return 'just now';
+      if (secs < 3600) return Math.floor(secs / 60) + 'm ago';
+      if (secs < 86400) return Math.floor(secs / 3600) + 'h ago';
+      return Math.floor(secs / 86400) + 'd ago';
+    }
+
+    function truncate(s, max) {
+      if (!s) return '';
+      return s.length > max ? s.slice(0, max) + '...' : s;
+    }
+
+    function formatCost(cost) {
+      if (!cost || cost === 0) return '';
+      if (cost < 0.01) return '$' + cost.toFixed(4);
+      return '$' + cost.toFixed(2);
+    }
+
+    function formatTokens(usage) {
+      if (!usage) return '';
+      const parts = [];
+      if (usage.cacheReadTokens > 0) {
+        const uncached = usage.inputTokens - usage.cacheReadTokens;
+        parts.push(uncached.toLocaleString() + '+' + usage.cacheReadTokens.toLocaleString() + ' cached in');
+      } else {
+        parts.push(usage.inputTokens.toLocaleString() + ' in');
+      }
+      parts.push(usage.outputTokens.toLocaleString() + ' out');
+      return parts.join(' / ');
+    }
+
+    // --- Tool description helper ---
+    function toolDescription(tool) {
+      if (!tool) return '';
+      const a = tool.args || {};
+      switch (tool.name) {
+        case 'navigate': {
+          try {
+            const u = new URL(a.url || '');
+            const path = u.pathname === '/' ? '' : u.pathname;
+            return truncate(u.hostname + path, 40);
+          } catch { return truncate(a.url || '', 40); }
+        }
+        case 'click':
+          return a.ref || '';
+        case 'type': {
+          let desc = (a.ref || '');
+          if (a.text) desc += ' "' + truncate(a.text, 20) + '"';
+          if (a.submit) desc += ' +Enter';
+          return desc;
+        }
+        case 'select_option':
+          return (a.ref || '') + ' = "' + truncate(a.value || '', 20) + '"';
+        case 'press_key':
+          return a.key || '';
+        case 'scroll':
+          return a.direction || '';
+        case 'wait':
+          return (a.ms || a.milliseconds || '') + 'ms';
+        case 'extract_content':
+          return (a.format || 'markdown') + (a.scope ? '/' + a.scope : '');
+        case 'snapshot':
+          return a.type || '';
+        case 'done':
+          return truncate(a.result || '', 40);
+        default:
+          return '';
+      }
+    }
+
+    // --- Running state ---
+    function setRunning(isRunning) {
+      running = isRunning;
+      const runBtn = document.getElementById('run-btn');
+      const abortBtn = document.getElementById('abort-btn');
+      const input = document.getElementById('instruction-input');
+
+      if (isRunning) {
+        runBtn.disabled = true;
+        runBtn.innerHTML = '<svg class="spinner inline w-4 h-4 mr-1" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>Running...';
+        runBtn.className = 'bg-zinc-700 text-zinc-400 text-sm font-medium px-4 py-2 rounded-lg cursor-wait whitespace-nowrap';
+        abortBtn.classList.remove('hidden');
+        input.disabled = true;
+        input.classList.add('opacity-50');
+      } else {
+        runBtn.disabled = false;
+        runBtn.textContent = 'Run Agent';
+        runBtn.className = 'bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors whitespace-nowrap';
+        abortBtn.classList.add('hidden');
+        input.disabled = false;
+        input.classList.remove('opacity-50');
+      }
+    }
+
+    function showStatus(icon, text, color) {
+      const bar = document.getElementById('status-bar');
+      bar.classList.remove('hidden');
+      document.getElementById('status-icon').innerHTML = icon;
+      const textEl = document.getElementById('status-text');
+      textEl.textContent = text;
+      textEl.className = 'text-xs ' + (color || 'text-zinc-400');
+    }
+
+    function hideStatus() {
+      document.getElementById('status-bar').classList.add('hidden');
+    }
+
+    // --- Step log ---
+    function clearStepLog() {
+      const log = document.getElementById('step-log');
+      log.innerHTML = '';
+      document.getElementById('result-box').classList.add('hidden');
+      document.getElementById('error-box').classList.add('hidden');
+      document.getElementById('result-area').classList.add('hidden');
+      document.getElementById('result-splitter').classList.add('hidden');
+      document.getElementById('scroll-btn').classList.add('hidden');
+      userScrolledUp = false;
+      runningTotalCost = 0;
+    }
+
+    function renderStep(data) {
+      // Remove empty state if present
+      const empty = document.getElementById('empty-state');
+      if (empty) empty.remove();
+
+      const stepLog = document.getElementById('step-log');
+
+      // Detect think-only step
+      const isThought = data.isThought || (data.tools && data.tools.length === 1 && data.tools[0].name === 'think');
+
+      if (isThought) {
+        // --- Thought card ---
+        const thinkTool = data.tools && data.tools[0];
+        const message = thinkTool?.args?.message || '';
+        const emotion = thinkTool?.args?.emotion || 'focused';
+        const emo = EMOTIONS[emotion] || EMOTIONS.focused;
+
+        const card = document.createElement('div');
+        card.className = 'thought-card ' + emo.border + ' ' + emo.bg + ' rounded-r-lg py-2 pr-3';
+
+        const costLabel = data.usage ? formatCost(data.usage.cost) : '';
+        const tokenLabel = formatTokens(data.usage);
+        card.innerHTML = '<div class="flex items-center gap-2 mb-1">'
+          + '<span class="text-base leading-none">' + emo.emoji + '</span>'
+          + '<span class="' + emo.color + ' text-xs font-medium px-1.5 py-0.5 rounded ' + emo.bg + '">' + esc(emotion) + '</span>'
+          + '<span class="ml-auto flex items-center gap-2">'
+          + (tokenLabel ? '<span class="text-xs text-zinc-600">' + tokenLabel + '</span>' : '')
+          + (costLabel ? '<span class="text-xs text-zinc-600">' + costLabel + '</span>' : '')
+          + '</span>'
+          + '</div>'
+          + '<div class="text-zinc-300 text-sm">' + esc(message) + '</div>';
+
+        stepLog.appendChild(card);
+        autoScroll();
+        return;
+      }
+
+      // --- Regular step card (collapsible, collapsed by default) ---
+      const card = document.createElement('details');
+      card.className = 'step-card bg-zinc-900 border border-zinc-800 rounded-lg';
+
+      // Filter out think from tools in mixed steps
+      const visibleTools = (data.tools || []).filter(t => t.name !== 'think');
+      const visibleResults = (data.results || []).filter(r => r.name !== 'think');
+
+      // Summary: step number + tool badges + tokens + cost (always visible)
+      const stepCostLabel = data.usage ? formatCost(data.usage.cost) : '';
+      const stepTokenLabel = formatTokens(data.usage);
+      let summaryHtml = '<summary class="flex items-center gap-2 p-3">';
+      summaryHtml += '<span class="chevron text-zinc-500 text-xs flex-shrink-0">&#9654;</span>';
+      summaryHtml += '<span class="bg-violet-600/20 text-violet-400 text-xs font-medium px-2 py-0.5 rounded">Step ' + data.stepNumber + '</span>';
+      for (const t of visibleTools) {
+        const desc = toolDescription(t);
+        summaryHtml += '<span class="bg-zinc-800 text-zinc-300 text-xs px-1.5 py-0.5 rounded font-mono">' + esc(t.name) + '</span>';
+        if (desc) summaryHtml += '<span class="text-zinc-500 text-xs truncate max-w-[200px]">' + esc(desc) + '</span>';
+      }
+      // Brief result indicator in summary
+      if (visibleResults.length > 0) {
+        const allOk = visibleResults.every(r => r.success);
+        summaryHtml += '<span class="text-xs ' + (allOk ? 'text-emerald-400/60' : 'text-red-400/60') + '">' + (allOk ? '&#10003;' : '&#10007;') + '</span>';
+      }
+      summaryHtml += '<span class="ml-auto flex items-center gap-2">';
+      if (stepTokenLabel) {
+        summaryHtml += '<span class="text-xs text-zinc-600">' + stepTokenLabel + '</span>';
+      }
+      if (stepCostLabel) {
+        summaryHtml += '<span class="text-xs text-zinc-600">' + stepCostLabel + '</span>';
+      }
+      summaryHtml += '</span>';
+      summaryHtml += '</summary>';
+
+      // Body: thinking + tool calls + results
+      let bodyHtml = '<div class="px-3 pb-3 pt-0 ml-5 border-t border-zinc-800/50">';
+
+      // Thinking (text from model before tool calls)
+      if (data.thinking) {
+        bodyHtml += '<div class="text-zinc-400 text-xs italic mt-2 mb-2">' + esc(data.thinking) + '</div>';
+      }
+
+      // Tool calls
+      for (const t of visibleTools) {
+        const argsStr = JSON.stringify(t.args || {});
+        const shortArgs = argsStr.length > 80 ? argsStr.slice(0, 80) + '...' : argsStr;
+        bodyHtml += '<div class="mb-1 mt-1">';
+        if (argsStr.length > 80) {
+          bodyHtml += '<details class="group">';
+          bodyHtml += '<summary class="text-blue-400 text-xs font-mono cursor-pointer hover:text-blue-300">' + esc(t.name) + '(' + esc(shortArgs) + ')</summary>';
+          bodyHtml += '<pre class="text-blue-400/70 text-xs font-mono mt-1 ml-4 whitespace-pre-wrap break-all">' + esc(argsStr) + '</pre>';
+          bodyHtml += '</details>';
+        } else {
+          bodyHtml += '<div class="text-blue-400 text-xs font-mono">' + esc(t.name) + '(' + esc(argsStr) + ')</div>';
+        }
+        bodyHtml += '</div>';
+      }
+
+      // Results
+      for (const r of visibleResults) {
+        const icon = r.success ? '<span class="text-emerald-400">&#10003;</span>' : '<span class="text-red-400">&#10007;</span>';
+        const color = r.success ? 'text-emerald-400/80' : 'text-red-400/80';
+        bodyHtml += '<div class="' + color + ' text-xs mt-1">' + icon + ' ' + esc(truncate(r.summary, 200)) + '</div>';
+      }
+
+      bodyHtml += '</div>';
+
+      card.innerHTML = summaryHtml + bodyHtml;
+      stepLog.appendChild(card);
+      autoScroll();
+    }
+
+    function showSummaryCard(task, costStr) {
+      const stepLog = document.getElementById('step-log');
+      const empty = document.getElementById('empty-state');
+      if (empty) empty.remove();
+      const card = document.createElement('div');
+      card.className = 'bg-zinc-900 border border-zinc-800 rounded-lg p-3 text-xs text-zinc-400';
+      card.innerHTML = '<span class="text-zinc-300">' + esc(task.instruction) + '</span>'
+        + '<div class="mt-2">'
+        + 'Model: <span class="text-zinc-300">' + esc(task.model) + '</span>'
+        + ' &middot; Steps: <span class="text-zinc-300">' + task.stepCount + '</span>'
+        + ' &middot; Session: <span class="text-zinc-300">' + esc(task.sessionId) + '</span>'
+        + (costStr ? ' &middot; Cost: <span class="text-zinc-300">' + costStr + '</span>' : '')
+        + (task.completedAt ? ' &middot; ' + timeAgo(task.completedAt) : '')
+        + '</div>';
+      stepLog.appendChild(card);
+    }
+
+    function showResult(text) {
+      const box = document.getElementById('result-box');
+      const el = document.getElementById('result-text');
+      try {
+        el.innerHTML = marked.parse(text);
+      } catch {
+        el.textContent = text;
+      }
+      box.classList.remove('hidden');
+      document.getElementById('result-area').classList.remove('hidden');
+      document.getElementById('result-splitter').classList.remove('hidden');
+    }
+
+    function showError(msg) {
+      const box = document.getElementById('error-box');
+      document.getElementById('error-text').textContent = msg;
+      box.classList.remove('hidden');
+      document.getElementById('result-area').classList.remove('hidden');
+      document.getElementById('result-splitter').classList.remove('hidden');
+    }
+
+    // --- Auto-scroll ---
+    function autoScroll() {
+      if (userScrolledUp) {
+        document.getElementById('scroll-btn').classList.remove('hidden');
+        return;
+      }
+      scrollToBottom(false);
+    }
+
+    function scrollToBottom(force) {
+      if (force) {
+        userScrolledUp = false;
+        document.getElementById('scroll-btn').classList.add('hidden');
+      }
+      const log = document.getElementById('step-log');
+      log.scrollTop = log.scrollHeight;
+    }
+
+    document.getElementById('step-log').addEventListener('scroll', function() {
+      const el = this;
+      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+      if (atBottom) {
+        userScrolledUp = false;
+        document.getElementById('scroll-btn').classList.add('hidden');
+      } else if (running) {
+        userScrolledUp = true;
+      }
+    });
+
+    // --- Agent control ---
+    async function startAgent() {
+      const input = document.getElementById('instruction-input');
+      const instruction = input.value.trim();
+      if (!instruction || running) return;
+
+      const session = document.getElementById('session-input').value.trim() || 'default';
+      const model = document.getElementById('model-select').value;
+      const maxSteps = Math.min(parseInt(document.getElementById('max-steps-input').value) || 25, 70);
+
+      clearStepLog();
+      hideStatus();
+      setRunning(true);
+      showStatus(
+        '<svg class="spinner w-3.5 h-3.5 text-violet-400" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>',
+        'Starting agent...',
+        'text-violet-400'
+      );
+
+      try {
+        const res = await fetch('/agent/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeader },
+          body: JSON.stringify({ instruction, session, model, maxSteps }),
+        });
+
+        if (res.status === 429) {
+          const data = await res.json().catch(() => ({}));
+          showError('Rate limited. ' + (data.error || 'Please wait before trying again.'));
+          setRunning(false);
+          hideStatus();
+          return;
+        }
+
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          showError(data.error || 'Failed to start agent');
+          setRunning(false);
+          hideStatus();
+          return;
+        }
+
+        const data = await res.json();
+        currentTaskId = data.taskId;
+        localStorage.setItem('fb-agent-task', currentTaskId);
+        connectStream(currentTaskId);
+        loadHistory();
+      } catch (err) {
+        showError('Request failed: ' + err.message);
+        setRunning(false);
+        hideStatus();
+      }
+    }
+
+    function connectStream(taskId) {
+      if (eventSource) { eventSource.close(); eventSource = null; }
+
+      const url = '/agent/stream/' + taskId + '?apiKey=' + encodeURIComponent(API_KEY);
+      eventSource = new EventSource(url);
+
+      eventSource.addEventListener('started', (e) => {
+        showStatus(
+          '<svg class="spinner w-3.5 h-3.5 text-violet-400" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>',
+          'Agent running...',
+          'text-violet-400'
+        );
+      });
+
+      eventSource.addEventListener('action', (e) => {
+        try {
+          const data = JSON.parse(e.data);
+          renderStep(data);
+
+          // Track running total
+          if (data.usage) runningTotalCost = data.usage.totalCost;
+          const costStr = formatCost(runningTotalCost);
+          const costSuffix = costStr ? ' — ' + costStr : '';
+
+          // Update status bar — think steps show emotion, regular steps show spinner
+          const isThought = data.isThought || (data.tools && data.tools.length === 1 && data.tools[0].name === 'think');
+          if (isThought) {
+            const emotion = data.tools?.[0]?.args?.emotion || 'focused';
+            const emo = EMOTIONS[emotion] || EMOTIONS.focused;
+            const msg = truncate(data.tools?.[0]?.args?.message || '', 60);
+            showStatus(
+              '<span class="text-base leading-none">' + emo.emoji + '</span>',
+              'Thinking... ' + msg + costSuffix,
+              emo.color
+            );
+          } else {
+            showStatus(
+              '<svg class="spinner w-3.5 h-3.5 text-violet-400" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>',
+              'Step ' + data.stepNumber + (data.tools?.[0] ? ' — ' + data.tools[0].name : '') + costSuffix,
+              'text-violet-400'
+            );
+          }
+        } catch {}
+      });
+
+      eventSource.addEventListener('result', (e) => {
+        try {
+          const data = JSON.parse(e.data);
+          if (data.result) showResult(data.result);
+        } catch {}
+      });
+
+      eventSource.addEventListener('error', (e) => {
+        // SSE spec: if e.data exists, it's an app-level error
+        if (e.data) {
+          try {
+            const data = JSON.parse(e.data);
+            if (data.message) showError(data.message);
+          } catch {}
+        }
+      });
+
+      eventSource.addEventListener('done', (e) => {
+        try {
+          const data = JSON.parse(e.data);
+          const status = data.status || 'completed';
+          const steps = data.steps || 0;
+          const costStr = formatCost(data.totalCost);
+          const costSuffix = costStr ? ' — ' + costStr : '';
+
+          if (status === 'completed') {
+            showStatus(
+              '<span class="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span>',
+              'Completed in ' + steps + ' step' + (steps !== 1 ? 's' : '') + ' (' + data.model + ')' + costSuffix,
+              'text-emerald-400'
+            );
+          } else if (status === 'aborted') {
+            showStatus(
+              '<span class="w-2 h-2 rounded-full bg-zinc-500 inline-block"></span>',
+              'Aborted at step ' + steps + costSuffix,
+              'text-zinc-400'
+            );
+          } else {
+            showStatus(
+              '<span class="w-2 h-2 rounded-full bg-red-500 inline-block"></span>',
+              'Failed at step ' + steps + (data.error ? ': ' + data.error : '') + costSuffix,
+              'text-red-400'
+            );
+            if (data.error) showError(data.error);
+          }
+        } catch {}
+
+        setRunning(false);
+        if (eventSource) { eventSource.close(); eventSource = null; }
+        loadHistory();
+      });
+
+      // EventSource built-in error (connection lost)
+      eventSource.onerror = () => {
+        // EventSource auto-reconnects; only clean up if closed
+        if (eventSource && eventSource.readyState === EventSource.CLOSED) {
+          setRunning(false);
+          eventSource = null;
+        }
+      };
+    }
+
+    async function abortAgent() {
+      if (!currentTaskId) return;
+      try {
+        await fetch('/agent/abort/' + currentTaskId, {
+          method: 'POST',
+          headers: authHeader,
+        });
+      } catch {}
+      // Stream will receive the 'done' event with status 'aborted'
+    }
+
+    // --- View task (from history) ---
+    async function viewTask(taskId) {
+      currentTaskId = taskId;
+      localStorage.setItem('fb-agent-task', taskId);
+      renderHistory();
+
+      // Close any existing stream
+      if (eventSource) { eventSource.close(); eventSource = null; }
+
+      clearStepLog();
+      hideStatus();
+
+      try {
+        const res = await fetch('/agent/status/' + taskId, { headers: authHeader });
+        if (!res.ok) {
+          showError('Failed to load task');
+          return;
+        }
+        const task = await res.json();
+
+        // Set instruction in textarea
+        document.getElementById('instruction-input').value = task.instruction || '';
+
+        if (task.status === 'running') {
+          // Reconnect to live stream
+          setRunning(true);
+          showStatus(
+            '<svg class="spinner w-3.5 h-3.5 text-violet-400" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>',
+            'Reconnecting to running task...',
+            'text-violet-400'
+          );
+          connectStream(taskId);
+        } else {
+          // Static view
+          setRunning(false);
+          const costStr = formatCost(task.totalCost);
+          const costSuffix = costStr ? ' — ' + costStr : '';
+
+          if (task.status === 'completed') {
+            showStatus(
+              '<span class="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span>',
+              'Completed in ' + task.stepCount + ' step' + (task.stepCount !== 1 ? 's' : '') + ' (' + task.model + ')' + costSuffix,
+              'text-emerald-400'
+            );
+            if (task.result) showResult(task.result);
+          } else if (task.status === 'aborted') {
+            showStatus(
+              '<span class="w-2 h-2 rounded-full bg-zinc-500 inline-block"></span>',
+              'Aborted at step ' + task.stepCount + costSuffix,
+              'text-zinc-400'
+            );
+          } else {
+            showStatus(
+              '<span class="w-2 h-2 rounded-full bg-red-500 inline-block"></span>',
+              'Failed' + (task.error ? ': ' + task.error : '') + costSuffix,
+              'text-red-400'
+            );
+            if (task.error) showError(task.error);
+          }
+
+          // Try to load persisted steps for replay
+          try {
+            const stepsRes = await fetch('/agent/steps/' + taskId, { headers: authHeader });
+            if (stepsRes.ok) {
+              const stepsData = await stepsRes.json();
+              if (stepsData.steps && stepsData.steps.length > 0) {
+                for (const step of stepsData.steps) {
+                  renderStep(step);
+                }
+              } else {
+                showSummaryCard(task, costStr);
+              }
+            } else {
+              showSummaryCard(task, costStr);
+            }
+          } catch {
+            showSummaryCard(task, costStr);
+          }
+        }
+      } catch (err) {
+        showError('Failed to load task: ' + err.message);
+      }
+    }
+
+    function newTask() {
+      currentTaskId = null;
+      localStorage.removeItem('fb-agent-task');
+      if (eventSource) { eventSource.close(); eventSource = null; }
+      setRunning(false);
+      clearStepLog();
+      hideStatus();
+
+      // Reset to empty state
+      const stepLog = document.getElementById('step-log');
+      stepLog.innerHTML = '<div id="empty-state" class="flex items-center justify-center h-full">'
+        + '<div class="text-center text-zinc-600">'
+        + '<svg class="w-12 h-12 mx-auto mb-3 text-zinc-700" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9.75 3.104v5.714a2.25 2.25 0 01-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 014.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0112 15a9.065 9.065 0 00-6.23.693L5 14.5m14.8.8l1.402 1.402c1.232 1.232.65 3.318-1.067 3.611A48.309 48.309 0 0112 21c-2.773 0-5.491-.235-8.135-.687-1.718-.293-2.3-2.379-1.067-3.61L5 14.5"/></svg>'
+        + '<div class="text-sm">Enter an instruction and click Run Agent</div>'
+        + '<div class="text-xs text-zinc-700 mt-1">The agent will control the browser autonomously</div>'
+        + '</div></div>';
+
+      document.getElementById('instruction-input').value = '';
+      document.getElementById('instruction-input').focus();
+      renderHistory();
+    }
+
+    // --- Task history ---
+    async function loadHistory() {
+      try {
+        const res = await fetch('/agent/tasks?limit=30', { headers: authHeader });
+        if (!res.ok) return;
+        const data = await res.json();
+        taskHistory = data.tasks || [];
+        renderHistory();
+      } catch {}
+    }
+
+    function renderHistory() {
+      const container = document.getElementById('task-list');
+      if (taskHistory.length === 0) {
+        container.innerHTML = '<div class="px-3 py-4 text-xs text-zinc-600 text-center">No tasks yet</div>';
+        return;
+      }
+
+      container.innerHTML = '';
+      for (const t of taskHistory) {
+        const isActive = currentTaskId === t.taskId;
+        const item = document.createElement('div');
+        item.className = 'task-item border-l-2 px-3 py-2 cursor-pointer' + (isActive ? ' active' : '');
+        item.addEventListener('click', () => viewTask(t.taskId));
+
+        // Status dot
+        let dotHtml;
+        if (t.status === 'running') {
+          dotHtml = '<span class="w-1.5 h-1.5 rounded-full bg-amber-500 pulse-dot flex-shrink-0"></span>';
+        } else if (t.status === 'completed') {
+          dotHtml = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500 flex-shrink-0"></span>';
+        } else if (t.status === 'failed') {
+          dotHtml = '<span class="w-1.5 h-1.5 rounded-full bg-red-500 flex-shrink-0"></span>';
+        } else {
+          dotHtml = '<span class="w-1.5 h-1.5 rounded-full bg-zinc-500 flex-shrink-0"></span>';
+        }
+
+        const taskCost = formatCost(t.totalCost);
+        item.innerHTML = '<div class="text-xs text-zinc-300 truncate mb-0.5">' + esc(truncate(t.instruction, 60)) + '</div>'
+          + '<div class="flex items-center gap-1.5 text-xs text-zinc-500">'
+          + dotHtml
+          + '<span>' + t.status + '</span>'
+          + '<span>&middot;</span>'
+          + '<span>' + t.steps + ' step' + (t.steps !== 1 ? 's' : '') + '</span>'
+          + (taskCost ? '<span>&middot;</span><span>' + taskCost + '</span>' : '')
+          + '<span>&middot;</span>'
+          + '<span>' + timeAgo(t.createdAt) + '</span>'
+          + '</div>';
+
+        container.appendChild(item);
+      }
+    }
+
+    // --- Resume on reload ---
+    async function checkResume() {
+      const savedTaskId = localStorage.getItem('fb-agent-task');
+      if (!savedTaskId) return;
+
+      try {
+        const res = await fetch('/agent/status/' + savedTaskId, { headers: authHeader });
+        if (!res.ok) {
+          localStorage.removeItem('fb-agent-task');
+          return;
+        }
+        const task = await res.json();
+        if (task.status === 'running') {
+          currentTaskId = savedTaskId;
+          viewTask(savedTaskId);
+        } else {
+          // Not running anymore, just show it
+          currentTaskId = savedTaskId;
+          viewTask(savedTaskId);
+        }
+      } catch {
+        localStorage.removeItem('fb-agent-task');
+      }
+    }
+
+    // --- User info ---
+    async function fetchMe() {
+      try {
+        const res = await fetch('/me', { headers: authHeader });
+        if (res.ok) {
+          const data = await res.json();
+          document.getElementById('user-label').textContent = data.label + ' (' + data.keyPrefix + ')';
+          document.getElementById('user-label').title = 'Tenant: ' + data.tenantId;
+        }
+      } catch {}
+    }
+
+    // --- Splitters ---
+    function initSidebarSplitter() {
+      const splitter = document.getElementById('sidebar-splitter');
+      const sidebar = document.getElementById('sidebar');
+      const container = splitter.parentElement;
+      let dragging = false;
+
+      const saved = localStorage.getItem('fb-agent-sidebar-w');
+      if (saved) { sidebar.style.width = saved; }
+
+      splitter.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        dragging = true;
+        splitter.classList.add('active');
+        document.body.classList.add('dragging-col');
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+      });
+
+      function onMove(e) {
+        if (!dragging) return;
+        const rect = container.getBoundingClientRect();
+        const w = Math.max(140, Math.min(500, e.clientX - rect.left));
+        sidebar.style.width = w + 'px';
+      }
+
+      function onUp() {
+        dragging = false;
+        splitter.classList.remove('active');
+        document.body.classList.remove('dragging-col');
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        localStorage.setItem('fb-agent-sidebar-w', sidebar.style.width);
+      }
+    }
+
+    function initResultSplitter() {
+      const splitter = document.getElementById('result-splitter');
+      const area = document.getElementById('result-area');
+      const container = splitter.parentElement;
+      let dragging = false;
+
+      const saved = localStorage.getItem('fb-agent-result-h');
+      if (saved) area.style.height = saved;
+
+      splitter.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        dragging = true;
+        splitter.classList.add('active');
+        document.body.classList.add('dragging-row');
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+      });
+
+      function onMove(e) {
+        if (!dragging) return;
+        const rect = container.getBoundingClientRect();
+        const h = Math.max(60, Math.min(rect.height * 0.7, rect.bottom - e.clientY));
+        area.style.height = h + 'px';
+      }
+
+      function onUp() {
+        dragging = false;
+        splitter.classList.remove('active');
+        document.body.classList.remove('dragging-row');
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        localStorage.setItem('fb-agent-result-h', area.style.height);
+      }
+    }
+
+    // --- Init ---
+    function initApp() {
+      document.getElementById('app').classList.remove('hidden');
+      fetchMe();
+      loadHistory();
+      historyInterval = setInterval(loadHistory, 10000);
+      checkResume();
+      initSidebarSplitter();
+      initResultSplitter();
+    }
+
+    // Check if we already have a valid key
+    if (API_KEY) {
+      fetch('/sessions', { headers: authHeader }).then(res => {
+        if (res.ok) {
+          initApp();
+        } else {
+          sessionStorage.removeItem('fb-api-key');
+          API_KEY = ''; authHeader = {};
+          document.getElementById('login-screen').classList.remove('hidden');
+        }
+      }).catch(() => {
+        document.getElementById('login-screen').classList.remove('hidden');
+      });
+    } else {
+      document.getElementById('login-screen').classList.remove('hidden');
+    }
+  </script>
+</body>
+</html>

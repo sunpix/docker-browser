@@ -62,6 +62,27 @@
     }
     body.dragging iframe { pointer-events: none; }
     body.dragging { cursor: row-resize; user-select: none; }
+    /* Sidebar resize handle */
+    .splitter-sidebar {
+      width: 5px;
+      cursor: col-resize;
+      background: transparent;
+      transition: background 0.15s;
+      flex-shrink: 0;
+    }
+    .splitter-sidebar:hover, .splitter-sidebar.active { background: #3f3f46; }
+    #sidebar.collapsed + .splitter-sidebar { display: none; }
+    body.dragging-col { cursor: col-resize; user-select: none; }
+    body.dragging-col iframe { pointer-events: none; }
+    /* Vertical (editor/output) splitter */
+    .splitter-v {
+      width: 5px;
+      cursor: col-resize;
+      background: #27272a;
+      transition: background 0.15s;
+      flex-shrink: 0;
+    }
+    .splitter-v:hover, .splitter-v.active { background: #3f3f46; }
 
     /* VNC fullscreen */
     #top-panel.vnc-fullscreen {
@@ -194,7 +215,7 @@
   <main class="flex-1 flex flex-row min-h-0 overflow-hidden">
 
     <!-- Session Sidebar -->
-    <div id="sidebar" class="flex-shrink-0 border-r border-zinc-800 bg-zinc-900/50 flex flex-col overflow-hidden" style="width: 200px; min-width: 200px;">
+    <div id="sidebar" class="flex-shrink-0 border-r border-zinc-800 bg-zinc-900/50 flex flex-col overflow-hidden" style="width: 200px; min-width: 120px;">
       <!-- Sidebar header -->
       <div class="flex-shrink-0 px-3 py-2 border-b border-zinc-800 flex items-center justify-between">
         <span class="text-xs font-medium text-zinc-400 uppercase tracking-wider">Sessions</span>
@@ -216,6 +237,9 @@
         <!-- Populated by JS -->
       </div>
     </div>
+
+    <!-- Sidebar resize handle -->
+    <div id="sidebar-splitter" class="splitter-sidebar"></div>
 
     <!-- Content area (existing layout) -->
     <div class="flex-1 flex flex-col min-h-0 overflow-hidden">
@@ -348,15 +372,18 @@
         </div>
 
         <!-- Content area: editor + output side by side -->
-        <div class="flex-1 min-h-0 flex flex-row overflow-hidden">
+        <div id="editor-output-container" class="flex-1 min-h-0 flex flex-row overflow-hidden">
 
           <!-- Editor column -->
-          <div class="flex-1 min-w-0 overflow-hidden flex flex-col">
+          <div id="editor-column" class="min-w-0 overflow-hidden flex flex-col" style="width: 50%; min-width: 100px;">
             <div id="editor-container" class="flex-1 min-h-0"></div>
           </div>
 
+          <!-- Editor/Output splitter -->
+          <div id="editor-splitter" class="splitter-v"></div>
+
           <!-- Output column -->
-          <div class="flex-1 min-w-0 border-l border-zinc-800 flex flex-col overflow-hidden">
+          <div class="flex-1 min-w-0 flex flex-col overflow-hidden" style="min-width: 100px;">
             <!-- Output -->
             <div id="output" class="flex-1 bg-zinc-950 p-3 overflow-y-auto text-xs font-mono" tabindex="0">
               <pre class="text-zinc-500">Output will appear here...</pre>
@@ -666,6 +693,83 @@ const page = await browser.newPage();</code></pre>
         document.body.classList.remove('dragging');
         localStorage.setItem('fb-split-h', getComputedStyle(document.documentElement).getPropertyValue('--top-panel-height').trim());
       });
+    }
+
+    // --- Sidebar splitter ---
+    function initSidebarSplitter() {
+      const splitter = document.getElementById('sidebar-splitter');
+      const sidebar = document.getElementById('sidebar');
+      const container = splitter.parentElement;
+      let dragging = false;
+
+      const saved = localStorage.getItem('fb-sidebar-width');
+      if (saved && !sidebar.classList.contains('collapsed')) {
+        sidebar.style.width = saved;
+      }
+
+      splitter.addEventListener('mousedown', (e) => {
+        if (sidebar.classList.contains('collapsed')) return;
+        e.preventDefault();
+        dragging = true;
+        splitter.classList.add('active');
+        document.body.classList.add('dragging-col');
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+      });
+
+      function onMove(e) {
+        if (!dragging) return;
+        const rect = container.getBoundingClientRect();
+        const w = Math.max(120, Math.min(500, e.clientX - rect.left));
+        sidebar.style.width = w + 'px';
+      }
+
+      function onUp() {
+        dragging = false;
+        splitter.classList.remove('active');
+        document.body.classList.remove('dragging-col');
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        localStorage.setItem('fb-sidebar-width', sidebar.style.width);
+      }
+    }
+
+    // --- Editor/Output splitter ---
+    function initEditorSplitter() {
+      const splitter = document.getElementById('editor-splitter');
+      const container = document.getElementById('editor-output-container');
+      const editorCol = document.getElementById('editor-column');
+      let dragging = false;
+
+      const saved = localStorage.getItem('fb-editor-split');
+      if (saved) editorCol.style.width = saved;
+
+      splitter.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        dragging = true;
+        splitter.classList.add('active');
+        document.body.classList.add('dragging-col');
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+      });
+
+      function onMove(e) {
+        if (!dragging) return;
+        const rect = container.getBoundingClientRect();
+        let pct = ((e.clientX - rect.left) / rect.width * 100).toFixed(1);
+        pct = Math.max(15, Math.min(85, pct));
+        editorCol.style.width = pct + '%';
+      }
+
+      function onUp() {
+        dragging = false;
+        splitter.classList.remove('active');
+        document.body.classList.remove('dragging-col');
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        localStorage.setItem('fb-editor-split', editorCol.style.width);
+        editor.refresh();
+      }
     }
 
     // --- Health polling ---
@@ -1434,6 +1538,8 @@ const page = await browser.newPage();</code></pre>
 
       fetchSessions();
       sessionPollInterval = setInterval(fetchSessions, 3000);
+      initSidebarSplitter();
+      initEditorSplitter();
     }
 
     // Check if we already have a valid key
