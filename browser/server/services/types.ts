@@ -126,6 +126,12 @@ export interface ContentOptions {
   element?: string;
 }
 
+export interface SnapshotOptions {
+  rootSelector?: string;
+  mode?: 'viewport' | 'full' | 'interactive';
+  maxChars?: number;
+}
+
 export interface EnrichedSnapshotResult {
   snapshot: string;
   refMap: Map<string, {
@@ -134,7 +140,19 @@ export interface EnrichedSnapshotResult {
     value: string;
     nodeId: string;
     backendDOMNodeId: number;
+    bounds?: { x: number; y: number; width: number; height: number };
   }>;
+  meta: {
+    snapshotVersion: number;
+    url: string;
+    title: string;
+    viewport: { width: number; height: number };
+    scroll: { x: number; y: number };
+    totalElements: number;
+    renderedElements: number;
+    truncated: boolean;
+    mode: 'viewport' | 'full' | 'interactive';
+  };
 }
 
 // --- Route Handling ---

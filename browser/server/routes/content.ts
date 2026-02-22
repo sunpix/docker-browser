@@ -4,10 +4,11 @@
  */
 
 import { getPage } from '../services/sessionManager.js';
-import { getContent, getEnrichedSnapshot } from '../services/contentExtractor.js';
+import { getContent } from '../services/contentExtractor.js';
+import { getEnrichedSnapshot } from '../services/snapshotBuilder.js';
 import { getSessionId, getVpnConfig } from './helpers.js';
 import type { IncomingMessage, ServerResponse } from 'http';
-import type { RouteContext } from '../services/types.js';
+import type { RouteContext, SnapshotOptions } from '../services/types.js';
 
 export async function handleGetContent(req: IncomingMessage, res: ServerResponse, ctx: RouteContext): Promise<void> {
   try {
@@ -30,11 +31,17 @@ export async function handleGetContent(req: IncomingMessage, res: ServerResponse
       } else if (scope === 'article') {
         rootSelector = 'main, article, [role="main"]';
       }
-      const { snapshot } = await getEnrichedSnapshot(page, { rootSelector });
-      const pageUrl = page.url();
+      const mode = (ctx.url.searchParams.get('mode') as SnapshotOptions['mode']) || undefined;
+      const maxCharsParam = ctx.url.searchParams.get('maxChars');
+      const maxChars = maxCharsParam ? parseInt(maxCharsParam, 10) : undefined;
+
+      const { snapshot, meta } = await getEnrichedSnapshot(page, { rootSelector, mode, maxChars });
       const title = await page.title();
+      meta.title = title;
+
+      const header = `# ${title}\n# ${meta.url}\n# viewport: ${meta.viewport.width}x${meta.viewport.height} | scroll: ${meta.scroll.x},${meta.scroll.y} | mode: ${meta.mode}`;
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end(`# ${title}\n# ${pageUrl}\n\n${snapshot}`);
+      res.end(`${header}\n\n${snapshot}`);
       return;
     }
 
@@ -45,7 +52,7 @@ export async function handleGetContent(req: IncomingMessage, res: ServerResponse
       html: 'text/html; charset=utf-8',
       shtml: 'text/html; charset=utf-8',
       json: 'application/json',
-      links: 'application/json',
+      links: 'text/yaml; charset=utf-8',
       markdown: 'text/markdown; charset=utf-8',
     };
     res.writeHead(200, { 'Content-Type': contentTypes[format] || contentTypes.markdown });

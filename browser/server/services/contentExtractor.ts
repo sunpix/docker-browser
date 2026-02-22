@@ -7,7 +7,9 @@
 import { NodeHtmlMarkdown } from 'node-html-markdown';
 import { Defuddle } from 'defuddle/node';
 import { JSDOM } from 'jsdom';
-import type { ContentOptions, EnrichedSnapshotResult } from './types.js';
+import type { ContentOptions } from './types.js';
+import { getEnrichedSnapshot } from './snapshotBuilder.js';
+export { getEnrichedSnapshot };
 
 interface PageLike {
   content(): Promise<string>;
@@ -237,221 +239,34 @@ export function extractLinksFromHtml(html: string, baseUrl: string): Array<{ tit
   return links;
 }
 
-// --- Enriched Accessibility Snapshot ---
-
-const KEEP_ROLES = new Set([
-  'link', 'heading', 'button', 'textbox', 'searchbox',
-  'row', 'cell', 'columnheader', 'rowheader',
-  'StaticText', 'image', 'img',
-  'combobox', 'checkbox', 'radio',
-  'tab', 'tablist',
-  'list', 'listitem',
-  'option', 'switch', 'slider', 'spinbutton',
-  'menu', 'menuitem',
-  'navigation', 'main', 'form', 'search',
-  'dialog', 'alertdialog', 'alert',
-  'tree', 'treeitem', 'grid',
-]);
-
-const INTERACTIVE_ROLES = new Set([
-  'link', 'button', 'textbox', 'searchbox',
-  'combobox', 'checkbox', 'radio',
-  'tab', 'option', 'switch', 'slider', 'spinbutton',
-  'menuitem', 'treeitem',
-]);
-
-const SKIP_ROLES = new Set([
-  'none', 'generic', 'InlineTextBox',
-  'LayoutTable', 'LayoutTableCell', 'LayoutTableRow',
-]);
-
-export async function getEnrichedSnapshot(page: PageLike, { rootSelector }: { rootSelector?: string } = {}): Promise<EnrichedSnapshotResult> {
-  const cdpSession = await (page as any).context().newCDPSession(page);
-  try {
-    const { nodes } = await cdpSession.send('Accessibility.getFullAXTree');
-
-    if (!nodes || nodes.length === 0) {
-      return { snapshot: '(empty page — no accessible elements)', refMap: new Map() };
-    }
-
-    let scopedRootBackendNodeId: number | null = null;
-    if (rootSelector) {
-      try {
-        const { root } = await cdpSession.send('DOM.getDocument');
-        const selectors = rootSelector.split(',').map((s: string) => s.trim());
-        for (const sel of selectors) {
-          try {
-            const { nodeId: domNodeId } = await cdpSession.send('DOM.querySelector', {
-              nodeId: root.nodeId, selector: sel,
-            });
-            if (domNodeId) {
-              const { node: domNode } = await cdpSession.send('DOM.describeNode', { nodeId: domNodeId });
-              scopedRootBackendNodeId = domNode.backendNodeId;
-              break;
-            }
-          } catch {}
-        }
-      } catch {}
-    }
-
-    let pageOrigin = '';
-    try {
-      const currentUrl = page.url();
-      if (currentUrl && currentUrl !== 'about:blank') {
-        pageOrigin = new URL(currentUrl).origin;
-      }
-    } catch {}
-
-    const nodeMap = new Map<string, any>();
-    const childrenMap = new Map<string, string[]>();
-    const parentMap = new Map<string, string>();
-
-    for (const node of nodes) {
-      nodeMap.set(node.nodeId, node);
-      if (node.childIds) {
-        childrenMap.set(node.nodeId, node.childIds);
-        for (const childId of node.childIds) {
-          parentMap.set(childId, node.nodeId);
-        }
-      }
-    }
-
-    const refMap = new Map<string, any>();
-    let refCounter = 0;
-
-    function getNodeUrl(node: any): string | null {
-      if (!node.properties) return null;
-      for (const prop of node.properties) {
-        if (prop.name === 'url' && prop.value?.value) {
-          return prop.value.value;
-        }
-      }
-      return null;
-    }
-
-    function cleanNodeUrl(url: string | null): string | null {
-      if (!url) return url;
-      return cleanUrl(url);
-    }
-
-    function getStateFlags(node: any): string[] {
-      const flags: string[] = [];
-      if (!node.properties) return flags;
-      for (const prop of node.properties) {
-        if (prop.name === 'checked' && prop.value?.value === 'true') flags.push('checked');
-        if (prop.name === 'disabled' && prop.value?.value === true) flags.push('disabled');
-        if (prop.name === 'expanded') flags.push(prop.value?.value ? 'expanded' : 'collapsed');
-        if (prop.name === 'pressed' && prop.value?.value === 'true') flags.push('pressed');
-        if (prop.name === 'required' && prop.value?.value === true) flags.push('required');
-      }
-      return flags;
-    }
-
-    const lines: string[] = [];
-
-    function renderNode(nodeId: string, depth: number): void {
-      const node = nodeMap.get(nodeId);
-      if (!node) return;
-
-      const role = node.role?.value;
-      if (!role) return;
-
-      if (SKIP_ROLES.has(role)) {
-        const children = childrenMap.get(nodeId) || [];
-        for (const childId of children) {
-          renderNode(childId, depth);
-        }
-        return;
-      }
-
-      const name = node.name?.value;
-      const value = node.value?.value;
-
-      const isKeep = KEEP_ROLES.has(role);
-      const isSubstantialText = role === 'StaticText' && name && name.length > 2;
-
-      if (!isKeep && !isSubstantialText) {
-        const children = childrenMap.get(nodeId) || [];
-        for (const childId of children) {
-          renderNode(childId, depth);
-        }
-        return;
-      }
-
-      const indent = '  '.repeat(depth);
-      const isInteractive = INTERACTIVE_ROLES.has(role);
-
-      let ref = '';
-      if (isInteractive) {
-        ref = `e${++refCounter}`;
-        refMap.set(ref, {
-          role, name, value,
-          nodeId: node.nodeId,
-          backendDOMNodeId: node.backendDOMNodeId,
-        });
-      }
-
-      const displayRole = role === 'StaticText' ? 'text' : role;
-      const parts: string[] = [];
-
-      if (ref) {
-        parts.push(`[${displayRole} ${ref}]`);
-      } else {
-        parts.push(`[${displayRole}]`);
-      }
-
-      if (name) parts.push(`"${name}"`);
-      if (value && value !== name) parts.push(`value="${value}"`);
-
-      const url = getNodeUrl(node);
-      if (url) {
-        parts.push(`→ ${cleanNodeUrl(url)}`);
-      }
-
-      const flags = getStateFlags(node);
-      if (flags.length > 0) {
-        parts.push(`(${flags.join(', ')})`);
-      }
-
-      lines.push(`${indent}${parts.join(' ')}`);
-
-      const children = childrenMap.get(nodeId) || [];
-      for (const childId of children) {
-        renderNode(childId, depth + 1);
-      }
-    }
-
-    const rootIds: string[] = [];
-
-    if (scopedRootBackendNodeId) {
-      for (const node of nodes) {
-        if (node.backendDOMNodeId === scopedRootBackendNodeId) {
-          rootIds.push(node.nodeId);
-          break;
-        }
-      }
-    }
-
-    if (rootIds.length === 0) {
-      for (const node of nodes) {
-        if (!parentMap.has(node.nodeId)) {
-          rootIds.push(node.nodeId);
-        }
-      }
-    }
-
-    for (const rootId of rootIds) {
-      renderNode(rootId, 0);
-    }
-
-    if (lines.length === 0) {
-      return { snapshot: '(no interesting accessible elements found)', refMap: new Map() };
-    }
-
-    return { snapshot: lines.join('\n'), refMap };
-  } finally {
-    await cdpSession.detach().catch(() => {});
+function yamlQuote(value: string): string {
+  if (!value) return '""';
+  if (/[\n\r]/.test(value)) return JSON.stringify(value);
+  if (/[:#"'{}\[\],&*?|>!%@`]/.test(value) || value.startsWith(' ') || value.endsWith(' ')) {
+    return JSON.stringify(value);
   }
+  return value;
+}
+
+function formatLinksAsText(pageUrl: string, title: string, links: Array<{ title: string; url: string }>): string {
+  let pageOrigin = '';
+  try { pageOrigin = new URL(pageUrl).origin; } catch {}
+
+  const lines: string[] = [];
+  lines.push(`title: ${yamlQuote(title)}`);
+  lines.push(`url: ${yamlQuote(pageUrl)}`);
+  lines.push(`count: ${links.length}`);
+  lines.push('links:');
+
+  for (const link of links) {
+    const displayUrl = pageOrigin && link.url.startsWith(pageOrigin)
+      ? (link.url.slice(pageOrigin.length) || '/')
+      : link.url;
+    lines.push(`  - name: ${yamlQuote(link.title)}`);
+    lines.push(`    url: ${yamlQuote(displayUrl)}`);
+  }
+
+  return lines.join('\n');
 }
 
 export async function getContent(page: PageLike, { scope = 'article', format = 'markdown', element }: ContentOptions = {}): Promise<string | object> {
@@ -463,10 +278,9 @@ export async function getContent(page: PageLike, { scope = 'article', format = '
     } else if (scope === 'article') {
       rootSelector = 'main, article, [role="main"]';
     }
-    const { snapshot } = await getEnrichedSnapshot(page, { rootSelector });
-    const pageUrl = page.url();
+    const { snapshot, meta } = await getEnrichedSnapshot(page, { rootSelector });
     const title = await page.title();
-    return `# ${title}\n# ${pageUrl}\n\n${snapshot}`;
+    return `# ${title}\n# ${meta.url}\n\n${snapshot}`;
   }
 
   // If scope is not 'article' or 'full', treat it as a CSS element selector
@@ -507,7 +321,7 @@ export async function getContent(page: PageLike, { scope = 'article', format = '
         case 'json':
           return { url: pageUrl, title, html: cleanedHtml, markdown: resolveMarkdownUrls(htmlToMarkdown(cleanedHtml), pageUrl) };
         case 'links':
-          return { url: pageUrl, title, links: extractLinksFromHtml(cleanedHtml, pageUrl) };
+          return formatLinksAsText(pageUrl, title, extractLinksFromHtml(cleanedHtml, pageUrl));
         case 'markdown':
         default: {
           const header = title ? `# ${title}\n\nURL: ${pageUrl}\n\n---\n\n` : '';
@@ -555,7 +369,7 @@ export async function getContent(page: PageLike, { scope = 'article', format = '
         const result = await Defuddle(html, pageUrl);
         const title = await page.title();
         const links = extractLinksFromHtml(result.content || '', pageUrl);
-        return { url: pageUrl, title, links };
+        return formatLinksAsText(pageUrl, title, links);
       }
       case 'markdown':
       default: {
@@ -619,7 +433,7 @@ export async function getContent(page: PageLike, { scope = 'article', format = '
             links.push({ title: link.title, url: cleaned });
           }
         }
-        return { url: pageUrl, title, links };
+        return formatLinksAsText(pageUrl, title, links);
       }
       case 'markdown':
       default: {

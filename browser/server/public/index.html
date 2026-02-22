@@ -239,19 +239,49 @@
         <div class="flex-shrink-0 px-3 py-1.5 border-b border-zinc-800 bg-zinc-900/50 flex items-center gap-3">
           <!-- Page content buttons -->
           <div class="flex items-center gap-1.5">
-            <span class="text-xs text-zinc-600">Scope:</span>
-            <select id="scope-select" onchange="toggleScopeInput()" class="bg-zinc-900 border border-zinc-800 text-zinc-400 text-xs rounded-md px-1.5 py-0.5 focus:outline-none focus:ring-1 focus:ring-zinc-700">
-              <option value="article">Article</option>
-              <option value="full">Full</option>
-              <option value="_selector">Selector</option>
-            </select>
-            <input id="scope-selector-input" type="text" placeholder=".class, #id, div > p" class="hidden bg-zinc-900 border border-zinc-800 text-zinc-300 text-xs rounded-md px-1.5 py-0.5 w-36 focus:outline-none focus:ring-1 focus:ring-zinc-700" spellcheck="false" autocomplete="off">
-            <button onclick="fetchPageContent('markdown')" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">Markdown</button>
-            <button onclick="fetchPageContent('html')" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">HTML</button>
-            <button onclick="fetchPageContent('shtml')" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">Simple HTML</button>
-            <button onclick="fetchPageContent('json')" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">JSON</button>
-            <button onclick="fetchPageContent('atree')" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">A11y Tree</button>
-            <button onclick="fetchPageContent('links')" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">Links</button>
+            <div class="relative" id="content-container">
+              <button onclick="toggleContentMenu()" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">Content <svg class="w-2.5 h-2.5 inline ml-0.5 -mt-px" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg></button>
+              <div id="content-menu" class="hidden absolute left-0 top-full mt-1 w-72 bg-zinc-900 border border-zinc-700 rounded-lg shadow-xl z-50 py-1">
+                <!-- Scope -->
+                <div class="px-3 py-1.5">
+                  <div class="text-[10px] text-zinc-500 uppercase tracking-wider mb-1">Scope</div>
+                  <div class="flex gap-1">
+                    <select id="scope-select" onchange="toggleScopeInput()" class="bg-zinc-950 border border-zinc-700 text-zinc-300 text-xs rounded px-2 py-1 focus:outline-none focus:border-zinc-500">
+                      <option value="article">Article</option>
+                      <option value="full">Full</option>
+                      <option value="_selector">Selector</option>
+                    </select>
+                    <input id="scope-selector-input" type="text" placeholder=".class, #id, div > p" class="hidden flex-1 min-w-0 bg-zinc-950 border border-zinc-700 text-zinc-200 text-xs rounded px-2 py-1 focus:outline-none focus:border-zinc-500" spellcheck="false" autocomplete="off">
+                  </div>
+                </div>
+                <div class="border-t border-zinc-800 my-1"></div>
+                <!-- Format -->
+                <div class="px-3 py-1.5">
+                  <div class="text-[10px] text-zinc-500 uppercase tracking-wider mb-1">Format</div>
+                  <div class="flex flex-wrap gap-1">
+                    <button onclick="fetchContent('markdown')" class="text-xs text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-2 py-1 rounded transition-colors">Markdown</button>
+                    <button onclick="fetchContent('html')" class="text-xs text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-2 py-1 rounded transition-colors">HTML</button>
+                    <button onclick="fetchContent('shtml')" class="text-xs text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-2 py-1 rounded transition-colors">Simple HTML</button>
+                    <button onclick="fetchContent('json')" class="text-xs text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-2 py-1 rounded transition-colors">JSON</button>
+                    <button onclick="fetchContent('links')" class="text-xs text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-2 py-1 rounded transition-colors">Links</button>
+                  </div>
+                </div>
+                <div class="border-t border-zinc-800 my-1"></div>
+                <!-- A11y Tree -->
+                <div class="px-3 py-1.5">
+                  <div class="text-[10px] text-zinc-500 uppercase tracking-wider mb-1">A11y Tree</div>
+                  <div class="flex gap-1 mb-1.5">
+                    <button onclick="fetchContent('atree','viewport')" class="text-xs text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-2 py-1 rounded transition-colors">Viewport</button>
+                    <button onclick="fetchContent('atree','full')" class="text-xs text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-2 py-1 rounded transition-colors">Full</button>
+                    <button onclick="fetchContent('atree','interactive')" class="text-xs text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-2 py-1 rounded transition-colors">Interactive</button>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <span class="text-[10px] text-zinc-500 whitespace-nowrap">Max chars</span>
+                    <input id="atree-maxchars" type="number" value="50000" class="flex-1 min-w-0 bg-zinc-950 border border-zinc-700 text-zinc-200 text-xs rounded px-2 py-1 focus:outline-none focus:border-zinc-500 w-20" min="1000" step="1000">
+                  </div>
+                </div>
+              </div>
+            </div>
             <div class="relative" id="screenshot-container">
               <button onclick="toggleScreenshotMenu()" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">Screenshot <svg class="w-2.5 h-2.5 inline ml-0.5 -mt-px" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg></button>
               <div id="screenshot-menu" class="hidden absolute left-0 top-full mt-1 w-56 bg-zinc-900 border border-zinc-700 rounded-lg shadow-xl z-50 py-1">
@@ -996,13 +1026,24 @@ const page = await browser.newPage();</code></pre>
       return sel;
     }
 
-    async function fetchPageContent(format) {
+    function fetchContent(format, mode) {
+      closeContentMenu();
+      fetchPageContent(format, mode);
+    }
+
+    async function fetchPageContent(format, mode) {
       const scope = getScopeValue();
-      const label = scope + '/' + format;
+      const label = scope + '/' + format + (mode ? '/' + mode : '');
       const output = document.getElementById('output');
       output.innerHTML = '<pre class="text-zinc-500">Fetching ' + label + '...</pre>';
       try {
-        const res = await fetch('/get/content?format=' + format + '&scope=' + encodeURIComponent(scope) + sessionParam(), { headers: authHeader });
+        let qs = '/get/content?format=' + format + '&scope=' + encodeURIComponent(scope) + sessionParam();
+        if (format === 'atree') {
+          if (mode) qs += '&mode=' + encodeURIComponent(mode);
+          const maxChars = document.getElementById('atree-maxchars')?.value;
+          if (maxChars) qs += '&maxChars=' + encodeURIComponent(maxChars);
+        }
+        const res = await fetch(qs, { headers: authHeader });
         if (!res.ok) {
           const err = await res.json();
           throw new Error(err.error || 'Request failed');
@@ -1014,6 +1055,25 @@ const page = await browser.newPage();</code></pre>
       } catch (err) {
         output.innerHTML = '<pre class="text-red-400">' + escapeHtml(err.message) + '</pre>';
       }
+    }
+
+    function toggleContentMenu() {
+      const menu = document.getElementById('content-menu');
+      if (menu.classList.contains('hidden')) {
+        menu.classList.remove('hidden');
+        setTimeout(() => document.addEventListener('click', closeContentMenuOutside), 0);
+      } else {
+        closeContentMenu();
+      }
+    }
+
+    function closeContentMenu() {
+      document.getElementById('content-menu').classList.add('hidden');
+      document.removeEventListener('click', closeContentMenuOutside);
+    }
+
+    function closeContentMenuOutside(e) {
+      if (!document.getElementById('content-container').contains(e.target)) closeContentMenu();
     }
 
     function toggleScreenshotMenu() {
