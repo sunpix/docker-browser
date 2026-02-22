@@ -6,6 +6,7 @@
 
 import { NodeHtmlMarkdown } from 'node-html-markdown';
 import { Defuddle } from 'defuddle/node';
+import { JSDOM } from 'jsdom';
 
 /**
  * Custom translators that flatten tables into plain text (rows as lines, cells as spaces).
@@ -26,6 +27,23 @@ const TABLE_TRANSLATORS = {
  */
 function htmlToMarkdown(html) {
   return NodeHtmlMarkdown.translate(html, { maxConsecutiveNewlines: 2 }, TABLE_TRANSLATORS);
+}
+
+/**
+ * Resolve all relative and protocol-relative URLs in markdown to absolute URLs.
+ * Handles [text](url) and ![alt](url) patterns.
+ */
+function resolveMarkdownUrls(markdown, baseUrl) {
+  if (!markdown || !baseUrl) return markdown;
+  return markdown.replace(/(!?\[[^\]]*\]\()([^)]+)(\))/g, (match, prefix, url, suffix) => {
+    const trimmed = url.trim();
+    try {
+      const abs = /^https?:\/\//i.test(trimmed) ? trimmed : new URL(trimmed, baseUrl).href;
+      return prefix + cleanUrl(abs) + suffix;
+    } catch {
+      return match;
+    }
+  });
 }
 
 /**
@@ -72,9 +90,134 @@ function htmlTablesToText(text) {
 }
 
 /**
+ * Prettify HTML with indentation.
+ */
+const BLOCK_TAGS = new Set([
+  'html', 'head', 'body', 'div', 'section', 'article', 'main', 'aside', 'nav',
+  'header', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'blockquote',
+  'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th',
+  'form', 'fieldset', 'details', 'summary', 'figure', 'figcaption',
+  'dl', 'dt', 'dd', 'pre', 'hr', 'br',
+]);
+const VOID_TAGS = new Set(['br', 'hr', 'img', 'input', 'meta', 'link', 'source', 'area', 'col']);
+
+function prettifyHtml(html) {
+  if (!html) return html;
+  const tokens = html.match(/<[^>]+>|[^<]+/g);
+  if (!tokens) return html;
+  const lines = [];
+  let depth = 0;
+  for (const token of tokens) {
+    if (token.startsWith('</')) {
+      const tag = token.match(/^<\/(\w+)/)?.[1]?.toLowerCase();
+      if (tag && BLOCK_TAGS.has(tag)) depth = Math.max(0, depth - 1);
+      lines.push('  '.repeat(depth) + token.trim());
+    } else if (token.startsWith('<')) {
+      const tag = token.match(/^<(\w+)/)?.[1]?.toLowerCase();
+      const isBlock = tag && BLOCK_TAGS.has(tag);
+      const isVoid = tag && VOID_TAGS.has(tag);
+      if (isBlock) lines.push('  '.repeat(depth) + token.trim());
+      else lines.push('  '.repeat(depth) + token.trim());
+      if (isBlock && !isVoid && !token.endsWith('/>')) depth++;
+    } else {
+      const text = token.trim();
+      if (text) lines.push('  '.repeat(depth) + text);
+    }
+  }
+  return lines.join('\n');
+}
+
+
+/**
+ * Simplify an HTML string server-side using jsdom: strip non-essential attributes,
+ * keep only the longest class name, remove clutter and empty elements.
+ */
+function simplifyHtmlString(html) {
+  if (!html) return html;
+  const KEEP_ATTRS = new Set(['id', 'class', 'href', 'src', 'alt', 'type', 'name', 'value', 'placeholder', 'action', 'method', 'for', 'role']);
+  const REMOVE_TAGS = ['script', 'style', 'svg', 'noscript', 'link', 'meta', 'iframe', 'object', 'embed'];
+  const MEANINGFUL = new Set(['img', 'input', 'br', 'hr', 'video', 'audio', 'canvas', 'textarea', 'select']);
+
+  const dom = new JSDOM(html);
+  const doc = dom.window.document;
+  const root = doc.body || doc.documentElement;
+
+  // Remove clutter tags
+  for (const el of root.querySelectorAll(REMOVE_TAGS.join(','))) el.remove();
+
+  // Remove hidden elements
+  for (const el of root.querySelectorAll('[style*="display:none"], [style*="display: none"], [hidden], [aria-hidden="true"]')) {
+    el.remove();
+  }
+
+  // Remove comment nodes
+  const walker = doc.createTreeWalker(root, 128 /* NodeFilter.SHOW_COMMENT */);
+  const comments = [];
+  while (walker.nextNode()) comments.push(walker.currentNode);
+  for (const c of comments) c.parentNode.removeChild(c);
+
+  // Process all elements: strip attributes, simplify classes
+  for (const el of root.querySelectorAll('*')) {
+    const attrs = [...el.attributes];
+    for (const attr of attrs) {
+      if (!KEEP_ATTRS.has(attr.name)) {
+        el.removeAttribute(attr.name);
+      }
+    }
+    // Simplify class: keep only the longest class name
+    if (el.classList && el.classList.length > 1) {
+      let longest = '';
+      for (const cls of el.classList) {
+        if (cls.length > longest.length) longest = cls;
+      }
+      el.setAttribute('class', longest);
+    }
+  }
+
+  // Remove empty elements (no text, no meaningful children) — multiple passes
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const el of root.querySelectorAll('*')) {
+      if (MEANINGFUL.has(el.tagName.toLowerCase())) continue;
+      if (!el.textContent.trim() && !el.querySelector([...MEANINGFUL].join(','))) {
+        el.remove();
+        changed = true;
+      }
+    }
+  }
+
+  return root.innerHTML;
+}
+
+/**
+ * Resolve relative URLs to absolute and clean tracking params in HTML strings.
+ * Processes href and src attributes using jsdom.
+ */
+function resolveAndCleanHtmlUrls(html, baseUrl) {
+  if (!html || !baseUrl) return html;
+  const dom = new JSDOM(html);
+  const doc = dom.window.document;
+  const root = doc.body || doc.documentElement;
+  for (const el of root.querySelectorAll('[href]')) {
+    try {
+      const abs = new URL(el.getAttribute('href'), baseUrl).href;
+      el.setAttribute('href', cleanUrl(abs));
+    } catch {}
+  }
+  for (const el of root.querySelectorAll('[src]')) {
+    try {
+      const abs = new URL(el.getAttribute('src'), baseUrl).href;
+      el.setAttribute('src', cleanUrl(abs));
+    } catch {}
+  }
+  return root.innerHTML;
+}
+
+/**
  * Extract content from a Playwright page.
  * @param {import('playwright-core').Page} page - Playwright page object
- * @param {{ scope?: 'article'|'full', format?: 'markdown'|'html'|'json' }} options
+ * @param {{ scope?: 'article'|'full', format?: 'markdown'|'html'|'json'|'shtml' }} options
  * @returns {Promise<string|object>} - markdown/html string, or JSON object
  */
 
@@ -180,15 +323,39 @@ const SKIP_ROLES = new Set([
 
 /**
  * Get enriched accessibility snapshot with tree structure and URLs.
+ * @param {import('playwright-core').Page} page
+ * @param {{ rootSelector?: string }} options - Optional CSS selector to scope the tree
  * Returns { snapshot: string, refMap: Map }
  */
-export async function getEnrichedSnapshot(page) {
+export async function getEnrichedSnapshot(page, { rootSelector } = {}) {
   const cdpSession = await page.context().newCDPSession(page);
   try {
     const { nodes } = await cdpSession.send('Accessibility.getFullAXTree');
 
     if (!nodes || nodes.length === 0) {
       return { snapshot: '(empty page — no accessible elements)', refMap: new Map() };
+    }
+
+    // Resolve the root AX node when a CSS selector is provided
+    let scopedRootBackendNodeId = null;
+    if (rootSelector) {
+      try {
+        const { root } = await cdpSession.send('DOM.getDocument');
+        // Try each selector in a comma-separated list
+        const selectors = rootSelector.split(',').map(s => s.trim());
+        for (const sel of selectors) {
+          try {
+            const { nodeId: domNodeId } = await cdpSession.send('DOM.querySelector', {
+              nodeId: root.nodeId, selector: sel,
+            });
+            if (domNodeId) {
+              const { node: domNode } = await cdpSession.send('DOM.describeNode', { nodeId: domNodeId });
+              scopedRootBackendNodeId = domNode.backendNodeId;
+              break;
+            }
+          } catch {}
+        }
+      } catch {}
     }
 
     // Get current page origin for relative URLs
@@ -229,15 +396,10 @@ export async function getEnrichedSnapshot(page) {
       return null;
     }
 
-    // Make URL relative if same origin
-    function compactUrl(url) {
-      if (!url || !pageOrigin) return url;
-      try {
-        if (url.startsWith(pageOrigin)) {
-          return url.slice(pageOrigin.length) || '/';
-        }
-      } catch {}
-      return url;
+    // Clean tracking params from URL
+    function cleanNodeUrl(url) {
+      if (!url) return url;
+      return cleanUrl(url);
     }
 
     // Get node state flags
@@ -322,7 +484,7 @@ export async function getEnrichedSnapshot(page) {
       // URL for links
       const url = getNodeUrl(node);
       if (url) {
-        parts.push(`→ ${compactUrl(url)}`);
+        parts.push(`→ ${cleanNodeUrl(url)}`);
       }
 
       // State flags
@@ -340,11 +502,25 @@ export async function getEnrichedSnapshot(page) {
       }
     }
 
-    // Find root node(s) — nodes without parents
+    // Find root node(s) for rendering
     const rootIds = [];
-    for (const node of nodes) {
-      if (!parentMap.has(node.nodeId)) {
-        rootIds.push(node.nodeId);
+
+    if (scopedRootBackendNodeId) {
+      // Find the AX node matching the scoped DOM element
+      for (const node of nodes) {
+        if (node.backendDOMNodeId === scopedRootBackendNodeId) {
+          rootIds.push(node.nodeId);
+          break;
+        }
+      }
+    }
+
+    // Fall back to tree roots (nodes without parents) if no scoped root found
+    if (rootIds.length === 0) {
+      for (const node of nodes) {
+        if (!parentMap.has(node.nodeId)) {
+          rootIds.push(node.nodeId);
+        }
       }
     }
 
@@ -363,6 +539,20 @@ export async function getEnrichedSnapshot(page) {
 }
 
 export async function getContent(page, { scope = 'article', format = 'markdown', element } = {}) {
+  // Accessibility tree — handled separately with its own scope logic
+  if (format === 'atree') {
+    let rootSelector;
+    if (scope !== 'article' && scope !== 'full') {
+      rootSelector = scope; // CSS selector
+    } else if (scope === 'article') {
+      rootSelector = 'main, article, [role="main"]';
+    }
+    const { snapshot } = await getEnrichedSnapshot(page, { rootSelector });
+    const pageUrl = page.url();
+    const title = await page.title();
+    return `# ${title}\n# ${pageUrl}\n\n${snapshot}`;
+  }
+
   // If scope is not 'article' or 'full', treat it as a CSS element selector
   if (scope !== 'article' && scope !== 'full') {
     element = scope;
@@ -373,14 +563,17 @@ export async function getContent(page, { scope = 'article', format = 'markdown',
     // instead of running Defuddle article detection.
     if (element) {
       const extracted = await page.evaluate((selector) => {
-        const el = document.querySelector(selector);
-        if (!el) return null;
-        // Clean non-content elements from a clone
-        const clone = el.cloneNode(true);
-        for (const rm of clone.querySelectorAll('script, style, svg, link[rel="stylesheet"], noscript')) {
-          rm.remove();
+        const els = document.querySelectorAll(selector);
+        if (els.length === 0) return null;
+        const parts = [];
+        for (const el of els) {
+          const clone = el.cloneNode(true);
+          for (const rm of clone.querySelectorAll('script, style, svg, link[rel="stylesheet"], noscript')) {
+            rm.remove();
+          }
+          parts.push(clone.innerHTML);
         }
-        return clone.innerHTML;
+        return parts.join('\n');
       }, element);
 
       if (!extracted) {
@@ -389,18 +582,22 @@ export async function getContent(page, { scope = 'article', format = 'markdown',
 
       const pageUrl = page.url();
       const title = await page.title();
+      const cleanedHtml = resolveAndCleanHtmlUrls(extracted, pageUrl);
 
       switch (format) {
+        case 'shtml': {
+          return prettifyHtml(simplifyHtmlString(cleanedHtml));
+        }
         case 'html':
-          return extracted;
+          return prettifyHtml(cleanedHtml);
         case 'json':
-          return { url: pageUrl, title, html: extracted, markdown: htmlToMarkdown(extracted) };
+          return { url: pageUrl, title, html: cleanedHtml, markdown: resolveMarkdownUrls(htmlToMarkdown(cleanedHtml), pageUrl) };
         case 'links':
-          return { url: pageUrl, title, links: extractLinksFromHtml(extracted, pageUrl) };
+          return { url: pageUrl, title, links: extractLinksFromHtml(cleanedHtml, pageUrl) };
         case 'markdown':
         default: {
           const header = title ? `# ${title}\n\nURL: ${pageUrl}\n\n---\n\n` : '';
-          return header + htmlToMarkdown(extracted);
+          return header + resolveMarkdownUrls(htmlToMarkdown(extracted), pageUrl);
         }
       }
     }
@@ -438,12 +635,19 @@ export async function getContent(page, { scope = 'article', format = 'markdown',
     const pageUrl = page.url();
 
     switch (format) {
+      case 'shtml': {
+        const result = await Defuddle(html, pageUrl);
+        const cleaned = resolveAndCleanHtmlUrls(result.content || '', pageUrl);
+        return prettifyHtml(simplifyHtmlString(cleaned));
+      }
       case 'html': {
         const result = await Defuddle(html, pageUrl);
-        return result.content || '';
+        return prettifyHtml(resolveAndCleanHtmlUrls(result.content || '', pageUrl));
       }
       case 'json': {
         const result = await Defuddle(html, pageUrl, { separateMarkdown: true });
+        if (result.markdown) result.markdown = resolveMarkdownUrls(result.markdown, pageUrl);
+        if (result.content) result.content = resolveAndCleanHtmlUrls(result.content, pageUrl);
         return result;
       }
       case 'links': {
@@ -466,21 +670,29 @@ export async function getContent(page, { scope = 'article', format = 'markdown',
         if (result.site) meta.push(`Source: ${result.site}`);
         meta.push(`URL: ${pageUrl}`);
         const header = meta.length ? meta.join('\n') + '\n\n---\n\n' : '';
-        return header + htmlTablesToText(result.content || '');
+        return header + resolveMarkdownUrls(htmlTablesToText(result.content || ''), pageUrl);
       }
     }
   } else {
     // Full page extraction — use custom table translators directly
     switch (format) {
+      case 'shtml': {
+        const fullHtml = await page.content();
+        const pageUrl = page.url();
+        return prettifyHtml(simplifyHtmlString(resolveAndCleanHtmlUrls(fullHtml, pageUrl)));
+      }
       case 'html': {
-        return await page.content();
+        const fullHtml = await page.content();
+        const pageUrl = page.url();
+        return prettifyHtml(resolveAndCleanHtmlUrls(fullHtml, pageUrl));
       }
       case 'json': {
         const html = await page.content();
         const pageUrl = page.url();
         const title = await page.title();
-        const markdown = htmlToMarkdown(html);
-        return { url: pageUrl, title, html, markdown };
+        const cleanedHtml = resolveAndCleanHtmlUrls(html, pageUrl);
+        const markdown = resolveMarkdownUrls(htmlToMarkdown(cleanedHtml), pageUrl);
+        return { url: pageUrl, title, html: cleanedHtml, markdown };
       }
       case 'links': {
         const pageUrl = page.url();
@@ -512,8 +724,8 @@ export async function getContent(page, { scope = 'article', format = 'markdown',
       case 'markdown':
       default: {
         const html = await page.content();
-        const markdown = htmlToMarkdown(html);
         const pageUrl = page.url();
+        const markdown = resolveMarkdownUrls(htmlToMarkdown(html), pageUrl);
         const title = await page.title();
         const header = title ? `# ${title}\n\nURL: ${pageUrl}\n\n---\n\n` : '';
         return header + markdown;

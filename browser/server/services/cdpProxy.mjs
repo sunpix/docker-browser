@@ -18,6 +18,7 @@ import { initKeyStore, resolveKey, getKeyInfo, createKey, listKeys, revokeKey, d
 import { getOrCreateTenant, getTenant, isTenantRunning, getTenantsHealth, switchTenantVpn, destroyTenant, purgeTenant } from './tenantBrowser.mjs';
 import { listConfigs as listVpnConfigs, listSlots as listVpnSlots, listSlotsWithTenants, reconnectSlot, reconfigSlot, findTenantBySlot, releaseSlot } from './vpnManager.mjs';
 import { checkRate } from './rateLimiter.mjs';
+import { generateScript } from './aiService.mjs';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -369,7 +370,15 @@ export function startProxy(getHealthInfo) {
 
         // Accessibility tree is handled separately (not in contentExtractor)
         if (format === 'atree') {
-          const { snapshot, refMap } = await getEnrichedSnapshot(page);
+          let rootSelector;
+          if (scope !== 'article' && scope !== 'full') {
+            // CSS selector scope
+            rootSelector = scope;
+          } else if (scope === 'article') {
+            rootSelector = 'main, article, [role="main"]';
+          }
+          // scope === 'full' → no rootSelector, full tree
+          const { snapshot, refMap } = await getEnrichedSnapshot(page, { rootSelector });
           const pageUrl = page.url();
           const title = await page.title();
           res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -382,6 +391,7 @@ export function startProxy(getHealthInfo) {
         // Set Content-Type based on format
         const contentTypes = {
           html: 'text/html; charset=utf-8',
+          shtml: 'text/html; charset=utf-8',
           json: 'application/json',
           links: 'application/json',
           markdown: 'text/markdown; charset=utf-8',
@@ -394,10 +404,67 @@ export function startProxy(getHealthInfo) {
       }
     }
 
+    // Screenshot endpoint
+    if (path === '/screenshot' && req.method === 'GET') {
+      try {
+        const sessionId = getSessionId(url);
+        const vpnConfig = getVpnConfig(url);
+        const targetUrl = url.searchParams.get('url');
+        const fullPage = url.searchParams.get('fullPage') === 'true';
+        const format = url.searchParams.get('format') === 'jpeg' ? 'jpeg' : 'png';
+        const quality = format === 'jpeg' ? Math.min(100, Math.max(0, parseInt(url.searchParams.get('quality')) || 80)) : undefined;
+        const selector = url.searchParams.get('selector');
+
+        const page = await getPage(tenantId, sessionId, { vpn: vpnConfig });
+
+        if (targetUrl) {
+          await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        }
+
+        let buffer;
+        if (selector) {
+          const element = await page.$(selector);
+          if (!element) {
+            res.writeHead(404, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: `Element not found: ${selector}` }));
+          }
+          buffer = await element.screenshot({ type: format, quality });
+        } else {
+          buffer = await page.screenshot({ type: format, quality, fullPage });
+        }
+
+        res.writeHead(200, { 'Content-Type': `image/${format}` });
+        return res.end(buffer);
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: err.message }));
+      }
+    }
+
     // Get demo scripts
     if (path === '/demos') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify(DEMO_SCRIPTS));
+    }
+
+    // AI script generation
+    if (path === '/ai/generate' && req.method === 'POST') {
+      if (applyRateLimit(res, `${tenantId}:/ai/generate`, { windowMs: 60000, max: 10 })) return;
+      try {
+        const body = await readBody(req);
+        if (!body.prompt || typeof body.prompt !== 'string') {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Missing "prompt" field' }));
+        }
+        const code = await generateScript(body.prompt, body.currentCode);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ code }));
+      } catch (err) {
+        const status = err.message === 'OPENAI_API_KEY not configured' ? 503
+          : err.message === 'Request body too large' ? 413 : 500;
+        res.writeHead(status, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: err.message }));
+      }
     }
 
     // CDP JSON endpoints — route to tenant's browser for discovery

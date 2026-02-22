@@ -248,17 +248,47 @@
             <input id="scope-selector-input" type="text" placeholder=".class, #id, div > p" class="hidden bg-zinc-900 border border-zinc-800 text-zinc-300 text-xs rounded-md px-1.5 py-0.5 w-36 focus:outline-none focus:ring-1 focus:ring-zinc-700" spellcheck="false" autocomplete="off">
             <button onclick="fetchPageContent('markdown')" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">Markdown</button>
             <button onclick="fetchPageContent('html')" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">HTML</button>
+            <button onclick="fetchPageContent('shtml')" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">Simple HTML</button>
             <button onclick="fetchPageContent('json')" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">JSON</button>
             <button onclick="fetchPageContent('atree')" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">A11y Tree</button>
             <button onclick="fetchPageContent('links')" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">Links</button>
+            <div class="relative" id="screenshot-container">
+              <button onclick="toggleScreenshotMenu()" class="text-xs text-zinc-400 hover:text-white bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 px-2 py-0.5 rounded-md transition-colors focus:outline-none focus:ring-1 focus:ring-zinc-700">Screenshot <svg class="w-2.5 h-2.5 inline ml-0.5 -mt-px" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg></button>
+              <div id="screenshot-menu" class="hidden absolute left-0 top-full mt-1 w-56 bg-zinc-900 border border-zinc-700 rounded-lg shadow-xl z-50 py-1">
+                <button onclick="takeScreenshot(false)" class="w-full text-left px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 transition-colors">Viewport</button>
+                <button onclick="takeScreenshot(true)" class="w-full text-left px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 transition-colors">Full page</button>
+                <div class="border-t border-zinc-800 my-1"></div>
+                <div class="px-3 py-1.5">
+                  <div class="text-[10px] text-zinc-500 uppercase tracking-wider mb-1">Element selector</div>
+                  <div class="flex gap-1">
+                    <input id="screenshot-selector" type="text" placeholder=".class, #id" class="flex-1 min-w-0 bg-zinc-950 border border-zinc-700 text-zinc-200 text-xs rounded px-2 py-1 focus:outline-none focus:border-zinc-500" spellcheck="false" autocomplete="off" onkeydown="if(event.key==='Enter'){takeScreenshot(false, this.value); event.preventDefault();}">
+                    <button onclick="takeScreenshot(false, document.getElementById('screenshot-selector').value)" class="text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 px-2 py-1 rounded transition-colors">Snap</button>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
 
           <div class="w-px h-4 bg-zinc-800"></div>
 
-          <div class="flex items-center">
-            <select id="demo-select" class="bg-zinc-800 border border-zinc-700 text-zinc-300 text-xs rounded-md px-2 py-1 max-w-[200px] focus:outline-none focus:ring-1 focus:ring-zinc-700">
-              <option value="">demos...</option>
+          <div class="flex items-center gap-1.5">
+            <select id="script-select" class="bg-zinc-800 border border-zinc-700 text-zinc-300 text-xs rounded-md px-2 py-1 max-w-[200px] focus:outline-none focus:ring-1 focus:ring-zinc-700">
+              <option value="__new">-- new script --</option>
             </select>
+            <button id="save-btn" onclick="saveScript()" class="text-xs text-zinc-400 hover:text-white bg-zinc-800 border border-zinc-700 hover:bg-zinc-700 px-2 py-1 rounded-md transition-colors" title="Save script (Ctrl+S)">Save</button>
+            <div class="relative" id="script-menu-container">
+              <button onclick="toggleScriptMenu()" class="text-xs text-zinc-400 hover:text-white bg-zinc-800 border border-zinc-700 hover:bg-zinc-700 px-1.5 py-1 rounded-md transition-colors" title="Script actions">&#x22EF;</button>
+              <div id="script-menu" class="hidden absolute left-0 top-full mt-1 w-40 bg-zinc-900 border border-zinc-700 rounded-lg shadow-xl z-50 py-1">
+                <button onclick="renameScript()" class="w-full text-left px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 transition-colors">Rename</button>
+                <button onclick="duplicateScript()" class="w-full text-left px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 transition-colors">Duplicate</button>
+                <button onclick="exportScript()" class="w-full text-left px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 transition-colors">Export .js</button>
+                <button onclick="importScript()" class="w-full text-left px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 transition-colors">Import .js</button>
+                <div class="border-t border-zinc-800 my-1"></div>
+                <button onclick="deleteScript()" class="w-full text-left px-3 py-1.5 text-xs text-red-400 hover:bg-zinc-800 transition-colors">Delete</button>
+              </div>
+            </div>
+            <button id="ai-toggle-btn" onclick="toggleAiBar()" class="text-xs text-violet-400 hover:text-violet-300 bg-zinc-800 border border-zinc-700 hover:bg-zinc-700 px-2 py-1 rounded-md transition-colors" title="AI Generate (Ctrl+K)">AI</button>
+            <input id="import-file-input" type="file" accept=".js,.mjs,.txt" class="hidden" onchange="handleImportFile(event)">
           </div>
 
           <div class="flex-1"></div>
@@ -271,6 +301,20 @@
             <span id="run-status" class="text-xs text-zinc-500"></span>
             <button onclick="clearOutput()" class="text-xs text-zinc-600 hover:text-zinc-400 transition-colors ml-1">Clear</button>
           </div>
+        </div>
+
+        <!-- AI prompt bar (hidden by default) -->
+        <div id="ai-bar" class="hidden flex-shrink-0 px-3 py-1.5 border-b border-zinc-800 bg-zinc-900/80 flex items-center gap-2">
+          <span class="text-xs text-violet-400 flex-shrink-0">AI</span>
+          <input id="ai-prompt" type="text" placeholder="Describe what the script should do..." class="flex-1 bg-zinc-950 border border-zinc-800 text-zinc-200 text-xs rounded-md px-2.5 py-1 focus:outline-none focus:ring-1 focus:ring-violet-600 focus:border-violet-600" spellcheck="false" autocomplete="off" onkeydown="if(event.key==='Enter')generateAiScript(); if(event.key==='Escape')toggleAiBar();">
+          <label class="flex items-center gap-1 text-xs text-zinc-400 flex-shrink-0 cursor-pointer select-none">
+            <input id="ai-modify-check" type="checkbox" class="rounded border-zinc-600 bg-zinc-800 text-violet-500 focus:ring-violet-500 focus:ring-offset-0 w-3 h-3">
+            <span>Modify current</span>
+          </label>
+          <button onclick="generateAiScript()" class="text-xs text-white bg-violet-600 hover:bg-violet-500 px-2.5 py-1 rounded-md transition-colors flex-shrink-0">Generate</button>
+          <button onclick="toggleAiBar()" class="text-zinc-500 hover:text-zinc-300 transition-colors flex-shrink-0" title="Close">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+          </button>
         </div>
 
         <!-- Content area: editor + output side by side -->
@@ -347,6 +391,12 @@ const page = await browser.newPage();</code></pre>
         input.select();
       }
     }
+
+    // --- Script management state ---
+    let tenantId = null;
+    let currentScriptId = null;
+    let userScripts = [];
+    let demos = [];
 
     // --- Session state ---
     let currentSession = null;
@@ -613,24 +663,253 @@ const page = await browser.newPage();</code></pre>
       }
     }
 
+    // --- Script management ---
+    function getStorageKey() {
+      return 'fb-scripts-' + (tenantId || 'default');
+    }
+
+    function loadUserScripts() {
+      try {
+        userScripts = JSON.parse(localStorage.getItem(getStorageKey()) || '[]');
+      } catch { userScripts = []; }
+      renderScriptDropdown();
+    }
+
+    function saveUserScripts() {
+      localStorage.setItem(getStorageKey(), JSON.stringify(userScripts));
+    }
+
+    function renderScriptDropdown() {
+      const select = document.getElementById('script-select');
+      select.innerHTML = '<option value="__new">-- new script --</option>';
+
+      if (userScripts.length > 0) {
+        const userGroup = document.createElement('optgroup');
+        userGroup.label = 'My Scripts';
+        for (const s of userScripts) {
+          const opt = document.createElement('option');
+          opt.value = 'user:' + s.id;
+          opt.textContent = s.name;
+          userGroup.appendChild(opt);
+        }
+        select.appendChild(userGroup);
+      }
+
+      if (demos.length > 0) {
+        const demoGroup = document.createElement('optgroup');
+        demoGroup.label = 'Demos';
+        demos.forEach((d, i) => {
+          const opt = document.createElement('option');
+          opt.value = 'demo:' + i;
+          opt.textContent = d.name + ' \u2014 ' + d.description;
+          demoGroup.appendChild(opt);
+        });
+        select.appendChild(demoGroup);
+      }
+
+      // Restore selection
+      if (currentScriptId) {
+        select.value = 'user:' + currentScriptId;
+      } else {
+        select.value = '__new';
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('script-select').addEventListener('change', function() {
+        const val = this.value;
+        if (val === '__new') {
+          currentScriptId = null;
+          editor.setValue('// Write your Playwright script here...\n');
+        } else if (val.startsWith('user:')) {
+          const id = val.slice(5);
+          const script = userScripts.find(s => s.id === id);
+          if (script) {
+            currentScriptId = script.id;
+            editor.setValue(script.code);
+          }
+        } else if (val.startsWith('demo:')) {
+          const idx = parseInt(val.slice(5));
+          if (demos[idx]) {
+            currentScriptId = null;
+            editor.setValue(demos[idx].code);
+            this.value = '__new';
+          }
+        }
+      });
+    });
+
+    function saveScript() {
+      const code = editor.getValue();
+      if (currentScriptId) {
+        const script = userScripts.find(s => s.id === currentScriptId);
+        if (script) {
+          script.code = code;
+          script.updatedAt = Date.now();
+          saveUserScripts();
+          renderScriptDropdown();
+        }
+      } else {
+        const name = prompt('Script name:');
+        if (!name || !name.trim()) return;
+        const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        const script = { id, name: name.trim(), code, createdAt: Date.now(), updatedAt: Date.now() };
+        userScripts.unshift(script);
+        currentScriptId = id;
+        saveUserScripts();
+        renderScriptDropdown();
+      }
+    }
+
+    function renameScript() {
+      closeScriptMenu();
+      if (!currentScriptId) return;
+      const script = userScripts.find(s => s.id === currentScriptId);
+      if (!script) return;
+      const name = prompt('Rename script:', script.name);
+      if (!name || !name.trim()) return;
+      script.name = name.trim();
+      script.updatedAt = Date.now();
+      saveUserScripts();
+      renderScriptDropdown();
+    }
+
+    function duplicateScript() {
+      closeScriptMenu();
+      const code = editor.getValue();
+      const baseName = currentScriptId
+        ? (userScripts.find(s => s.id === currentScriptId)?.name || 'Script') + ' (copy)'
+        : 'Untitled';
+      const name = prompt('Name for duplicate:', baseName);
+      if (!name || !name.trim()) return;
+      const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      const script = { id, name: name.trim(), code, createdAt: Date.now(), updatedAt: Date.now() };
+      userScripts.unshift(script);
+      currentScriptId = id;
+      saveUserScripts();
+      renderScriptDropdown();
+    }
+
+    function deleteScript() {
+      closeScriptMenu();
+      if (!currentScriptId) return;
+      const script = userScripts.find(s => s.id === currentScriptId);
+      if (!script) return;
+      if (!confirm('Delete "' + script.name + '"?')) return;
+      userScripts = userScripts.filter(s => s.id !== currentScriptId);
+      currentScriptId = null;
+      saveUserScripts();
+      renderScriptDropdown();
+      editor.setValue('// Write your Playwright script here...\n');
+    }
+
+    function exportScript() {
+      closeScriptMenu();
+      const code = editor.getValue();
+      const name = currentScriptId
+        ? (userScripts.find(s => s.id === currentScriptId)?.name || 'script')
+        : 'script';
+      const blob = new Blob([code], { type: 'text/javascript' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name.replace(/[^a-zA-Z0-9_-]/g, '_') + '.js';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    function importScript() {
+      closeScriptMenu();
+      document.getElementById('import-file-input').click();
+    }
+
+    function handleImportFile(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const code = e.target.result;
+        const name = file.name.replace(/\.[^.]+$/, '');
+        const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        const script = { id, name, code, createdAt: Date.now(), updatedAt: Date.now() };
+        userScripts.unshift(script);
+        currentScriptId = id;
+        saveUserScripts();
+        renderScriptDropdown();
+        editor.setValue(code);
+      };
+      reader.readAsText(file);
+      event.target.value = '';
+    }
+
+    function toggleScriptMenu() {
+      const menu = document.getElementById('script-menu');
+      if (menu.classList.contains('hidden')) {
+        menu.classList.remove('hidden');
+        setTimeout(() => document.addEventListener('click', closeScriptMenuOnClickOutside), 0);
+      } else {
+        closeScriptMenu();
+      }
+    }
+
+    function closeScriptMenu() {
+      document.getElementById('script-menu').classList.add('hidden');
+      document.removeEventListener('click', closeScriptMenuOnClickOutside);
+    }
+
+    function closeScriptMenuOnClickOutside(e) {
+      if (!document.getElementById('script-menu-container').contains(e.target)) closeScriptMenu();
+    }
+
+    // --- AI prompt bar ---
+    function toggleAiBar() {
+      const bar = document.getElementById('ai-bar');
+      const isHidden = bar.classList.contains('hidden');
+      bar.classList.toggle('hidden');
+      if (isHidden) {
+        document.getElementById('ai-prompt').focus();
+      }
+    }
+
+    async function generateAiScript() {
+      const promptInput = document.getElementById('ai-prompt');
+      const promptText = promptInput.value.trim();
+      if (!promptText) return;
+
+      const modifyCurrent = document.getElementById('ai-modify-check').checked;
+      const currentCode = modifyCurrent ? editor.getValue() : undefined;
+
+      // Show generating state
+      const btn = document.querySelector('#ai-bar button[onclick="generateAiScript()"]');
+      const origText = btn.textContent;
+      btn.disabled = true;
+      btn.innerHTML = '<svg class="spinner inline w-3 h-3 mr-1" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>Generating...';
+
+      try {
+        const res = await fetch('/ai/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeader },
+          body: JSON.stringify({ prompt: promptText, currentCode }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Generation failed');
+        editor.setValue(data.code);
+        currentScriptId = null;
+        document.getElementById('script-select').value = '__new';
+        promptInput.value = '';
+      } catch (err) {
+        document.getElementById('output').innerHTML = '<pre class="text-red-400">AI: ' + escapeHtml(err.message) + '</pre>';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
+    }
+
     // --- Demo scripts ---
     async function loadDemos() {
       try {
         const res = await fetch('/demos', { headers: authHeader });
-        const demos = await res.json();
-        const select = document.getElementById('demo-select');
-        demos.forEach((demo, i) => {
-          const opt = document.createElement('option');
-          opt.value = i;
-          opt.textContent = demo.name + ' — ' + demo.description;
-          select.appendChild(opt);
-        });
-        select.addEventListener('change', () => {
-          if (select.value !== '') {
-            editor.setValue(demos[select.value].code);
-            select.value = '';
-          }
-        });
+        demos = await res.json();
+        renderScriptDropdown();
       } catch { /* demos not available yet */ }
     }
 
@@ -737,6 +1016,49 @@ const page = await browser.newPage();</code></pre>
       }
     }
 
+    function toggleScreenshotMenu() {
+      const menu = document.getElementById('screenshot-menu');
+      if (menu.classList.contains('hidden')) {
+        menu.classList.remove('hidden');
+        setTimeout(() => document.addEventListener('click', closeScreenshotMenuOutside), 0);
+      } else {
+        closeScreenshotMenu();
+      }
+    }
+
+    function closeScreenshotMenu() {
+      document.getElementById('screenshot-menu').classList.add('hidden');
+      document.removeEventListener('click', closeScreenshotMenuOutside);
+    }
+
+    function closeScreenshotMenuOutside(e) {
+      if (!document.getElementById('screenshot-container').contains(e.target)) closeScreenshotMenu();
+    }
+
+    async function takeScreenshot(fullPage, selector) {
+      closeScreenshotMenu();
+      const output = document.getElementById('output');
+      const label = selector ? 'element' : (fullPage ? 'full page' : 'viewport');
+      output.innerHTML = '<pre class="text-zinc-500">Taking ' + label + ' screenshot...</pre>';
+      try {
+        let qs = '?format=png' + sessionParam();
+        if (fullPage) qs += '&fullPage=true';
+        if (selector && selector.trim()) qs += '&selector=' + encodeURIComponent(selector.trim());
+        const res = await fetch('/screenshot' + qs, { headers: authHeader });
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.error || 'Screenshot failed');
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        window.open(url, '_blank');
+        output.innerHTML = '<pre class="text-zinc-200">Screenshot opened in new tab (' + label + ')</pre>';
+        document.getElementById('run-status').textContent = 'Screenshot · ' + label + ' · ' + (blob.size / 1024).toFixed(1) + ' KB';
+      } catch (err) {
+        output.innerHTML = '<pre class="text-red-400">' + escapeHtml(err.message) + '</pre>';
+      }
+    }
+
     function clearOutput() {
       document.getElementById('output').innerHTML = '<pre class="text-zinc-500">Output will appear here...</pre>';
       document.getElementById('run-status').textContent = '';
@@ -770,6 +1092,10 @@ const page = await browser.newPage();</code></pre>
       extraKeys: {
         'Cmd-Enter': () => runScript(),
         'Ctrl-Enter': () => runScript(),
+        'Cmd-S': (cm) => { saveScript(); },
+        'Ctrl-S': (cm) => { saveScript(); },
+        'Cmd-K': (cm) => { toggleAiBar(); },
+        'Ctrl-K': (cm) => { toggleAiBar(); },
       },
     });
 
@@ -988,11 +1314,25 @@ const page = await browser.newPage();</code></pre>
       if (e.key === 'Escape' && document.getElementById('top-panel').classList.contains('vnc-fullscreen')) {
         toggleVncFullscreen();
       }
+      // Global Ctrl+S / Cmd+S → save script
+      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+        e.preventDefault();
+        saveScript();
+      }
+      // Global Ctrl+K / Cmd+K → toggle AI bar
+      if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+        e.preventDefault();
+        toggleAiBar();
+      }
     });
 
     function logout() {
       sessionStorage.removeItem('fb-api-key');
       API_KEY = ''; authParam = ''; authHeader = {};
+      tenantId = null;
+      currentScriptId = null;
+      userScripts = [];
+      demos = [];
       if (sessionPollInterval) clearInterval(sessionPollInterval);
       document.getElementById('app').classList.add('hidden');
       document.getElementById('vnc-frame').src = '';
@@ -1008,6 +1348,8 @@ const page = await browser.newPage();</code></pre>
           const data = await res.json();
           document.getElementById('user-label').textContent = data.label + ' (' + data.keyPrefix + ')';
           document.getElementById('user-label').title = 'Tenant: ' + data.tenantId;
+          tenantId = data.tenantId;
+          loadUserScripts();
         }
       } catch {}
     }
