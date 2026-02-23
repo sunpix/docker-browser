@@ -51,22 +51,22 @@
       flex-shrink: 0;
     }
     .splitter-sidebar:hover, .splitter-sidebar.active { background: #3f3f46; }
-    body.dragging-col { cursor: col-resize; user-select: none; }
-    /* Result area splitter */
-    .splitter-result {
-      height: 5px;
-      cursor: row-resize;
-      background: transparent;
-      transition: background 0.15s;
-      flex-shrink: 0;
+    #sidebar.collapsed + .splitter-sidebar { display: none; }
+    #sidebar {
+      transition: width 0.15s ease, min-width 0.15s ease, opacity 0.15s ease;
     }
-    .splitter-result:hover, .splitter-result.active { background: #3f3f46; }
-    body.dragging-row { cursor: row-resize; user-select: none; }
-    /* VNC horizontal splitter */
-    :root { --agent-vnc-height: 40%; }
+    #sidebar.collapsed {
+      width: 0 !important;
+      min-width: 0 !important;
+      overflow: hidden;
+      opacity: 0;
+    }
+    body.dragging-col { cursor: col-resize; user-select: none; }
+    /* VNC vertical splitter */
+    :root { --agent-vnc-width: 45%; }
     .splitter-vnc {
-      height: 5px;
-      cursor: row-resize;
+      width: 5px;
+      cursor: col-resize;
       background: #27272a;
       transition: background 0.15s;
       position: relative;
@@ -79,23 +79,23 @@
       top: 50%;
       left: 50%;
       transform: translate(-50%, -50%);
-      height: 3px;
-      width: 24px;
-      border-top: 1px solid #52525b;
-      border-bottom: 1px solid #52525b;
+      width: 3px;
+      height: 24px;
+      border-left: 1px solid #52525b;
+      border-right: 1px solid #52525b;
       opacity: 0;
       transition: opacity 0.15s;
     }
     .splitter-vnc:hover::after, .splitter-vnc.active::after { opacity: 1; }
-    body.dragging-vnc { cursor: row-resize; user-select: none; }
+    body.dragging-vnc { cursor: col-resize; user-select: none; }
     body.dragging-vnc iframe { pointer-events: none; }
     /* VNC fullscreen */
     #vnc-panel.vnc-fullscreen {
       position: fixed;
       inset: 0;
       z-index: 9999;
-      height: 100% !important;
-      min-height: 0 !important;
+      width: 100% !important;
+      min-width: 0 !important;
       background: #000;
     }
     #vnc-fullscreen-close {
@@ -140,6 +140,9 @@
   <!-- Header -->
   <header class="h-10 flex-shrink-0 border-b border-zinc-800 bg-zinc-900 flex items-center justify-between px-4">
     <div class="flex items-center gap-3">
+      <button onclick="toggleSidebar()" class="text-zinc-500 hover:text-zinc-300 transition-colors" title="Toggle task sidebar">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
       <span class="text-sm font-semibold tracking-tight">FrontBrowser <span class="text-violet-400 font-normal">Agent</span></span>
     </div>
     <div class="flex items-center gap-3 text-xs">
@@ -147,6 +150,7 @@
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4"/></svg>
       </button>
       <a href="/" class="text-zinc-500 hover:text-zinc-300 transition-colors" title="Dashboard">Dashboard</a>
+      <a href="/scraper" class="text-zinc-500 hover:text-zinc-300 transition-colors" title="Scraper">Scraper</a>
       <div class="w-px h-4 bg-zinc-800"></div>
       <span id="user-label" class="text-zinc-500 truncate max-w-[150px]"></span>
       <button onclick="logout()" class="text-zinc-500 hover:text-red-400 transition-colors" title="Sign out">
@@ -179,28 +183,56 @@
     <!-- Sidebar resize handle -->
     <div id="sidebar-splitter" class="splitter-sidebar"></div>
 
-    <!-- Main content -->
+    <!-- Main content area -->
     <div class="flex-1 flex flex-col min-h-0 overflow-hidden">
 
-      <!-- VNC panel -->
-      <div id="vnc-panel" class="min-w-0 overflow-hidden" style="height: var(--agent-vnc-height); min-height: 80px;">
-        <iframe id="vnc-frame" class="w-full h-full border-0" loading="lazy" allow="clipboard-read; clipboard-write"></iframe>
-      </div>
-      <button id="vnc-fullscreen-close" onclick="toggleVncFullscreen()" class="bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 hover:text-white border border-zinc-600 rounded-lg px-3 py-1.5 text-xs items-center gap-1.5 transition-colors backdrop-blur">
-        <svg class="w-3.5 h-3.5 inline mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-        Exit fullscreen <span class="text-zinc-500 ml-1">Esc</span>
-      </button>
+      <!-- Top area: steps (left) | VNC (right) -->
+      <div id="top-area" class="flex-1 flex flex-row min-h-0 overflow-hidden">
 
-      <!-- VNC/Agent splitter -->
-      <div id="vnc-splitter" class="splitter-vnc"></div>
+        <!-- Steps panel (left) -->
+        <div id="steps-panel" class="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden">
 
-      <!-- Agent panel -->
-      <div id="agent-panel" class="flex-1 flex flex-col min-h-0 overflow-hidden" style="min-height: 120px;">
+          <!-- Status bar -->
+          <div id="status-bar" class="hidden flex-shrink-0 px-4 py-2 border-b border-zinc-800 flex items-center gap-2 text-xs">
+            <span id="status-icon"></span>
+            <span id="status-text" class="text-zinc-400"></span>
+          </div>
 
-      <!-- Prompt area -->
-      <div class="flex-shrink-0 border-b border-zinc-800 bg-zinc-900/50 p-4">
+          <!-- Step log (scrollable, includes inline result/error) -->
+          <div id="step-log" class="flex-1 overflow-y-auto p-3 space-y-3">
+            <div id="empty-state" class="flex items-center justify-center h-full">
+              <div class="text-center text-zinc-600">
+                <svg class="w-12 h-12 mx-auto mb-3 text-zinc-700" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9.75 3.104v5.714a2.25 2.25 0 01-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 014.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0112 15a9.065 9.065 0 00-6.23.693L5 14.5m14.8.8l1.402 1.402c1.232 1.232.65 3.318-1.067 3.611A48.309 48.309 0 0112 21c-2.773 0-5.491-.235-8.135-.687-1.718-.293-2.3-2.379-1.067-3.61L5 14.5"/></svg>
+                <div class="text-sm">Enter an instruction and click Run Agent</div>
+                <div class="text-xs text-zinc-700 mt-1">The agent will control the browser autonomously</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- New steps indicator -->
+          <button id="scroll-btn" onclick="scrollToBottom(true)" class="hidden absolute bottom-20 right-8 bg-violet-600 hover:bg-violet-500 text-white text-xs font-medium px-3 py-1.5 rounded-full shadow-lg transition-colors z-10">
+            &#8595; New steps
+          </button>
+        </div>
+
+        <!-- VNC vertical splitter -->
+        <div id="vnc-splitter" class="splitter-vnc"></div>
+
+        <!-- VNC panel (right) -->
+        <div id="vnc-panel" class="overflow-hidden" style="width: var(--agent-vnc-width); min-width: 120px;">
+          <iframe id="vnc-frame" class="w-full h-full border-0" loading="lazy" allow="clipboard-read; clipboard-write"></iframe>
+        </div>
+        <button id="vnc-fullscreen-close" onclick="toggleVncFullscreen()" class="bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 hover:text-white border border-zinc-600 rounded-lg px-3 py-1.5 text-xs items-center gap-1.5 transition-colors backdrop-blur">
+          <svg class="w-3.5 h-3.5 inline mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+          Exit fullscreen <span class="text-zinc-500 ml-1">Esc</span>
+        </button>
+
+      </div><!-- /top-area -->
+
+      <!-- Prompt area (pinned to bottom) -->
+      <div id="prompt-area" class="flex-shrink-0 border-t border-zinc-800 bg-zinc-900/50 p-3">
         <div class="flex gap-2">
-          <textarea id="instruction-input" rows="3" placeholder="Enter your instruction... (Ctrl+Enter to run)"
+          <textarea id="instruction-input" rows="2" placeholder="Enter your instruction... (Ctrl+Enter to run)"
             class="flex-1 bg-zinc-950 border border-zinc-800 text-zinc-200 text-sm rounded-lg px-3 py-2 focus:outline-none focus:ring-1 focus:ring-violet-600 focus:border-violet-600 resize-none"
             onkeydown="if(event.key==='Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); startAgent(); }"></textarea>
           <div class="flex flex-col gap-2">
@@ -212,7 +244,7 @@
             </button>
           </div>
         </div>
-        <div class="flex items-center gap-4 mt-2 text-xs">
+        <div class="flex items-center gap-3 mt-1.5 text-xs">
           <label class="flex items-center gap-1.5 text-zinc-400">
             Session
             <input id="session-input" type="text" value="default" class="bg-zinc-950 border border-zinc-800 text-zinc-200 rounded px-2 py-0.5 w-24 focus:outline-none focus:border-zinc-600" spellcheck="false">
@@ -237,57 +269,6 @@
         </div>
       </div>
 
-      <!-- Status bar -->
-      <div id="status-bar" class="hidden flex-shrink-0 px-4 py-2 border-b border-zinc-800 flex items-center gap-2 text-xs">
-        <span id="status-icon"></span>
-        <span id="status-text" class="text-zinc-400"></span>
-      </div>
-
-      <!-- Step log -->
-      <div id="step-log" class="flex-1 overflow-y-auto p-4 space-y-3">
-        <div id="empty-state" class="flex items-center justify-center h-full">
-          <div class="text-center text-zinc-600">
-            <svg class="w-12 h-12 mx-auto mb-3 text-zinc-700" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9.75 3.104v5.714a2.25 2.25 0 01-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 014.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0112 15a9.065 9.065 0 00-6.23.693L5 14.5m14.8.8l1.402 1.402c1.232 1.232.65 3.318-1.067 3.611A48.309 48.309 0 0112 21c-2.773 0-5.491-.235-8.135-.687-1.718-.293-2.3-2.379-1.067-3.61L5 14.5"/></svg>
-            <div class="text-sm">Enter an instruction and click Run Agent</div>
-            <div class="text-xs text-zinc-700 mt-1">The agent will control the browser autonomously</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- New steps indicator -->
-      <button id="scroll-btn" onclick="scrollToBottom(true)" class="hidden fixed bottom-4 right-4 bg-violet-600 hover:bg-violet-500 text-white text-xs font-medium px-3 py-1.5 rounded-full shadow-lg transition-colors z-10">
-        &#8595; New steps
-      </button>
-
-      <!-- Result area splitter -->
-      <div id="result-splitter" class="splitter-result hidden"></div>
-
-      <!-- Result area (resizable) -->
-      <div id="result-area" class="hidden flex-shrink-0 overflow-y-auto" style="height: 200px; min-height: 60px;">
-        <!-- Result box -->
-        <div id="result-box" class="hidden border-t border-emerald-800/50 bg-emerald-950/30 p-4">
-          <div class="flex items-start gap-2">
-            <span class="text-emerald-400 flex-shrink-0 mt-0.5">&#10003;</span>
-            <div class="min-w-0 flex-1">
-              <div class="text-xs font-medium text-emerald-400 mb-1">Result</div>
-              <div id="result-text" class="text-sm text-zinc-200 md-result"></div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Error box -->
-        <div id="error-box" class="hidden border-t border-red-800/50 bg-red-950/30 p-4">
-          <div class="flex items-start gap-2">
-            <span class="text-red-400 flex-shrink-0 mt-0.5">&#10007;</span>
-            <div>
-              <div class="text-xs font-medium text-red-400 mb-1">Error</div>
-              <pre id="error-text" class="text-sm text-zinc-200 whitespace-pre-wrap break-words"></pre>
-            </div>
-          </div>
-        </div>
-      </div>
-
-    </div><!-- /agent-panel -->
     </div><!-- /main content -->
   </main>
   </div><!-- /app -->
@@ -331,6 +312,13 @@
       document.getElementById('login-screen').classList.remove('hidden');
       document.getElementById('api-key-input').value = '';
       document.getElementById('user-label').textContent = '';
+    }
+
+    // --- Sidebar toggle ---
+    function toggleSidebar() {
+      const sidebar = document.getElementById('sidebar');
+      sidebar.classList.toggle('collapsed');
+      localStorage.setItem('fb-agent-sidebar', sidebar.classList.contains('collapsed') ? 'collapsed' : 'open');
     }
 
     // --- State ---
@@ -473,10 +461,6 @@
     function clearStepLog() {
       const log = document.getElementById('step-log');
       log.innerHTML = '';
-      document.getElementById('result-box').classList.add('hidden');
-      document.getElementById('error-box').classList.add('hidden');
-      document.getElementById('result-area').classList.add('hidden');
-      document.getElementById('result-splitter').classList.add('hidden');
       document.getElementById('scroll-btn').classList.add('hidden');
       userScrolledUp = false;
       runningTotalCost = 0;
@@ -502,15 +486,9 @@
         const card = document.createElement('div');
         card.className = 'thought-card ' + emo.border + ' ' + emo.bg + ' rounded-r-lg py-2 pr-3';
 
-        const costLabel = data.usage ? formatCost(data.usage.cost) : '';
-        const tokenLabel = formatTokens(data.usage);
         card.innerHTML = '<div class="flex items-center gap-2 mb-1">'
           + '<span class="text-base leading-none">' + emo.emoji + '</span>'
           + '<span class="' + emo.color + ' text-xs font-medium px-1.5 py-0.5 rounded ' + emo.bg + '">' + esc(emotion) + '</span>'
-          + '<span class="ml-auto flex items-center gap-2">'
-          + (tokenLabel ? '<span class="text-xs text-zinc-600">' + tokenLabel + '</span>' : '')
-          + (costLabel ? '<span class="text-xs text-zinc-600">' + costLabel + '</span>' : '')
-          + '</span>'
           + '</div>'
           + '<div class="text-zinc-300 text-sm">' + esc(message) + '</div>';
 
@@ -527,12 +505,12 @@
       const visibleTools = (data.tools || []).filter(t => t.name !== 'think');
       const visibleResults = (data.results || []).filter(r => r.name !== 'think');
 
-      // Summary: step number + tool badges + tokens + cost (always visible)
+      // Summary: step number + tool badges + cost (always visible)
       const stepCostLabel = data.usage ? formatCost(data.usage.cost) : '';
       const stepTokenLabel = formatTokens(data.usage);
       let summaryHtml = '<summary class="flex items-center gap-2 p-3">';
       summaryHtml += '<span class="chevron text-zinc-500 text-xs flex-shrink-0">&#9654;</span>';
-      summaryHtml += '<span class="bg-violet-600/20 text-violet-400 text-xs font-medium px-2 py-0.5 rounded">Step ' + data.stepNumber + '</span>';
+      summaryHtml += '<span class="text-zinc-500 text-xs">' + data.stepNumber + '</span>';
       for (const t of visibleTools) {
         const desc = toolDescription(t);
         summaryHtml += '<span class="bg-zinc-800 text-zinc-300 text-xs px-1.5 py-0.5 rounded font-mono">' + esc(t.name) + '</span>';
@@ -543,18 +521,18 @@
         const allOk = visibleResults.every(r => r.success);
         summaryHtml += '<span class="text-xs ' + (allOk ? 'text-emerald-400/60' : 'text-red-400/60') + '">' + (allOk ? '&#10003;' : '&#10007;') + '</span>';
       }
-      summaryHtml += '<span class="ml-auto flex items-center gap-2">';
-      if (stepTokenLabel) {
-        summaryHtml += '<span class="text-xs text-zinc-600">' + stepTokenLabel + '</span>';
-      }
       if (stepCostLabel) {
-        summaryHtml += '<span class="text-xs text-zinc-600">' + stepCostLabel + '</span>';
+        summaryHtml += '<span class="ml-auto text-xs text-zinc-600">' + stepCostLabel + '</span>';
       }
-      summaryHtml += '</span>';
       summaryHtml += '</summary>';
 
-      // Body: thinking + tool calls + results
+      // Body: token breakdown + thinking + tool calls + results
       let bodyHtml = '<div class="px-3 pb-3 pt-0 ml-5 border-t border-zinc-800/50">';
+
+      // Token info (moved from summary to body)
+      if (stepTokenLabel) {
+        bodyHtml += '<div class="text-xs text-zinc-600 mt-2 mb-1">' + stepTokenLabel + (stepCostLabel ? ' &middot; ' + stepCostLabel : '') + '</div>';
+      }
 
       // Thinking (text from model before tool calls)
       if (data.thinking) {
@@ -609,24 +587,60 @@
     }
 
     function showResult(text) {
-      const box = document.getElementById('result-box');
-      const el = document.getElementById('result-text');
-      try {
-        el.innerHTML = marked.parse(text);
-      } catch {
-        el.textContent = text;
-      }
-      box.classList.remove('hidden');
-      document.getElementById('result-area').classList.remove('hidden');
-      document.getElementById('result-splitter').classList.remove('hidden');
+      const stepLog = document.getElementById('step-log');
+      const empty = document.getElementById('empty-state');
+      if (empty) empty.remove();
+
+      // Remove any existing result card
+      const existing = document.getElementById('inline-result');
+      if (existing) existing.remove();
+
+      const card = document.createElement('details');
+      card.id = 'inline-result';
+      card.className = 'step-card bg-emerald-950/30 border border-emerald-800/50 rounded-lg';
+      card.open = true;
+
+      let resultHtml = '';
+      try { resultHtml = marked.parse(text); } catch { resultHtml = esc(text); }
+
+      card.innerHTML = '<summary class="flex items-center gap-2 p-3 cursor-pointer">'
+        + '<span class="chevron text-emerald-400 text-xs flex-shrink-0">&#9654;</span>'
+        + '<span class="text-emerald-400 flex-shrink-0">&#10003;</span>'
+        + '<span class="text-xs font-medium text-emerald-400">Result</span>'
+        + '</summary>'
+        + '<div class="px-3 pb-3 pt-0 ml-5 border-t border-emerald-800/30">'
+        + '<div class="text-sm text-zinc-200 md-result mt-2 max-h-64 overflow-y-auto">' + resultHtml + '</div>'
+        + '</div>';
+
+      stepLog.appendChild(card);
+      autoScroll();
     }
 
     function showError(msg) {
-      const box = document.getElementById('error-box');
-      document.getElementById('error-text').textContent = msg;
-      box.classList.remove('hidden');
-      document.getElementById('result-area').classList.remove('hidden');
-      document.getElementById('result-splitter').classList.remove('hidden');
+      const stepLog = document.getElementById('step-log');
+      const empty = document.getElementById('empty-state');
+      if (empty) empty.remove();
+
+      // Remove any existing error card
+      const existing = document.getElementById('inline-error');
+      if (existing) existing.remove();
+
+      const card = document.createElement('details');
+      card.id = 'inline-error';
+      card.className = 'step-card bg-red-950/30 border border-red-800/50 rounded-lg';
+      card.open = true;
+
+      card.innerHTML = '<summary class="flex items-center gap-2 p-3 cursor-pointer">'
+        + '<span class="chevron text-red-400 text-xs flex-shrink-0">&#9654;</span>'
+        + '<span class="text-red-400 flex-shrink-0">&#10007;</span>'
+        + '<span class="text-xs font-medium text-red-400">Error</span>'
+        + '</summary>'
+        + '<div class="px-3 pb-3 pt-0 ml-5 border-t border-red-800/30">'
+        + '<pre class="text-sm text-zinc-200 whitespace-pre-wrap break-words mt-2">' + esc(msg) + '</pre>'
+        + '</div>';
+
+      stepLog.appendChild(card);
+      autoScroll();
     }
 
     // --- Auto-scroll ---
@@ -874,7 +888,6 @@
               'Completed in ' + task.stepCount + ' step' + (task.stepCount !== 1 ? 's' : '') + ' (' + task.model + ')' + costSuffix,
               'text-emerald-400'
             );
-            if (task.result) showResult(task.result);
           } else if (task.status === 'aborted') {
             showStatus(
               '<span class="w-2 h-2 rounded-full bg-zinc-500 inline-block"></span>',
@@ -908,6 +921,9 @@
           } catch {
             showSummaryCard(task, costStr);
           }
+
+          // Show result after steps
+          if (task.result) showResult(task.result);
         }
       } catch (err) {
         showError('Failed to load task: ' + err.message);
@@ -958,7 +974,7 @@
       for (const t of taskHistory) {
         const isActive = currentTaskId === t.taskId;
         const item = document.createElement('div');
-        item.className = 'task-item group border-l-2 px-3 py-2 cursor-pointer relative' + (isActive ? ' active' : '');
+        item.className = 'task-item group border-l-2 px-3 py-2.5 cursor-pointer relative' + (isActive ? ' active' : '');
         item.addEventListener('click', () => viewTask(t.taskId));
 
         // Status dot
@@ -974,6 +990,8 @@
         }
 
         const taskCost = formatCost(t.totalCost);
+        const costTooltip = taskCost ? t.status + ' · ' + t.steps + ' steps · ' + taskCost : '';
+        item.title = costTooltip;
         item.innerHTML = '<div class="flex items-center gap-1">'
           + '<div class="text-xs text-zinc-300 truncate mb-0.5 flex-1">' + esc(truncate(t.instruction, 60)) + '</div>'
           + '<button class="delete-task-btn hidden group-hover:flex flex-shrink-0 text-zinc-600 hover:text-red-400 transition-colors p-0.5" title="Delete task" data-task-id="' + t.taskId + '">'
@@ -983,9 +1001,6 @@
           + '<div class="flex items-center gap-1.5 text-xs text-zinc-500">'
           + dotHtml
           + '<span>' + t.status + '</span>'
-          + '<span>&middot;</span>'
-          + '<span>' + t.steps + ' step' + (t.steps !== 1 ? 's' : '') + '</span>'
-          + (taskCost ? '<span>&middot;</span><span>' + taskCost + '</span>' : '')
           + '<span>&middot;</span>'
           + '<span>' + timeAgo(t.createdAt) + '</span>'
           + '</div>';
@@ -1061,19 +1076,20 @@
     // --- VNC ---
     function initVncSplitter() {
       const splitter = document.getElementById('vnc-splitter');
-      const container = splitter.parentElement;
+      const vncPanel = document.getElementById('vnc-panel');
+      const container = document.getElementById('top-area');
       let dragging = false;
 
-      const saved = localStorage.getItem('fb-agent-vnc-h');
-      if (saved) document.documentElement.style.setProperty('--agent-vnc-height', saved);
+      const saved = localStorage.getItem('fb-agent-vnc-w');
+      if (saved) document.documentElement.style.setProperty('--agent-vnc-width', saved);
 
-      function clampY(clientY) {
+      function clampX(clientX) {
         const rect = container.getBoundingClientRect();
-        let y = clientY - rect.top;
-        const min = 80;
-        const max = rect.height - 120;
-        y = Math.max(min, Math.min(max, y));
-        return (y / rect.height * 100).toFixed(2) + '%';
+        const right = rect.right - clientX;
+        const min = 120;
+        const max = rect.width - 200;
+        const clamped = Math.max(min, Math.min(max, right));
+        return (clamped / rect.width * 100).toFixed(2) + '%';
       }
 
       splitter.addEventListener('mousedown', (e) => {
@@ -1087,7 +1103,7 @@
 
       function onMove(e) {
         if (!dragging) return;
-        document.documentElement.style.setProperty('--agent-vnc-height', clampY(e.clientY));
+        document.documentElement.style.setProperty('--agent-vnc-width', clampX(e.clientX));
       }
 
       function onUp() {
@@ -1096,7 +1112,7 @@
         document.body.classList.remove('dragging-vnc');
         document.removeEventListener('mousemove', onMove);
         document.removeEventListener('mouseup', onUp);
-        localStorage.setItem('fb-agent-vnc-h', getComputedStyle(document.documentElement).getPropertyValue('--agent-vnc-height').trim());
+        localStorage.setItem('fb-agent-vnc-w', getComputedStyle(document.documentElement).getPropertyValue('--agent-vnc-width').trim());
       }
 
       // Touch support
@@ -1109,7 +1125,7 @@
 
       document.addEventListener('touchmove', (e) => {
         if (!dragging) return;
-        document.documentElement.style.setProperty('--agent-vnc-height', clampY(e.touches[0].clientY));
+        document.documentElement.style.setProperty('--agent-vnc-width', clampX(e.touches[0].clientX));
       }, { passive: false });
 
       document.addEventListener('touchend', () => {
@@ -1117,7 +1133,7 @@
         dragging = false;
         splitter.classList.remove('active');
         document.body.classList.remove('dragging-vnc');
-        localStorage.setItem('fb-agent-vnc-h', getComputedStyle(document.documentElement).getPropertyValue('--agent-vnc-height').trim());
+        localStorage.setItem('fb-agent-vnc-w', getComputedStyle(document.documentElement).getPropertyValue('--agent-vnc-width').trim());
       });
     }
 
@@ -1153,6 +1169,7 @@
       if (saved) { sidebar.style.width = saved; }
 
       splitter.addEventListener('mousedown', (e) => {
+        if (sidebar.classList.contains('collapsed')) return;
         e.preventDefault();
         dragging = true;
         splitter.classList.add('active');
@@ -1178,52 +1195,52 @@
       }
     }
 
-    function initResultSplitter() {
-      const splitter = document.getElementById('result-splitter');
-      const area = document.getElementById('result-area');
-      const container = splitter.parentElement;
-      let dragging = false;
+    // --- Form persistence ---
+    function restoreFormValues() {
+      const session = localStorage.getItem('fb-agent-session');
+      const model = localStorage.getItem('fb-agent-model');
+      const steps = localStorage.getItem('fb-agent-steps');
+      if (session) document.getElementById('session-input').value = session;
+      if (model) {
+        const sel = document.getElementById('model-select');
+        // Only set if the option exists
+        if ([...sel.options].some(o => o.value === model)) sel.value = model;
+      }
+      if (steps) document.getElementById('max-steps-input').value = steps;
+    }
 
-      const saved = localStorage.getItem('fb-agent-result-h');
-      if (saved) area.style.height = saved;
-
-      splitter.addEventListener('mousedown', (e) => {
-        e.preventDefault();
-        dragging = true;
-        splitter.classList.add('active');
-        document.body.classList.add('dragging-row');
-        document.addEventListener('mousemove', onMove);
-        document.addEventListener('mouseup', onUp);
+    function initFormPersistence() {
+      document.getElementById('session-input').addEventListener('change', function() {
+        localStorage.setItem('fb-agent-session', this.value);
       });
-
-      function onMove(e) {
-        if (!dragging) return;
-        const rect = container.getBoundingClientRect();
-        const h = Math.max(60, Math.min(rect.height * 0.7, rect.bottom - e.clientY));
-        area.style.height = h + 'px';
-      }
-
-      function onUp() {
-        dragging = false;
-        splitter.classList.remove('active');
-        document.body.classList.remove('dragging-row');
-        document.removeEventListener('mousemove', onMove);
-        document.removeEventListener('mouseup', onUp);
-        localStorage.setItem('fb-agent-result-h', area.style.height);
-      }
+      document.getElementById('model-select').addEventListener('change', function() {
+        localStorage.setItem('fb-agent-model', this.value);
+      });
+      document.getElementById('max-steps-input').addEventListener('change', function() {
+        localStorage.setItem('fb-agent-steps', this.value);
+      });
     }
 
     // --- Init ---
     function initApp() {
       document.getElementById('app').classList.remove('hidden');
       document.getElementById('vnc-frame').src = '/vnc' + authParam;
+
+      // Restore sidebar collapsed state
+      if (localStorage.getItem('fb-agent-sidebar') === 'collapsed') {
+        document.getElementById('sidebar').classList.add('collapsed');
+      }
+
+      // Restore form values
+      restoreFormValues();
+      initFormPersistence();
+
       fetchMe();
       loadHistory();
       historyInterval = setInterval(loadHistory, 10000);
       checkResume();
       initVncSplitter();
       initSidebarSplitter();
-      initResultSplitter();
     }
 
     // Check if we already have a valid key

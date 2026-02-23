@@ -1,0 +1,1228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FrontBrowser — Scraper</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/codemirror.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/theme/material-darker.min.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/codemirror.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/mode/javascript/javascript.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/addon/edit/matchbrackets.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/addon/edit/closebrackets.min.js"></script>
+  <style>
+    .spinner { animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+    .pulse-dot { animation: pulse-dot 1.5s ease-in-out infinite; }
+    .CodeMirror {
+      height: 100% !important;
+      background: #09090b !important;
+      font-family: 'SF Mono', 'Fira Code', 'Fira Mono', Menlo, Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .CodeMirror-gutters { background: #09090b !important; border-right: 1px solid #1c1c1e !important; }
+    .CodeMirror-linenumber { color: #3f3f46 !important; }
+    .scraper-item { transition: background 0.1s; }
+    .scraper-item:hover { background: #27272a; }
+    .scraper-item.active { background: #27272a; border-left-color: #7c3aed; }
+    .scraper-item:not(.active) { border-left-color: transparent; }
+    .tab-btn { transition: color 0.1s, border-color 0.1s; }
+    .tab-btn.active { color: #a78bfa; border-bottom-color: #7c3aed; }
+    .tab-btn:not(.active) { color: #71717a; border-bottom-color: transparent; }
+    .tab-btn:not(.active):hover { color: #a1a1aa; }
+    /* Sidebar splitter */
+    .splitter-sidebar {
+      width: 5px; cursor: col-resize; background: transparent;
+      transition: background 0.15s; flex-shrink: 0;
+    }
+    .splitter-sidebar:hover, .splitter-sidebar.active { background: #3f3f46; }
+    #sidebar.collapsed + .splitter-sidebar { display: none; }
+    #sidebar {
+      transition: width 0.15s ease, min-width 0.15s ease, opacity 0.15s ease;
+    }
+    #sidebar.collapsed {
+      width: 0 !important;
+      min-width: 0 !important;
+      overflow: hidden;
+      opacity: 0;
+    }
+    body.dragging-col { cursor: col-resize; user-select: none; }
+    /* VNC horizontal splitter (vertical drag) */
+    .splitter-vnc-h {
+      height: 5px; cursor: row-resize; background: #27272a;
+      transition: background 0.15s; position: relative; flex-shrink: 0;
+    }
+    .splitter-vnc-h:hover, .splitter-vnc-h.active { background: #3f3f46; }
+    .splitter-vnc-h::after {
+      content: ''; position: absolute; top: 50%; left: 50%;
+      transform: translate(-50%, -50%); width: 24px; height: 3px;
+      border-top: 1px solid #52525b; border-bottom: 1px solid #52525b;
+      opacity: 0; transition: opacity 0.15s;
+    }
+    .splitter-vnc-h:hover::after, .splitter-vnc-h.active::after { opacity: 1; }
+    body.dragging-row { cursor: row-resize; user-select: none; }
+    body.dragging-row iframe { pointer-events: none; }
+    /* VNC fullscreen */
+    #vnc-panel.vnc-fullscreen {
+      position: fixed; inset: 0; z-index: 9999;
+      height: 100% !important; min-height: 0 !important; background: #000;
+    }
+    #vnc-fullscreen-close {
+      position: fixed; top: 10px; right: 10px; z-index: 10000;
+      display: none; opacity: 0; transition: opacity 0.2s;
+    }
+    #vnc-panel.vnc-fullscreen ~ .splitter-vnc-h { display: none; }
+    #vnc-panel.vnc-fullscreen ~ #vnc-fullscreen-close { display: flex; }
+    #vnc-panel.vnc-fullscreen:hover ~ #vnc-fullscreen-close,
+    #vnc-fullscreen-close:hover, #vnc-fullscreen-close:focus { opacity: 1; }
+    /* Scrollbars */
+    .custom-scroll::-webkit-scrollbar { width: 6px; }
+    .custom-scroll::-webkit-scrollbar-track { background: transparent; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 3px; }
+    /* Run row expand */
+    .run-expand { max-height: 0; overflow: hidden; transition: max-height 0.2s ease; }
+    .run-expand.open { max-height: 600px; overflow-y: auto; }
+  </style>
+</head>
+<body class="bg-zinc-950 text-zinc-100 font-sans antialiased h-screen overflow-hidden">
+
+  <!-- Login screen -->
+  <div id="login-screen" class="hidden flex items-center justify-center h-screen">
+    <div class="w-full max-w-sm px-6">
+      <div class="text-center mb-8">
+        <h1 class="text-lg font-semibold tracking-tight">FrontBrowser <span class="text-zinc-500 font-normal">Scraper</span></h1>
+        <p class="text-sm text-zinc-500 mt-1">Enter your API key to continue</p>
+      </div>
+      <div class="space-y-3">
+        <input id="api-key-input" type="password" placeholder="API key"
+          class="w-full bg-zinc-900 border border-zinc-800 text-zinc-200 text-sm rounded-lg px-4 py-2.5 focus:outline-none focus:ring-1 focus:ring-zinc-600"
+          onkeydown="if(event.key==='Enter') submitApiKey()">
+        <button onclick="submitApiKey()" class="w-full bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium py-2.5 rounded-lg transition-colors">
+          Sign in
+        </button>
+        <p id="login-error" class="text-red-400 text-xs text-center hidden">Invalid API key</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- App -->
+  <div id="app" class="hidden flex flex-col h-full">
+
+  <!-- Header -->
+  <header class="h-10 flex-shrink-0 border-b border-zinc-800 bg-zinc-900 flex items-center justify-between px-4">
+    <div class="flex items-center gap-3">
+      <button onclick="toggleSidebar()" class="text-zinc-500 hover:text-zinc-300 transition-colors" title="Toggle scraper sidebar">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <span class="text-sm font-semibold tracking-tight">FrontBrowser <span class="text-violet-400 font-normal">Scraper</span></span>
+    </div>
+    <div class="flex items-center gap-3 text-xs">
+      <button onclick="toggleVncFullscreen()" class="text-zinc-400 hover:text-white transition-colors" title="VNC Fullscreen">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4"/></svg>
+      </button>
+      <a href="/" class="text-zinc-500 hover:text-zinc-300 transition-colors">Dashboard</a>
+      <a href="/agent" class="text-zinc-500 hover:text-zinc-300 transition-colors">Agent</a>
+      <div class="w-px h-4 bg-zinc-800"></div>
+      <span id="user-label" class="text-zinc-500 truncate max-w-[150px]"></span>
+      <button onclick="logout()" class="text-zinc-500 hover:text-red-400 transition-colors" title="Sign out">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main layout -->
+  <main class="flex-1 flex flex-row min-h-0 overflow-hidden">
+
+    <!-- Sidebar: Scraper List -->
+    <div id="sidebar" class="flex-shrink-0 border-r border-zinc-800 bg-zinc-900/50 flex flex-col overflow-hidden" style="width: 220px; min-width: 140px;">
+      <div class="flex-shrink-0 px-3 py-2 border-b border-zinc-800 flex items-center justify-between">
+        <span class="text-xs font-medium text-zinc-400 uppercase tracking-wider">Scrapers</span>
+        <button onclick="newScraper()" class="text-zinc-500 hover:text-violet-400 transition-colors" title="New scraper">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+        </button>
+      </div>
+      <div id="scraper-list" class="flex-1 overflow-y-auto custom-scroll">
+        <div class="px-3 py-4 text-xs text-zinc-600 text-center">No scrapers yet</div>
+      </div>
+    </div>
+
+    <!-- Sidebar splitter -->
+    <div id="sidebar-splitter" class="splitter-sidebar"></div>
+
+    <!-- Right content area -->
+    <div class="flex-1 flex flex-col min-h-0 overflow-hidden">
+
+      <!-- VNC panel (top) -->
+      <div id="vnc-panel" class="flex-shrink-0 overflow-hidden" style="height: 45%; min-height: 80px;">
+        <iframe id="vnc-frame" class="w-full h-full border-0" loading="lazy" allow="clipboard-read; clipboard-write"></iframe>
+      </div>
+      <button id="vnc-fullscreen-close" onclick="toggleVncFullscreen()" class="bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 hover:text-white border border-zinc-600 rounded-lg px-3 py-1.5 text-xs items-center gap-1.5 transition-colors backdrop-blur">
+        <svg class="w-3.5 h-3.5 inline mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        Exit fullscreen <span class="text-zinc-500 ml-1">Esc</span>
+      </button>
+
+      <!-- VNC vertical splitter -->
+      <div id="vnc-h-splitter" class="splitter-vnc-h"></div>
+
+      <!-- Scraper panel (bottom, tabbed) -->
+      <div class="flex-1 flex flex-col min-h-0 overflow-hidden">
+
+        <!-- Tab bar -->
+        <div class="flex-shrink-0 border-b border-zinc-800 flex items-center px-1">
+          <button class="tab-btn active text-xs font-medium px-3 py-2 border-b-2" data-tab="create" onclick="switchTab('create')">Create</button>
+          <button class="tab-btn text-xs font-medium px-3 py-2 border-b-2" data-tab="strategy" onclick="switchTab('strategy')">Strategy</button>
+          <button class="tab-btn text-xs font-medium px-3 py-2 border-b-2" data-tab="runs" onclick="switchTab('runs')">Runs</button>
+          <button class="tab-btn text-xs font-medium px-3 py-2 border-b-2" data-tab="settings" onclick="switchTab('settings')">Settings</button>
+          <div class="flex-1"></div>
+          <button id="run-now-btn" onclick="runScraper()" class="hidden text-xs bg-violet-600 hover:bg-violet-500 text-white font-medium px-3 py-1 rounded mr-2 transition-colors">Run Now</button>
+        </div>
+
+        <!-- Tab content -->
+        <div class="flex-1 overflow-y-auto custom-scroll p-4" id="tab-content">
+
+          <!-- Create tab -->
+          <div id="tab-create" class="tab-panel">
+            <div class="max-w-xl space-y-3">
+              <div>
+                <label class="text-xs text-zinc-400 block mb-1">URL <span class="text-red-400">*</span></label>
+                <input id="create-url" type="url" placeholder="https://example.com/products"
+                  class="w-full bg-zinc-900 border border-zinc-800 text-zinc-200 text-sm rounded-lg px-3 py-2 focus:outline-none focus:ring-1 focus:ring-violet-600">
+              </div>
+              <div>
+                <label class="text-xs text-zinc-400 block mb-1">Prompt <span class="text-red-400">*</span></label>
+                <textarea id="create-prompt" rows="3" placeholder="Extract product names, prices, and ratings..."
+                  class="w-full bg-zinc-900 border border-zinc-800 text-zinc-200 text-sm rounded-lg px-3 py-2 focus:outline-none focus:ring-1 focus:ring-violet-600 resize-none"></textarea>
+              </div>
+              <div>
+                <label class="text-xs text-zinc-400 block mb-1">Name <span class="text-zinc-600">(optional)</span></label>
+                <input id="create-name" type="text" placeholder="Auto-generated from URL"
+                  class="w-full bg-zinc-900 border border-zinc-800 text-zinc-200 text-sm rounded-lg px-3 py-2 focus:outline-none focus:ring-1 focus:ring-violet-600">
+              </div>
+              <details class="group">
+                <summary class="text-xs text-zinc-500 cursor-pointer hover:text-zinc-300 select-none">
+                  <span class="group-open:hidden">+ Schema (optional)</span>
+                  <span class="hidden group-open:inline">- Schema (optional)</span>
+                </summary>
+                <div class="mt-2">
+                  <textarea id="create-schema" rows="5" placeholder='{ "type": "array", "items": { "type": "object", "properties": { ... } } }'
+                    class="w-full bg-zinc-900 border border-zinc-800 text-zinc-200 text-sm rounded-lg px-3 py-2 focus:outline-none focus:ring-1 focus:ring-violet-600 resize-none font-mono text-xs"></textarea>
+                  <p id="schema-error" class="text-red-400 text-xs mt-1 hidden"></p>
+                </div>
+              </details>
+              <button id="create-btn" onclick="createScraper()" class="bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors">
+                Create Scraper
+              </button>
+            </div>
+            <!-- Generation progress -->
+            <div id="create-progress" class="hidden mt-4 max-w-xl">
+              <div class="border border-zinc-800 rounded-lg bg-zinc-900/50">
+                <div class="px-3 py-2 border-b border-zinc-800 flex items-center gap-2">
+                  <svg id="progress-spinner" class="spinner w-3.5 h-3.5 text-violet-400" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+                  <span id="progress-title" class="text-xs text-violet-400">Generating strategy...</span>
+                </div>
+                <div id="progress-log" class="p-3 space-y-1.5 max-h-48 overflow-y-auto custom-scroll text-xs"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Strategy tab -->
+          <div id="tab-strategy" class="tab-panel hidden">
+            <div id="strategy-empty" class="text-center text-zinc-600 py-12">
+              <div class="text-sm">Select a scraper to view its strategy</div>
+            </div>
+            <div id="strategy-content" class="hidden space-y-4">
+              <div class="flex items-center gap-2 mb-2">
+                <span class="text-xs font-medium text-zinc-400 uppercase tracking-wider">Strategy Code</span>
+                <div class="flex-1"></div>
+                <button id="strategy-edit-btn" onclick="toggleStrategyEdit()" class="text-xs text-zinc-500 hover:text-zinc-300 border border-zinc-700 px-2 py-0.5 rounded transition-colors">Edit</button>
+                <button id="strategy-save-btn" onclick="saveStrategy()" class="hidden text-xs bg-violet-600 hover:bg-violet-500 text-white px-2 py-0.5 rounded transition-colors">Save</button>
+                <button id="strategy-cancel-btn" onclick="cancelStrategyEdit()" class="hidden text-xs text-zinc-500 hover:text-zinc-300 border border-zinc-700 px-2 py-0.5 rounded transition-colors">Cancel</button>
+              </div>
+              <div id="strategy-editor-wrap" class="border border-zinc-800 rounded-lg overflow-hidden" style="height: 260px;"></div>
+              <!-- Validate function -->
+              <div>
+                <span class="text-xs font-medium text-zinc-400 uppercase tracking-wider">Validate Function</span>
+                <div id="validate-editor-wrap" class="mt-2 border border-zinc-800 rounded-lg overflow-hidden" style="height: 120px;"></div>
+              </div>
+              <!-- Analysis -->
+              <div id="strategy-analysis" class="hidden">
+                <span class="text-xs font-medium text-zinc-400 uppercase tracking-wider">Analysis</span>
+                <div id="analysis-content" class="mt-2 bg-zinc-900 border border-zinc-800 rounded-lg p-3 text-xs text-zinc-300 space-y-1"></div>
+              </div>
+              <!-- Version history -->
+              <div id="strategy-history" class="hidden">
+                <span class="text-xs font-medium text-zinc-400 uppercase tracking-wider">Version History</span>
+                <div id="history-chips" class="mt-2 flex flex-wrap gap-2"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Runs tab -->
+          <div id="tab-runs" class="tab-panel hidden">
+            <div id="runs-empty" class="text-center text-zinc-600 py-12">
+              <div class="text-sm">Select a scraper to view its runs</div>
+            </div>
+            <div id="runs-content" class="hidden">
+              <div id="runs-list" class="space-y-1"></div>
+              <div id="runs-none" class="hidden text-center text-zinc-600 py-8 text-sm">No runs yet</div>
+            </div>
+          </div>
+
+          <!-- Settings tab -->
+          <div id="tab-settings" class="tab-panel hidden">
+            <div id="settings-empty" class="text-center text-zinc-600 py-12">
+              <div class="text-sm">Select a scraper to view settings</div>
+            </div>
+            <div id="settings-content" class="hidden max-w-xl space-y-5">
+              <div>
+                <span class="text-xs font-medium text-zinc-400 uppercase tracking-wider">Scraper Info</span>
+                <div class="mt-2 bg-zinc-900 border border-zinc-800 rounded-lg p-3 space-y-2 text-sm">
+                  <div class="flex justify-between"><span class="text-zinc-500">Name</span><span id="settings-name" class="text-zinc-200"></span></div>
+                  <div class="flex justify-between"><span class="text-zinc-500">URL</span><a id="settings-url" href="#" target="_blank" class="text-violet-400 hover:underline truncate max-w-[300px]"></a></div>
+                  <div class="flex justify-between"><span class="text-zinc-500">Prompt</span><span id="settings-prompt" class="text-zinc-200 text-right max-w-[300px] truncate"></span></div>
+                  <div class="flex justify-between"><span class="text-zinc-500">Created</span><span id="settings-created" class="text-zinc-200"></span></div>
+                  <div class="flex justify-between"><span class="text-zinc-500">Status</span><span id="settings-status" class="text-zinc-200"></span></div>
+                </div>
+              </div>
+              <div>
+                <span class="text-xs font-medium text-zinc-400 uppercase tracking-wider">Configuration</span>
+                <div class="mt-2 bg-zinc-900 border border-zinc-800 rounded-lg p-3 space-y-2 text-sm">
+                  <div class="flex justify-between"><span class="text-zinc-500">Max Pages</span><span id="settings-maxpages" class="text-zinc-200">1</span></div>
+                  <div class="flex justify-between"><span class="text-zinc-500">Timeout</span><span id="settings-timeout" class="text-zinc-200">30s</span></div>
+                </div>
+              </div>
+              <div>
+                <span class="text-xs font-medium text-zinc-400 uppercase tracking-wider">Healing Status</span>
+                <div class="mt-2 bg-zinc-900 border border-zinc-800 rounded-lg p-3 space-y-2 text-sm">
+                  <div class="flex justify-between"><span class="text-zinc-500">Heal Count</span><span id="settings-healcount" class="text-zinc-200">0</span></div>
+                  <div class="flex justify-between"><span class="text-zinc-500">Consecutive Failures</span><span id="settings-failures" class="text-zinc-200">0</span></div>
+                </div>
+              </div>
+              <div class="flex gap-2">
+                <button onclick="healScraper()" class="text-xs bg-amber-600 hover:bg-amber-500 text-white font-medium px-3 py-1.5 rounded-lg transition-colors">Force Heal</button>
+                <button id="toggle-disable-btn" onclick="toggleDisable()" class="text-xs bg-zinc-700 hover:bg-zinc-600 text-white font-medium px-3 py-1.5 rounded-lg transition-colors">Disable Scraper</button>
+              </div>
+              <div class="border-t border-zinc-800 pt-4">
+                <span class="text-xs font-medium text-red-400 uppercase tracking-wider">Danger Zone</span>
+                <div class="mt-2">
+                  <button onclick="deleteScraper(selectedScraperId)" class="text-xs bg-red-600 hover:bg-red-500 text-white font-medium px-3 py-1.5 rounded-lg transition-colors">Delete Scraper</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+        </div><!-- /tab-content -->
+      </div><!-- /scraper panel -->
+
+      <!-- Status bar -->
+      <div id="status-bar" class="flex-shrink-0 h-7 border-t border-zinc-800 bg-zinc-900 flex items-center px-4 gap-2 text-xs">
+        <span id="status-dot" class="w-1.5 h-1.5 rounded-full bg-zinc-600 flex-shrink-0"></span>
+        <span id="status-text" class="text-zinc-500 truncate">Ready</span>
+      </div>
+
+    </div><!-- /right content -->
+  </main>
+  </div><!-- /app -->
+
+  <script>
+    // ========== Auth ==========
+    let API_KEY = new URLSearchParams(location.search).get('apiKey') || localStorage.getItem('fb-api-key') || '';
+    let authHeader = API_KEY ? { 'X-API-Key': API_KEY } : {};
+    let authParam = API_KEY ? '?apiKey=' + API_KEY : '';
+
+    function setApiKey(key) {
+      API_KEY = key;
+      authHeader = { 'X-API-Key': key };
+      authParam = '?apiKey=' + key;
+      localStorage.setItem('fb-api-key', key);
+    }
+
+    async function submitApiKey() {
+      const input = document.getElementById('api-key-input');
+      const key = input.value.trim();
+      if (!key) return;
+      try {
+        const res = await fetch('/sessions', { headers: { 'X-API-Key': key } });
+        if (!res.ok) throw new Error();
+        setApiKey(key);
+        document.getElementById('login-screen').classList.add('hidden');
+        initApp();
+      } catch {
+        document.getElementById('login-error').classList.remove('hidden');
+        input.select();
+      }
+    }
+
+    function logout() {
+      localStorage.removeItem('fb-api-key');
+      API_KEY = ''; authHeader = {}; authParam = '';
+      if (refreshInterval) clearInterval(refreshInterval);
+      if (genEventSource) { genEventSource.close(); genEventSource = null; }
+      document.getElementById('vnc-frame').src = '';
+      document.getElementById('app').classList.add('hidden');
+      document.getElementById('login-screen').classList.remove('hidden');
+      document.getElementById('api-key-input').value = '';
+      document.getElementById('user-label').textContent = '';
+    }
+
+    // ========== Sidebar ==========
+    function toggleSidebar() {
+      const sidebar = document.getElementById('sidebar');
+      sidebar.classList.toggle('collapsed');
+      localStorage.setItem('fb-scraper-sidebar', sidebar.classList.contains('collapsed') ? 'collapsed' : 'open');
+    }
+
+    // ========== State ==========
+    let scrapers = [];
+    let selectedScraperId = null;
+    let currentTab = 'create';
+    let refreshInterval = null;
+    let genEventSource = null;
+    let strategyEditor = null;
+    let validateEditor = null;
+    let strategyEditable = false;
+    let selectedScraperData = null;
+
+    // ========== Helpers ==========
+    function esc(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function relativeTime(ts) {
+      if (!ts) return '';
+      const d = typeof ts === 'string' ? new Date(ts) : new Date(ts);
+      const secs = Math.floor((Date.now() - d.getTime()) / 1000);
+      if (secs < 0) return 'just now';
+      if (secs < 60) return 'just now';
+      if (secs < 3600) return Math.floor(secs / 60) + 'm ago';
+      if (secs < 86400) return Math.floor(secs / 3600) + 'h ago';
+      return Math.floor(secs / 86400) + 'd ago';
+    }
+
+    function truncate(s, max) {
+      if (!s) return '';
+      return s.length > max ? s.slice(0, max) + '...' : s;
+    }
+
+    function formatCost(usd) {
+      if (!usd || usd === 0) return '';
+      if (usd < 0.01) return '$' + usd.toFixed(4);
+      return '$' + usd.toFixed(2);
+    }
+
+    function hostname(url) {
+      try { return new URL(url).hostname; } catch { return url; }
+    }
+
+    function statusDot(status) {
+      switch (status) {
+        case 'active': return '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500 flex-shrink-0 inline-block"></span>';
+        case 'generating': case 'healing': return '<span class="w-1.5 h-1.5 rounded-full bg-amber-500 pulse-dot flex-shrink-0 inline-block"></span>';
+        case 'broken': case 'error': return '<span class="w-1.5 h-1.5 rounded-full bg-red-500 flex-shrink-0 inline-block"></span>';
+        case 'disabled': return '<span class="w-1.5 h-1.5 rounded-full bg-zinc-500 flex-shrink-0 inline-block"></span>';
+        default: return '<span class="w-1.5 h-1.5 rounded-full bg-zinc-600 flex-shrink-0 inline-block"></span>';
+      }
+    }
+
+    function formatDuration(ms) {
+      if (!ms) return '-';
+      if (ms < 1000) return ms + 'ms';
+      return (ms / 1000).toFixed(1) + 's';
+    }
+
+    function setStatus(dot, text) {
+      const dotEl = document.getElementById('status-dot');
+      const textEl = document.getElementById('status-text');
+      dotEl.className = 'w-1.5 h-1.5 rounded-full flex-shrink-0 ' + dot;
+      textEl.textContent = text;
+    }
+
+    // ========== API ==========
+    async function apiFetch(path, opts = {}) {
+      const res = await fetch(path, {
+        ...opts,
+        headers: { ...authHeader, ...(opts.headers || {}) },
+      });
+      return res;
+    }
+
+    // ========== Scraper List ==========
+    async function loadScrapers() {
+      try {
+        const res = await apiFetch('/scraper?json=true');
+        if (!res.ok) return;
+        const data = await res.json();
+        scrapers = data.scrapers || [];
+        renderScraperList();
+      } catch {}
+    }
+
+    function renderScraperList() {
+      const container = document.getElementById('scraper-list');
+      if (scrapers.length === 0) {
+        container.innerHTML = '<div class="px-3 py-4 text-xs text-zinc-600 text-center">No scrapers yet</div>';
+        return;
+      }
+      container.innerHTML = '';
+      for (const s of scrapers) {
+        const isActive = selectedScraperId === s.id;
+        const item = document.createElement('div');
+        item.className = 'scraper-item group border-l-2 px-3 py-2 cursor-pointer relative' + (isActive ? ' active' : '');
+        item.addEventListener('click', () => selectScraper(s.id));
+
+        const dot = statusDot(s.status);
+        const lastRun = s.lastRunAt ? relativeTime(s.lastRunAt) : 'never';
+
+        item.innerHTML = '<div class="flex items-center gap-1.5">'
+          + dot
+          + '<span class="text-xs text-zinc-200 truncate flex-1">' + esc(truncate(s.name || 'Untitled', 24)) + '</span>'
+          + '<button class="scraper-delete-btn hidden group-hover:flex flex-shrink-0 text-zinc-600 hover:text-red-400 transition-colors p-0.5" title="Delete" data-id="' + s.id + '">'
+          + '<svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>'
+          + '</button>'
+          + '</div>'
+          + '<div class="text-xs text-zinc-600 truncate mt-0.5">' + esc(truncate(hostname(s.url), 28)) + '</div>'
+          + '<div class="text-xs text-zinc-700 mt-0.5">' + lastRun + '</div>';
+
+        const delBtn = item.querySelector('.scraper-delete-btn');
+        delBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          deleteScraper(s.id);
+        });
+
+        container.appendChild(item);
+      }
+    }
+
+    // ========== Select Scraper ==========
+    async function selectScraper(id) {
+      selectedScraperId = id;
+      renderScraperList();
+      document.getElementById('run-now-btn').classList.remove('hidden');
+
+      try {
+        const res = await apiFetch('/scraper/' + id);
+        if (!res.ok) throw new Error('Failed to load scraper');
+        selectedScraperData = await res.json();
+      } catch (err) {
+        setStatus('bg-red-500', 'Error: ' + err.message);
+        return;
+      }
+
+      // If not on create tab, refresh current tab
+      if (currentTab === 'create') switchTab('strategy');
+      else refreshCurrentTab();
+    }
+
+    function refreshCurrentTab() {
+      if (!selectedScraperId || !selectedScraperData) return;
+      const s = selectedScraperData;
+      switch (currentTab) {
+        case 'strategy': loadStrategy(selectedScraperId); break;
+        case 'runs': loadRuns(selectedScraperId); break;
+        case 'settings': renderSettings(s); break;
+      }
+    }
+
+    // ========== Tabs ==========
+    function switchTab(tab) {
+      currentTab = tab;
+      document.querySelectorAll('.tab-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.tab === tab);
+      });
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+      const panel = document.getElementById('tab-' + tab);
+      if (panel) panel.classList.remove('hidden');
+
+      // Show/hide Run Now button
+      const runBtn = document.getElementById('run-now-btn');
+      runBtn.classList.toggle('hidden', !selectedScraperId || tab === 'create');
+
+      if (selectedScraperId) refreshCurrentTab();
+
+      // Initialize CodeMirror when strategy tab is first shown
+      if (tab === 'strategy' && !strategyEditor) {
+        setTimeout(initEditors, 50);
+      }
+    }
+
+    // ========== Create Scraper ==========
+    async function createScraper() {
+      const url = document.getElementById('create-url').value.trim();
+      const prompt = document.getElementById('create-prompt').value.trim();
+      const name = document.getElementById('create-name').value.trim();
+      const schemaRaw = document.getElementById('create-schema').value.trim();
+
+      if (!url) { document.getElementById('create-url').focus(); return; }
+      if (!prompt) { document.getElementById('create-prompt').focus(); return; }
+
+      // Validate schema JSON if provided
+      let schema = undefined;
+      if (schemaRaw) {
+        try {
+          schema = JSON.parse(schemaRaw);
+          document.getElementById('schema-error').classList.add('hidden');
+        } catch (e) {
+          document.getElementById('schema-error').textContent = 'Invalid JSON: ' + e.message;
+          document.getElementById('schema-error').classList.remove('hidden');
+          return;
+        }
+      }
+
+      const btn = document.getElementById('create-btn');
+      btn.disabled = true;
+      btn.innerHTML = '<svg class="spinner inline w-4 h-4 mr-1" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.3"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>Creating...';
+      btn.className = 'bg-zinc-700 text-zinc-400 text-sm font-medium px-4 py-2 rounded-lg cursor-wait';
+
+      setStatus('bg-amber-500 pulse-dot', 'Creating scraper...');
+
+      try {
+        const body = { url, prompt };
+        if (name) body.name = name;
+        if (schema) body.schema = schema;
+
+        const res = await apiFetch('/scraper', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          throw new Error(d.error || 'Failed to create scraper');
+        }
+
+        const data = await res.json();
+        const scraperId = data.scraperId;
+        const taskId = data.taskId;
+
+        // Show progress
+        const progressEl = document.getElementById('create-progress');
+        progressEl.classList.remove('hidden');
+        document.getElementById('progress-log').innerHTML = '';
+        document.getElementById('progress-title').textContent = 'Generating strategy...';
+
+        if (taskId) {
+          connectGenerationStream(taskId, scraperId);
+        } else {
+          // No task, strategy was synchronous
+          finishCreate(scraperId);
+        }
+      } catch (err) {
+        setStatus('bg-red-500', 'Error: ' + err.message);
+        resetCreateBtn();
+      }
+    }
+
+    function connectGenerationStream(taskId, scraperId) {
+      if (genEventSource) { genEventSource.close(); genEventSource = null; }
+
+      const url = '/agent/stream/' + taskId + '?apiKey=' + encodeURIComponent(API_KEY);
+      genEventSource = new EventSource(url);
+      let stepCount = 0;
+
+      genEventSource.addEventListener('action', (e) => {
+        try {
+          const data = JSON.parse(e.data);
+          stepCount++;
+          const log = document.getElementById('progress-log');
+          const tools = (data.tools || []).filter(t => t.name !== 'think');
+          const toolNames = tools.map(t => t.name).join(', ') || 'thinking';
+          const div = document.createElement('div');
+          div.className = 'text-zinc-400';
+          div.innerHTML = '<span class="text-zinc-600">Step ' + stepCount + '</span> ' + esc(toolNames);
+          log.appendChild(div);
+          log.scrollTop = log.scrollHeight;
+          setStatus('bg-amber-500 pulse-dot', 'Generating... Step ' + stepCount + ' - ' + toolNames);
+        } catch {}
+      });
+
+      genEventSource.addEventListener('done', (e) => {
+        try {
+          const data = JSON.parse(e.data);
+          const costStr = formatCost(data.totalCost);
+          document.getElementById('progress-title').textContent = 'Complete!' + (costStr ? ' (' + costStr + ')' : '');
+          document.getElementById('progress-spinner').classList.remove('spinner');
+          document.getElementById('progress-spinner').innerHTML = '<path fill="currentColor" d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>';
+        } catch {}
+        genEventSource.close();
+        genEventSource = null;
+        finishCreate(scraperId);
+      });
+
+      genEventSource.addEventListener('error', (e) => {
+        if (e.data) {
+          try {
+            const data = JSON.parse(e.data);
+            if (data.message) {
+              setStatus('bg-red-500', 'Error: ' + data.message);
+              document.getElementById('progress-title').textContent = 'Error: ' + data.message;
+            }
+          } catch {}
+        }
+        if (genEventSource && genEventSource.readyState === EventSource.CLOSED) {
+          genEventSource = null;
+          resetCreateBtn();
+        }
+      });
+
+      genEventSource.onerror = () => {
+        if (genEventSource && genEventSource.readyState === EventSource.CLOSED) {
+          genEventSource = null;
+          resetCreateBtn();
+          finishCreate(scraperId);
+        }
+      };
+    }
+
+    function finishCreate(scraperId) {
+      resetCreateBtn();
+      setStatus('bg-emerald-500', 'Scraper created successfully');
+      // Clear form
+      document.getElementById('create-url').value = '';
+      document.getElementById('create-prompt').value = '';
+      document.getElementById('create-name').value = '';
+      document.getElementById('create-schema').value = '';
+      document.getElementById('create-progress').classList.add('hidden');
+      // Reload list and select new scraper
+      loadScrapers().then(() => {
+        selectScraper(scraperId);
+        switchTab('strategy');
+      });
+    }
+
+    function resetCreateBtn() {
+      const btn = document.getElementById('create-btn');
+      btn.disabled = false;
+      btn.textContent = 'Create Scraper';
+      btn.className = 'bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors';
+    }
+
+    // ========== Strategy Tab ==========
+    function initEditors() {
+      if (strategyEditor) return;
+      const wrap = document.getElementById('strategy-editor-wrap');
+      if (!wrap || wrap.offsetHeight === 0) return;
+
+      strategyEditor = CodeMirror(wrap, {
+        value: '',
+        mode: 'javascript',
+        theme: 'material-darker',
+        lineNumbers: true,
+        matchBrackets: true,
+        autoCloseBrackets: true,
+        readOnly: true,
+        tabSize: 2,
+      });
+
+      const vWrap = document.getElementById('validate-editor-wrap');
+      validateEditor = CodeMirror(vWrap, {
+        value: '',
+        mode: 'javascript',
+        theme: 'material-darker',
+        lineNumbers: true,
+        matchBrackets: true,
+        readOnly: true,
+        tabSize: 2,
+      });
+
+      if (selectedScraperId) loadStrategy(selectedScraperId);
+    }
+
+    async function loadStrategy(id) {
+      document.getElementById('strategy-empty').classList.add('hidden');
+      document.getElementById('strategy-content').classList.remove('hidden');
+
+      try {
+        const res = await apiFetch('/scraper/' + id + '/strategy');
+        if (!res.ok) throw new Error('No strategy found');
+        const data = await res.json();
+
+        if (strategyEditor) {
+          strategyEditor.setValue(data.strategy || '// No strategy code');
+          strategyEditor.refresh();
+        }
+        if (validateEditor) {
+          validateEditor.setValue(data.validateFn || '// No validate function');
+          validateEditor.refresh();
+        }
+
+        // Analysis
+        const analysisEl = document.getElementById('strategy-analysis');
+        const analysisContent = document.getElementById('analysis-content');
+        if (data.analysis) {
+          analysisEl.classList.remove('hidden');
+          let html = '';
+          const a = data.analysis;
+          if (a.pageType) html += '<div><span class="text-zinc-500">Page Type:</span> ' + esc(a.pageType) + '</div>';
+          if (a.pagination) html += '<div><span class="text-zinc-500">Pagination:</span> ' + esc(JSON.stringify(a.pagination)) + '</div>';
+          if (a.selectors) html += '<div><span class="text-zinc-500">Selectors:</span> ' + esc(JSON.stringify(a.selectors)) + '</div>';
+          if (a.fields) html += '<div><span class="text-zinc-500">Fields:</span> ' + esc(Array.isArray(a.fields) ? a.fields.join(', ') : JSON.stringify(a.fields)) + '</div>';
+          analysisContent.innerHTML = html || '<div class="text-zinc-600">No analysis data</div>';
+        } else {
+          analysisEl.classList.add('hidden');
+        }
+
+        // Load version history
+        loadStrategyHistory(id);
+      } catch (err) {
+        if (strategyEditor) strategyEditor.setValue('// ' + err.message);
+        document.getElementById('strategy-analysis').classList.add('hidden');
+        document.getElementById('strategy-history').classList.add('hidden');
+      }
+    }
+
+    async function loadStrategyHistory(id) {
+      try {
+        const res = await apiFetch('/scraper/' + id + '/strategy/history');
+        if (!res.ok) return;
+        const data = await res.json();
+        const history = data.history || [];
+        const container = document.getElementById('history-chips');
+        const wrapper = document.getElementById('strategy-history');
+
+        if (history.length === 0) {
+          wrapper.classList.add('hidden');
+          return;
+        }
+
+        wrapper.classList.remove('hidden');
+        container.innerHTML = '';
+        for (const h of history) {
+          const chip = document.createElement('button');
+          chip.className = 'text-xs px-2 py-1 rounded border transition-colors '
+            + (h.id === (data.currentId || history[0]?.id)
+              ? 'border-violet-600 text-violet-400 bg-violet-600/10'
+              : 'border-zinc-700 text-zinc-500 hover:text-zinc-300 hover:border-zinc-500');
+          chip.textContent = 'v' + h.version + ' - ' + relativeTime(h.createdAt);
+          chip.title = h.reason || '';
+          container.appendChild(chip);
+        }
+      } catch {}
+    }
+
+    function toggleStrategyEdit() {
+      strategyEditable = true;
+      if (strategyEditor) strategyEditor.setOption('readOnly', false);
+      document.getElementById('strategy-edit-btn').classList.add('hidden');
+      document.getElementById('strategy-save-btn').classList.remove('hidden');
+      document.getElementById('strategy-cancel-btn').classList.remove('hidden');
+      if (strategyEditor) strategyEditor.focus();
+    }
+
+    function cancelStrategyEdit() {
+      strategyEditable = false;
+      if (strategyEditor) strategyEditor.setOption('readOnly', true);
+      document.getElementById('strategy-edit-btn').classList.remove('hidden');
+      document.getElementById('strategy-save-btn').classList.add('hidden');
+      document.getElementById('strategy-cancel-btn').classList.add('hidden');
+      // Reload to discard changes
+      if (selectedScraperId) loadStrategy(selectedScraperId);
+    }
+
+    async function saveStrategy() {
+      if (!selectedScraperId || !strategyEditor) return;
+      const strategy = strategyEditor.getValue();
+
+      setStatus('bg-amber-500 pulse-dot', 'Saving strategy...');
+      try {
+        const body = { strategy };
+        if (validateEditor) body.validateFn = validateEditor.getValue();
+
+        const res = await apiFetch('/scraper/' + selectedScraperId + '/strategy', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          throw new Error(d.error || 'Failed to save');
+        }
+
+        setStatus('bg-emerald-500', 'Strategy saved');
+        cancelStrategyEdit();
+        loadStrategyHistory(selectedScraperId);
+      } catch (err) {
+        setStatus('bg-red-500', 'Save failed: ' + err.message);
+      }
+    }
+
+    // ========== Runs Tab ==========
+    async function loadRuns(id) {
+      document.getElementById('runs-empty').classList.add('hidden');
+      document.getElementById('runs-content').classList.remove('hidden');
+
+      try {
+        const res = await apiFetch('/scraper/' + id + '/runs');
+        if (!res.ok) throw new Error('Failed to load runs');
+        const data = await res.json();
+        const runs = data.runs || [];
+        renderRuns(runs);
+      } catch (err) {
+        document.getElementById('runs-list').innerHTML = '<div class="text-red-400 text-xs">' + esc(err.message) + '</div>';
+      }
+    }
+
+    function renderRuns(runs) {
+      const list = document.getElementById('runs-list');
+      const noneEl = document.getElementById('runs-none');
+
+      if (runs.length === 0) {
+        list.innerHTML = '';
+        noneEl.classList.remove('hidden');
+        return;
+      }
+
+      noneEl.classList.add('hidden');
+      list.innerHTML = '';
+
+      for (const r of runs) {
+        const row = document.createElement('div');
+        row.className = 'border border-zinc-800 rounded-lg overflow-hidden';
+
+        const statusIcon = r.status === 'success' ? '<span class="text-emerald-400">&#10003;</span>'
+          : r.status === 'healed' ? '<span class="text-amber-400">&#9877;</span>'
+          : '<span class="text-red-400">&#10007;</span>';
+
+        const costStr = formatCost(r.llmCostUsd);
+        const items = r.itemCount != null ? r.itemCount + ' items' : '-';
+        const duration = formatDuration(r.durationMs);
+
+        let headerHtml = '<div class="flex items-center gap-3 px-3 py-2 cursor-pointer hover:bg-zinc-900/50 transition-colors run-row-header">'
+          + '<span class="text-sm">' + statusIcon + '</span>'
+          + '<span class="text-xs text-zinc-300">' + items + '</span>'
+          + '<span class="text-xs text-zinc-500">' + duration + '</span>'
+          + (costStr ? '<span class="text-xs text-zinc-500">' + costStr + '</span>' : '')
+          + '<span class="flex-1"></span>'
+          + '<span class="text-xs text-zinc-600">' + relativeTime(r.createdAt || r.timestamp) + '</span>'
+          + '<svg class="w-3 h-3 text-zinc-600 run-chevron transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>'
+          + '</div>';
+
+        let expandHtml = '<div class="run-expand border-t border-zinc-800">'
+          + '<div class="p-3 space-y-2">';
+
+        if (r.output) {
+          expandHtml += '<div><span class="text-xs text-zinc-400 font-medium">Data:</span>'
+            + '<pre class="mt-1 text-xs text-zinc-300 bg-zinc-950 rounded p-2 overflow-x-auto max-h-60 overflow-y-auto custom-scroll">' + esc(JSON.stringify(r.output, null, 2)) + '</pre></div>';
+        }
+
+        if (r.error) {
+          expandHtml += '<div><span class="text-xs text-red-400 font-medium">Error:</span>'
+            + '<pre class="mt-1 text-xs text-red-300 bg-zinc-950 rounded p-2 overflow-x-auto">' + esc(r.error) + '</pre></div>';
+        }
+
+        if (r.validationIssues && r.validationIssues.length > 0) {
+          expandHtml += '<div><span class="text-xs text-amber-400 font-medium">Validation Issues:</span><ul class="mt-1 text-xs text-amber-300 space-y-0.5 list-disc ml-4">';
+          for (const issue of r.validationIssues) {
+            expandHtml += '<li>' + esc(issue) + '</li>';
+          }
+          expandHtml += '</ul></div>';
+        }
+
+        if (r.llmCalls || r.cacheHits) {
+          expandHtml += '<div class="flex gap-4 text-xs text-zinc-500">'
+            + (r.llmCalls ? '<span>LLM calls: ' + r.llmCalls + '</span>' : '')
+            + (r.cacheHits ? '<span>Cache hits: ' + r.cacheHits + '</span>' : '')
+            + (costStr ? '<span>Cost: ' + costStr + '</span>' : '')
+            + '</div>';
+        }
+
+        expandHtml += '</div></div>';
+
+        row.innerHTML = headerHtml + expandHtml;
+
+        // Toggle expand
+        row.querySelector('.run-row-header').addEventListener('click', () => {
+          const expand = row.querySelector('.run-expand');
+          const chevron = row.querySelector('.run-chevron');
+          expand.classList.toggle('open');
+          chevron.style.transform = expand.classList.contains('open') ? 'rotate(180deg)' : '';
+        });
+
+        list.appendChild(row);
+      }
+    }
+
+    // ========== Settings Tab ==========
+    function renderSettings(s) {
+      document.getElementById('settings-empty').classList.add('hidden');
+      document.getElementById('settings-content').classList.remove('hidden');
+
+      document.getElementById('settings-name').textContent = s.name || 'Untitled';
+      const urlEl = document.getElementById('settings-url');
+      urlEl.textContent = truncate(s.url, 50);
+      urlEl.href = s.url;
+      document.getElementById('settings-prompt').textContent = s.prompt || '-';
+      document.getElementById('settings-prompt').title = s.prompt || '';
+      document.getElementById('settings-created').textContent = s.createdAt ? new Date(s.createdAt).toLocaleString() : '-';
+      document.getElementById('settings-status').textContent = s.status || '-';
+
+      const config = s.config || {};
+      document.getElementById('settings-maxpages').textContent = config.maxPages || '1';
+      document.getElementById('settings-timeout').textContent = (config.timeout || 30) + 's';
+
+      document.getElementById('settings-healcount').textContent = s.healCount || '0';
+      document.getElementById('settings-failures').textContent = s.consecutiveFailures || '0';
+
+      const toggleBtn = document.getElementById('toggle-disable-btn');
+      if (s.status === 'disabled') {
+        toggleBtn.textContent = 'Enable Scraper';
+        toggleBtn.className = 'text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-medium px-3 py-1.5 rounded-lg transition-colors';
+      } else {
+        toggleBtn.textContent = 'Disable Scraper';
+        toggleBtn.className = 'text-xs bg-zinc-700 hover:bg-zinc-600 text-white font-medium px-3 py-1.5 rounded-lg transition-colors';
+      }
+    }
+
+    // ========== Actions ==========
+    async function runScraper(id) {
+      const scraperId = id || selectedScraperId;
+      if (!scraperId) return;
+
+      setStatus('bg-amber-500 pulse-dot', 'Running scraper...');
+      try {
+        const res = await apiFetch('/scraper/' + scraperId + '/run', { method: 'POST' });
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          throw new Error(d.error || 'Run failed');
+        }
+        const data = await res.json();
+        const items = data.data ? (Array.isArray(data.data) ? data.data.length : 1) : 0;
+        setStatus('bg-emerald-500', 'Run complete - ' + items + ' item(s) extracted');
+        if (currentTab === 'runs') loadRuns(scraperId);
+        loadScrapers();
+      } catch (err) {
+        setStatus('bg-red-500', 'Run failed: ' + err.message);
+      }
+    }
+
+    async function healScraper(id) {
+      const scraperId = id || selectedScraperId;
+      if (!scraperId) return;
+
+      setStatus('bg-amber-500 pulse-dot', 'Healing scraper...');
+      try {
+        const res = await apiFetch('/scraper/' + scraperId + '/heal', { method: 'POST' });
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          throw new Error(d.error || 'Heal failed');
+        }
+        setStatus('bg-emerald-500', 'Heal initiated');
+        loadScrapers();
+        if (selectedScraperId === scraperId) {
+          setTimeout(() => selectScraper(scraperId), 2000);
+        }
+      } catch (err) {
+        setStatus('bg-red-500', 'Heal failed: ' + err.message);
+      }
+    }
+
+    async function deleteScraper(id) {
+      if (!id) return;
+      if (!confirm('Delete this scraper? This cannot be undone.')) return;
+
+      setStatus('bg-amber-500 pulse-dot', 'Deleting scraper...');
+      try {
+        const res = await apiFetch('/scraper/' + id, { method: 'DELETE' });
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          throw new Error(d.error || 'Delete failed');
+        }
+        setStatus('bg-emerald-500', 'Scraper deleted');
+        if (selectedScraperId === id) {
+          selectedScraperId = null;
+          selectedScraperData = null;
+          document.getElementById('run-now-btn').classList.add('hidden');
+          switchTab('create');
+        }
+        loadScrapers();
+      } catch (err) {
+        setStatus('bg-red-500', 'Delete failed: ' + err.message);
+      }
+    }
+
+    async function toggleDisable() {
+      if (!selectedScraperId || !selectedScraperData) return;
+      // Toggle via a PATCH or re-create; for now, we'll just re-fetch after a hypothetical toggle
+      // Since the API spec doesn't list a toggle endpoint, simulate via settings approach
+      setStatus('bg-zinc-500', 'Toggle not yet supported by API');
+    }
+
+    function newScraper() {
+      selectedScraperId = null;
+      selectedScraperData = null;
+      document.getElementById('run-now-btn').classList.add('hidden');
+      renderScraperList();
+      switchTab('create');
+      document.getElementById('create-url').focus();
+    }
+
+    // ========== VNC ==========
+    function toggleVncFullscreen() {
+      document.getElementById('vnc-panel').classList.toggle('vnc-fullscreen');
+      setTimeout(() => {
+        window.dispatchEvent(new Event('resize'));
+        try { document.getElementById('vnc-frame').contentWindow.dispatchEvent(new Event('resize')); } catch {}
+      }, 50);
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && document.getElementById('vnc-panel').classList.contains('vnc-fullscreen')) {
+        toggleVncFullscreen();
+      }
+    });
+
+    window.addEventListener('message', (e) => {
+      if (e.data?.type === 'vnc-clipboard' && typeof e.data.text === 'string') {
+        try { navigator.clipboard.writeText(e.data.text).catch(() => {}); } catch {}
+      }
+    });
+
+    // ========== Splitters ==========
+    function initSidebarSplitter() {
+      const splitter = document.getElementById('sidebar-splitter');
+      const sidebar = document.getElementById('sidebar');
+      const container = splitter.parentElement;
+      let dragging = false;
+
+      const saved = localStorage.getItem('fb-scraper-sidebar-w');
+      if (saved) sidebar.style.width = saved;
+
+      splitter.addEventListener('mousedown', (e) => {
+        if (sidebar.classList.contains('collapsed')) return;
+        e.preventDefault(); dragging = true;
+        splitter.classList.add('active');
+        document.body.classList.add('dragging-col');
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+      });
+
+      function onMove(e) {
+        if (!dragging) return;
+        const rect = container.getBoundingClientRect();
+        const w = Math.max(140, Math.min(400, e.clientX - rect.left));
+        sidebar.style.width = w + 'px';
+      }
+
+      function onUp() {
+        dragging = false;
+        splitter.classList.remove('active');
+        document.body.classList.remove('dragging-col');
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        localStorage.setItem('fb-scraper-sidebar-w', sidebar.style.width);
+      }
+    }
+
+    function initVncSplitter() {
+      const splitter = document.getElementById('vnc-h-splitter');
+      const vncPanel = document.getElementById('vnc-panel');
+      const container = splitter.parentElement;
+      let dragging = false;
+
+      const saved = localStorage.getItem('fb-scraper-vnc-h');
+      if (saved) vncPanel.style.height = saved;
+
+      splitter.addEventListener('mousedown', (e) => {
+        e.preventDefault(); dragging = true;
+        splitter.classList.add('active');
+        document.body.classList.add('dragging-row');
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+      });
+
+      function onMove(e) {
+        if (!dragging) return;
+        const rect = container.getBoundingClientRect();
+        const h = Math.max(80, Math.min(rect.height - 120, e.clientY - rect.top));
+        vncPanel.style.height = h + 'px';
+      }
+
+      function onUp() {
+        dragging = false;
+        splitter.classList.remove('active');
+        document.body.classList.remove('dragging-row');
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        localStorage.setItem('fb-scraper-vnc-h', vncPanel.style.height);
+        // Refresh CodeMirror after resize
+        if (strategyEditor) setTimeout(() => strategyEditor.refresh(), 50);
+        if (validateEditor) setTimeout(() => validateEditor.refresh(), 50);
+      }
+
+      // Touch support
+      splitter.addEventListener('touchstart', (e) => {
+        e.preventDefault(); dragging = true;
+        splitter.classList.add('active');
+        document.body.classList.add('dragging-row');
+      }, { passive: false });
+
+      document.addEventListener('touchmove', (e) => {
+        if (!dragging) return;
+        const rect = container.getBoundingClientRect();
+        const h = Math.max(80, Math.min(rect.height - 120, e.touches[0].clientY - rect.top));
+        vncPanel.style.height = h + 'px';
+      }, { passive: false });
+
+      document.addEventListener('touchend', () => {
+        if (!dragging) return;
+        dragging = false;
+        splitter.classList.remove('active');
+        document.body.classList.remove('dragging-row');
+        localStorage.setItem('fb-scraper-vnc-h', vncPanel.style.height);
+      });
+    }
+
+    // ========== User Info ==========
+    async function fetchMe() {
+      try {
+        const res = await fetch('/me', { headers: authHeader });
+        if (res.ok) {
+          const data = await res.json();
+          document.getElementById('user-label').textContent = data.label + ' (' + data.keyPrefix + ')';
+          document.getElementById('user-label').title = 'Tenant: ' + data.tenantId;
+        }
+      } catch {}
+    }
+
+    // ========== Init ==========
+    function initApp() {
+      document.getElementById('app').classList.remove('hidden');
+      document.getElementById('vnc-frame').src = '/vnc' + authParam;
+
+      // Restore sidebar collapsed state
+      if (localStorage.getItem('fb-scraper-sidebar') === 'collapsed') {
+        document.getElementById('sidebar').classList.add('collapsed');
+      }
+
+      fetchMe();
+      loadScrapers();
+      refreshInterval = setInterval(loadScrapers, 10000);
+      initSidebarSplitter();
+      initVncSplitter();
+      switchTab('create');
+    }
+
+    // Check if we already have a valid key
+    if (API_KEY) {
+      fetch('/sessions', { headers: authHeader }).then(res => {
+        if (res.ok) {
+          initApp();
+        } else {
+          localStorage.removeItem('fb-api-key');
+          API_KEY = ''; authHeader = {};
+          document.getElementById('login-screen').classList.remove('hidden');
+        }
+      }).catch(() => {
+        document.getElementById('login-screen').classList.remove('hidden');
+      });
+    } else {
+      document.getElementById('login-screen').classList.remove('hidden');
+    }
+  </script>
+</body>
+</html>
