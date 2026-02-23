@@ -38,6 +38,23 @@ export function initAgentStore(): void {
     ON agent_tasks(tenant_id, created_at DESC)
   `);
 
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS agent_steps (
+      task_id TEXT NOT NULL,
+      step_number INTEGER NOT NULL,
+      data TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (task_id, step_number)
+    )
+  `);
+
+  // Schema migration — add cost columns
+  try {
+    db.exec(`ALTER TABLE agent_tasks ADD COLUMN total_input_tokens INTEGER DEFAULT 0`);
+    db.exec(`ALTER TABLE agent_tasks ADD COLUMN total_output_tokens INTEGER DEFAULT 0`);
+    db.exec(`ALTER TABLE agent_tasks ADD COLUMN total_cost REAL DEFAULT 0`);
+  } catch { /* columns already exist */ }
+
   // Mark any stale running tasks as failed (container restart recovery)
   const stale = db.prepare(
     "UPDATE agent_tasks SET status = 'failed', error = 'Container restarted', completed_at = ? WHERE status = 'running'"
@@ -52,18 +69,22 @@ export function initAgentStore(): void {
 
 export function saveTask(task: AgentTask): void {
   db!.prepare(`
-    INSERT INTO agent_tasks (task_id, tenant_id, session_id, instruction, status, result, error, step_count, model, created_at, completed_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO agent_tasks (task_id, tenant_id, session_id, instruction, status, result, error, step_count, model, created_at, completed_at, total_input_tokens, total_output_tokens, total_cost)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(task_id) DO UPDATE SET
       status = excluded.status,
       result = excluded.result,
       error = excluded.error,
       step_count = excluded.step_count,
-      completed_at = excluded.completed_at
+      completed_at = excluded.completed_at,
+      total_input_tokens = excluded.total_input_tokens,
+      total_output_tokens = excluded.total_output_tokens,
+      total_cost = excluded.total_cost
   `).run(
     task.taskId, task.tenantId, task.sessionId, task.instruction,
     task.status, task.result, task.error, task.stepCount,
     task.model, task.createdAt, task.completedAt,
+    task.totalInputTokens, task.totalOutputTokens, task.totalCost,
   );
 }
 
@@ -82,6 +103,9 @@ export function loadTask(taskId: string): AgentTask | null {
     model: row.model,
     createdAt: row.created_at,
     completedAt: row.completed_at,
+    totalInputTokens: row.total_input_tokens ?? 0,
+    totalOutputTokens: row.total_output_tokens ?? 0,
+    totalCost: row.total_cost ?? 0,
   };
 }
 
@@ -91,11 +115,15 @@ export function completeTask(
   result: string | null,
   error: string | null,
   stepCount: number,
+  totalInputTokens = 0,
+  totalOutputTokens = 0,
+  totalCost = 0,
 ): void {
   db!.prepare(`
-    UPDATE agent_tasks SET status = ?, result = ?, error = ?, step_count = ?, completed_at = ?
+    UPDATE agent_tasks SET status = ?, result = ?, error = ?, step_count = ?, completed_at = ?,
+      total_input_tokens = ?, total_output_tokens = ?, total_cost = ?
     WHERE task_id = ?
-  `).run(status, result, error, stepCount, Date.now(), taskId);
+  `).run(status, result, error, stepCount, Date.now(), totalInputTokens, totalOutputTokens, totalCost, taskId);
 }
 
 export function listTasks(
@@ -126,11 +154,48 @@ export function listTasks(
     model: row.model,
     createdAt: row.created_at,
     completedAt: row.completed_at,
+    totalInputTokens: row.total_input_tokens ?? 0,
+    totalOutputTokens: row.total_output_tokens ?? 0,
+    totalCost: row.total_cost ?? 0,
   }));
+}
+
+export function saveStep(taskId: string, stepIndex: number, data: any): void {
+  db!.prepare(
+    'INSERT OR REPLACE INTO agent_steps (task_id, step_number, data, created_at) VALUES (?, ?, ?, ?)'
+  ).run(taskId, stepIndex, JSON.stringify(data), Date.now());
+}
+
+export function loadSteps(taskId: string): any[] {
+  const rows = db!.prepare(
+    'SELECT data FROM agent_steps WHERE task_id = ? ORDER BY step_number ASC'
+  ).all(taskId) as { data: string }[];
+  return rows.map(row => JSON.parse(row.data));
+}
+
+export function deleteTask(taskId: string, tenantId: string): boolean {
+  db!.prepare('DELETE FROM agent_steps WHERE task_id = ?').run(taskId);
+  const result = db!.prepare('DELETE FROM agent_tasks WHERE task_id = ? AND tenant_id = ?').run(taskId, tenantId);
+  return result.changes > 0;
+}
+
+export function deleteAllTasks(tenantId: string): number {
+  const taskIds = db!.prepare('SELECT task_id FROM agent_tasks WHERE tenant_id = ?').all(tenantId) as { task_id: string }[];
+  if (taskIds.length > 0) {
+    const placeholders = taskIds.map(() => '?').join(',');
+    db!.prepare(`DELETE FROM agent_steps WHERE task_id IN (${placeholders})`).run(...taskIds.map(r => r.task_id));
+  }
+  const result = db!.prepare('DELETE FROM agent_tasks WHERE tenant_id = ?').run(tenantId);
+  return result.changes;
 }
 
 export function cleanupOldTasks(maxAgeDays = 30): number {
   const cutoff = Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
+  const oldIds = db!.prepare('SELECT task_id FROM agent_tasks WHERE created_at < ?').all(cutoff) as { task_id: string }[];
+  if (oldIds.length > 0) {
+    const placeholders = oldIds.map(() => '?').join(',');
+    db!.prepare(`DELETE FROM agent_steps WHERE task_id IN (${placeholders})`).run(...oldIds.map(r => r.task_id));
+  }
   const result = db!.prepare('DELETE FROM agent_tasks WHERE created_at < ?').run(cutoff);
   return result.changes;
 }

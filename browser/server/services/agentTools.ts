@@ -308,12 +308,29 @@ export function createAgentTools(ctx: ToolContext) {
       },
     }),
 
+    think: tool({
+      description:
+        'Express your current reasoning, strategy, or reaction before taking an action. ' +
+        'Use this to think through complex decisions, explain your approach, or note something interesting. ' +
+        'This does NOT count as a browser action — use it freely when you need to reason.',
+      inputSchema: z.object({
+        message: z.string().describe('Your current thought, reasoning, or observation'),
+        emotion: z.enum([
+          'curious', 'confident', 'focused', 'confused',
+          'hopeful', 'satisfied', 'concerned', 'determined', 'surprised',
+        ]).describe('Your current emotional state'),
+      }),
+      execute: async () => 'Noted.',
+    }),
+
     done: tool({
       description:
-        'Signal that the task is complete. Provide a clear summary of what was accomplished. ' +
-        'Call this when you have gathered the information or completed the action the user asked for.',
+        'Signal that the task is complete. Provide your FULL, detailed answer — not a summary. ' +
+        'Include all requested data, content, findings, or results in full. ' +
+        'If asked for jokes, include the jokes. If asked for prices, include the prices. ' +
+        'The result field is shown directly to the user as the final output.',
       inputSchema: z.object({
-        result: z.string().describe('Final result summary for the user'),
+        result: z.string().describe('Your FULL, complete answer with all requested content — not a summary'),
       }),
       execute: async ({ result }) => {
         return result;

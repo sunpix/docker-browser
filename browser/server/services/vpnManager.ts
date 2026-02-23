@@ -134,6 +134,16 @@ export function findTenantBySlot(slotId: number): string | null {
   return null;
 }
 
+export async function releaseOrphanedSlot(): Promise<boolean> {
+  const slots = await listSlotsWithTenants();
+  const orphan = slots.find(s => !s.tenantId);
+  if (!orphan) return false;
+
+  await vpnApiRequest(`/slots/${orphan.slotId}`, { method: 'DELETE' });
+  log.info(`Released orphaned VPN slot ${orphan.slotId} (${orphan.config})`);
+  return true;
+}
+
 export async function reconnectSlot(slotId: number): Promise<object> {
   return vpnApiRequest(`/slots/${slotId}/reconnect`, { method: 'POST' });
 }

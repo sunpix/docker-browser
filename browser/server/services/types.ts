@@ -193,13 +193,18 @@ export interface AgentTask {
   model: string;
   createdAt: number;
   completedAt: number | null;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalCost: number;
 }
 
 export interface AgentStepEvent {
   stepNumber: number;
+  isThought?: boolean;
   thinking: string | null;
   tools: Array<{ name: string; args: Record<string, unknown> }>;
   results: Array<{ name: string; success: boolean; summary: string }>;
+  usage?: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cost: number; totalCost: number };
 }
 
 export interface AgentEvent {

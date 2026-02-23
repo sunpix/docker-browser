@@ -5,7 +5,7 @@
 
 import { randomBytes } from 'crypto';
 import { runAgentTask, getActiveTask, abortTask } from '../services/agentLoop.js';
-import { saveTask, loadTask, listTasks } from '../services/agentStore.js';
+import { saveTask, loadTask, listTasks, loadSteps, deleteTask, deleteAllTasks } from '../services/agentStore.js';
 import { config } from '../services/config.js';
 import { createLogger } from '../services/logger.js';
 import { readBody, getSessionId, getVpnConfig } from './helpers.js';
@@ -41,7 +41,7 @@ export async function handleAgentRun(
 
     const sessionId = getSessionId(ctx.url, body);
     const vpnConfig = getVpnConfig(ctx.url, body);
-    const maxSteps = Math.min(body.maxSteps || config.agentMaxSteps, 50);
+    const maxSteps = Math.min(body.maxSteps || config.agentMaxSteps, 70);
     const model = body.model || config.agentModel;
     const taskId = generateTaskId();
 
@@ -58,6 +58,9 @@ export async function handleAgentRun(
       model,
       createdAt: Date.now(),
       completedAt: null,
+      totalInputTokens: 0,
+      totalOutputTokens: 0,
+      totalCost: 0,
     });
 
     // Start agent loop in background (don't await)
@@ -126,6 +129,7 @@ export async function handleAgentStream(
     }
     res.write(`event: done\ndata: ${JSON.stringify({
       status: task.status, steps: task.stepCount, model: task.model,
+      totalCost: task.totalCost,
       ...(task.error ? { error: task.error } : {}),
     })}\n\n`);
     res.end();
@@ -217,6 +221,28 @@ export async function handleAgentAbort(
   res.end(JSON.stringify({ aborted, taskId }));
 }
 
+// --- GET /agent/steps/:taskId ---
+
+export async function handleAgentSteps(
+  req: IncomingMessage, res: ServerResponse, ctx: RouteContext, taskId: string,
+): Promise<void> {
+  const task = loadTask(taskId);
+  if (!task) {
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Task not found' }));
+    return;
+  }
+  if (task.tenantId !== ctx.tenantId) {
+    res.writeHead(403, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Access denied' }));
+    return;
+  }
+
+  const steps = loadSteps(taskId);
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ taskId, steps }));
+}
+
 // --- GET /agent/tasks ---
 
 export async function handleAgentTasks(
@@ -236,6 +262,46 @@ export async function handleAgentTasks(
       model: t.model,
       createdAt: t.createdAt,
       completedAt: t.completedAt,
+      totalCost: t.totalCost,
     })),
   }));
+}
+
+// --- DELETE /agent/tasks/:taskId ---
+
+export async function handleAgentDeleteTask(
+  req: IncomingMessage, res: ServerResponse, ctx: RouteContext, taskId: string,
+): Promise<void> {
+  const task = loadTask(taskId);
+  if (!task) {
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Task not found' }));
+    return;
+  }
+  if (task.tenantId !== ctx.tenantId) {
+    res.writeHead(403, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Access denied' }));
+    return;
+  }
+  if (task.status === 'running') {
+    abortTask(taskId);
+  }
+
+  const deleted = deleteTask(taskId, ctx.tenantId);
+  log.info(`Task ${taskId} deleted by tenant ${ctx.tenantId}`);
+
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ deleted, taskId }));
+}
+
+// --- DELETE /agent/tasks ---
+
+export async function handleAgentDeleteAll(
+  req: IncomingMessage, res: ServerResponse, ctx: RouteContext,
+): Promise<void> {
+  const count = deleteAllTasks(ctx.tenantId);
+  log.info(`Deleted ${count} task(s) for tenant ${ctx.tenantId}`);
+
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ deleted: count }));
 }

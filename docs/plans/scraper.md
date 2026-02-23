@@ -1,8 +1,9 @@
-# Autonomous Scraper — Complete Plan
+# Autonomous Scraper — Plan v2 (Agent-Powered)
 
-> Self-healing scraper system on FrontBrowser v3. Date: 2026-02-22
+> Self-healing scraper built on top of the browser agent. Date: 2026-02-23
 
 ---
+
 
 ## Concept
 
@@ -10,20 +11,19 @@
 
 **Solution — Three Phases**:
 
-| Phase | Purpose | Cost | Frequency |
-|-------|---------|------|-----------|
-| 1: Strategy Generation | AI agent navigates URL, analyzes structure, generates reusable Playwright script + `validate()` function | ~$0.05–0.20 | One-time |
-| 2: Strategy Execution | Run stored strategy; `llm.extract()` handles text→JSON (cached) | ~$0.001–0.01 (often $0 from cache) | Repeated |
-| 3: Auto-Healing | On validation failure: quick-patch selectors (~$0.02) or full regeneration (~$0.10–0.20) | On-demand | On breakage |
+| Phase | Purpose | How | Cost |
+|-------|---------|-----|------|
+| 1: Strategy Generation | Agent explores URL, analyzes structure, generates Playwright strategy | `runAgentTask()` with scraper system prompt | ~$0.05–0.20 |
+| 2: Strategy Execution | Run stored strategy; `llm.extract()` handles text→JSON (cached) | `scriptRunner` with LLM sandbox tools | ~$0.001–0.01 |
+| 3: Auto-Healing | On validation failure: agent fixes the strategy | `runAgentTask()` with healing prompt + context | ~$0.02–0.20 |
 
 **Design Principles**:
-1. Execution cost ≈ zero AI — reruns use only cheap cached LLM for text extraction
-2. Schema-driven — output schemas enable validation and healing detection
-3. Single LLM tool — one `llm.extract()` for extraction/summarization/tagging, with response caching
-4. Progressive healing — cheap selector patching first, full regen only if needed
-5. Agent-written validation — custom `validate()` generated alongside strategy
-6. Reuse existing infra — `scriptRunner`, `contentExtractor`, `sessionManager`, `modelRouter`
-7. Tenant-isolated — each scraper runs in tenant's browser sandbox
+1. **Agent-first** — Strategy generation and healing use the existing browser agent (not a custom workflow)
+2. **Execution cost ≈ zero AI** — Reruns use only cheap cached LLM for text extraction
+3. **Schema-driven** — Output schemas enable validation and healing detection
+4. **Single LLM tool** — One `llm.extract()` for extraction/summarization/tagging, with response caching
+5. **Reuse existing infra** — `agentLoop`, `agentTools`, `agentStore`, `scriptRunner`, `contentExtractor`, `snapshotBuilder`
+6. **Tenant-isolated** — Each scraper runs in tenant's browser sandbox
 
 ---
 
@@ -35,54 +35,193 @@ Client ──► POST /scraper { url, prompt, schema? }    POST /scraper/:id/run
                     ▼                                        ▼
           ┌─────────────────────┐              ┌──────────────────────────┐
           │  PHASE 1: Generate  │              │  PHASE 2: Execute       │
-          │  scraperAgent.ts    │              │  scriptRunner (existing) │
-          │                     │              │  runs stored strategy    │
-          │  Navigate → Observe │              │  with llm.extract()     │
-          │  → Analyze → Gen   │              │         │                │
-          │  → Test → Store    │              │         ▼                │
-          │         │           │              │  Validate (3 layers)    │
-          │         ▼           │              │  valid? → return JSON   │
-          │  scraperStore.ts   │              │  invalid? → Phase 3     │
-          │  (SQLite)          │              └──────────────────────────┘
-          └─────────────────────┘
-                                     PHASE 3: Auto-Heal
-                                     ├─ Tier 1: Quick heal (patch selectors via LLM)
-                                     └─ Tier 2: Full regeneration (re-run Phase 1)
+          │                     │              │  scriptRunner (existing) │
+          │  runAgentTask() ◄───┤              │  + llm.extract() (new)  │
+          │  with scraper       │              │  runs stored strategy    │
+          │  system prompt      │              │         │                │
+          │         │           │              │         ▼                │
+          │  Agent uses:        │              │  Validate (3 layers)    │
+          │  - snapshot()       │              │  valid? → return JSON   │
+          │  - navigate()       │              │  invalid? → Phase 3     │
+          │  - click()          │              └──────────────────────────┘
+          │  - extract_content()│
+          │  - done(strategy)   │                 PHASE 3: Auto-Heal
+          │         │           │                 runAgentTask() with:
+          │         ▼           │                 - current page snapshot
+          │  scraperStore.ts    │                 - broken strategy
+          │  (SQLite)           │                 - validation errors
+          └─────────────────────┘                 - original prompt
 ```
 
-### Strategy Generation Data Flow
+### What's Reused from the Agent
 
-1. **Navigate** — `page.goto(url)`, wait for networkidle
-2. **Observe** — Get accessibility tree + markdown + links + URL patterns
-3. **Analyze** — LLM identifies: page type, item selectors, pagination, detail link patterns, what needs LLM vs Playwright
-4. **Explore** (optional) — Click detail page, analyze structure, go back, check pagination
-5. **Generate** — LLM writes Playwright strategy with `llm.extract()` calls + `validate()` function
-6. **Test & Validate** — Execute strategy, run `validate()` + schema check, fix if needed (max 3 tries)
+| Component | What it provides |
+|-----------|-----------------|
+| `agentLoop.ts` | AI SDK `generateText()` + `stopWhen`, multi-model, cost tracking, abort, SSE events |
+| `agentTools.ts` | `snapshot()` (a11y tree with refs), `navigate()`, `click()`, `type()`, `scroll()`, `extract_content()`, `think()`, `done()` |
+| `agentStore.ts` | SQLite persistence for strategy gen tasks, step history |
+| `routes/agent.ts` | SSE streaming pattern (`/agent/stream/:id`), status, abort |
+| `snapshotBuilder.ts` | 11-step a11y tree pipeline — the agent's "eyes" for page analysis |
+| `contentExtractor.ts` | Markdown/HTML/JSON/links extraction |
+| `config.ts` | Model config, rate limits |
 
-### Strategy Execution Data Flow
+### What's New
 
-```
-POST /scraper/:id/run → Load strategy → scriptRunner.runScript()
-  ├── page.goto(url)                          ← free
-  ├── page.$$('.job-card')                    ← free (Playwright)
-  ├── URL filter: /vacature/* only            ← free (JS)
-  ├── openTab(url) × N (batches of 3-5)      ← parallel tabs
-  │   ├── tab.getContent()                    ← free
-  │   ├── llm.extract(md, schema)             ← cached, ~$0.0003/call
-  │   └── tab.close()
-  └── console.log(JSON.stringify({ data, errors, metadata }))
-→ Run validate() on data (NOT on errors)
-→ Schema validation on data
-→ Return results or trigger healing
-```
+| Component | Purpose |
+|-----------|---------|
+| `scraperStore.ts` | SQLite CRUD for scrapers, strategies, runs, LLM cache |
+| `llmTools.ts` | `llm.extract()` with SHA-256 caching for Phase 2 execution |
+| `outputValidator.ts` | Schema validation + agent-written `validate()` runner + history comparison |
+| `routes/scraper.ts` | All `/scraper/*` endpoints |
+| `agentLoop.ts` (mod) | Add optional `systemPrompt` field to `RunAgentOptions` |
+| `scriptRunner.ts` (mod) | Inject `llm` + `openTab` into sandbox, return LLM metrics |
 
 ---
 
-## `llm.extract()` — Single LLM Tool
+## Phase 1: Strategy Generation (via Agent)
+
+The agent already has all the browser tools needed to explore a website and understand its structure. Instead of building a custom `scraperAgent.ts` with a fixed 4-6 step workflow, we give `runAgentTask()` a specialized scraper system prompt.
+
+### Agent Enhancement
+
+Add optional `systemPrompt` to `RunAgentOptions`:
+
+```typescript
+// agentLoop.ts — add to RunAgentOptions
+export interface RunAgentOptions {
+  instruction: string;
+  tenantId: string;
+  sessionId: string;
+  taskId: string;
+  maxSteps: number;
+  model: string;
+  vpn?: string;
+  systemPrompt?: string;  // ← NEW: override default system prompt
+}
+
+// In runAgentTask(), replace:
+//   system: SYSTEM_PROMPT,
+// with:
+//   system: options.systemPrompt || SYSTEM_PROMPT,
+```
+
+### Scraper System Prompt
+
+The scraper service provides a specialized system prompt when calling `runAgentTask()`. This prompt extends the agent's browser capabilities with scraper-specific instructions:
+
+```
+You are a web scraper strategy generator. You control a real browser and can see pages
+through their accessibility tree.
+
+[...standard agent tool docs from SYSTEM_PROMPT...]
+
+## Your Mission
+
+Given a URL and extraction prompt, generate a reusable Playwright strategy script.
+
+## Workflow
+
+1. **Navigate** to the target URL, take a snapshot
+2. **Analyze** the page structure:
+   - What type of page is this? (listing, detail, search results, single page)
+   - What are the item boundaries? (cards, rows, sections)
+   - Are there detail page links? What URL pattern do they follow?
+   - Is there pagination? (next button, load more, infinite scroll)
+3. **Explore** (if listing page):
+   - Click a detail page link, snapshot it, analyze the structure
+   - Go back, verify the listing is intact
+   - Check pagination if present
+4. **Generate** the strategy and call done() with a JSON response
+
+## Strategy Generation Rules
+
+- Use Playwright selectors for simple reliable fields (h1, .location, [data-testid])
+- Use llm.extract() ONLY for unstructured content or semantic tasks (summarize, tag, classify)
+- Combine multiple fields in ONE llm.extract() call (summary + tags + requirements in one schema)
+- Pass markdown content to llm.extract(), NOT raw HTML
+- Use URL pattern filtering over LLM for link gathering
+- Use openTab() + Promise.all() for parallel detail page extraction (batches of 3-5)
+- Output via console.log(JSON.stringify({ data, errors, metadata }))
+- Wrap detail page visits in try/catch; collect errors but continue
+- Generate a validate(output) function that checks data quality
+
+## done() Response Format
+
+Call done() with a JSON string containing:
+{
+  "strategy": "// Playwright script code...",
+  "validate": "function validate(output) { ... }",
+  "analysis": {
+    "pageType": "listing|detail|search|single",
+    "itemSelector": "CSS selector or description",
+    "paginationType": "next_button|load_more|url_pattern|none",
+    "detailUrlPattern": "/regex/ or null",
+    "estimatedItems": 15,
+    "fieldsFromSelectors": ["title", "location"],
+    "fieldsFromLLM": ["summary", "tags", "requirements"]
+  }
+}
+```
+
+### Strategy Generation Flow
+
+```
+POST /scraper { url, prompt, schema?, name?, config? }
+  │
+  ├── Check dedup: SHA-256(url + prompt + schema) → existing scraper?
+  │
+  ├── Create scraper record in scraperStore (status: 'generating')
+  │
+  ├── Build instruction from url + prompt + schema
+  │
+  ├── runAgentTask({
+  │     instruction: "Generate a scraper strategy for {url}. Extract: {prompt}. Schema: {schema}",
+  │     systemPrompt: SCRAPER_SYSTEM_PROMPT,
+  │     tenantId, sessionId, taskId,
+  │     maxSteps: 20,
+  │     model: config.scraperModel || config.agentModel,
+  │   })
+  │
+  ├── Agent explores the page using existing tools:
+  │   snapshot() → sees a11y tree with element structure
+  │   extract_content("links") → sees URL patterns
+  │   click(ref) → explores detail pages
+  │   go_back() → returns to listing
+  │   done(strategyJSON) → returns strategy
+  │
+  ├── Parse done() result → extract strategy + validate + analysis
+  │
+  ├── Test-execute strategy via scriptRunner (new sandbox with llm + openTab)
+  │
+  ├── Run validate() on test output
+  │   ├── Pass → store strategy, update scraper status to 'active'
+  │   └── Fail → retry agent with error context (max 2 retries)
+  │
+  └── Return scraper_id + test results via SSE (reuse agent SSE pattern)
+```
+
+### SSE Events
+
+Strategy generation SSE reuses the agent's event stream with scraper-specific wrapper events:
+
+```
+event: agent_action  — forwarded from agent SSE (snapshot, navigate, click, think, etc.)
+event: status        — { phase: "generating|testing|retrying", message }
+event: complete      — { scraper_id, strategy_id, items_found, test_output }
+event: error         — { message }
+```
+
+The client can connect to `/agent/stream/:taskId` directly to see agent progress, or to `/scraper/stream/:scraperId` for the wrapped version.
+
+---
+
+## Phase 2: Strategy Execution
+
+Strategies are Playwright scripts that run in `scriptRunner`'s VM sandbox, enhanced with `llm.extract()` and `openTab()`.
+
+### `llm.extract()` — Single LLM Tool
 
 One tool for extraction, summarization, tagging, classification — all via schema.
-
-### Signature
 
 ```typescript
 llm.extract(content: string, schema: object, instruction?: string): Promise<ExtractResult>
@@ -98,44 +237,22 @@ type ExtractResult =
 
 `SHA-256(content + schema + instruction)` → cache key. Cache hit = skip LLM entirely ($0). Stored in SQLite `llm_cache` table.
 
-### Agent Guidelines for LLM Usage
-
-1. Use Playwright selectors for simple reliable fields (`h1`, `.location`)
-2. Use `llm.extract()` only for unstructured content or semantic tasks (summarize, tag, classify)
-3. Combine multiple fields in ONE call (summary + tags + requirements in one schema)
-4. Pass markdown/atree, not raw HTML
-5. Prefer URL pattern filtering over LLM for link gathering
-6. Use `openTab()` + `Promise.all()` for parallel detail page extraction (batches of 3-5)
-
-### LLM Prompt
-
-```
-System: You are a data extraction assistant. Extract structured information from the
-provided text according to the JSON schema below.
-
-RULES:
-- If extraction succeeds, return: {"status": "success", "data": { ...extracted fields... }}
-- If the text does NOT contain the requested information, return:
-  {"status": "error", "message": "brief explanation of why extraction failed"}
-- Do not hallucinate or guess missing data — use null for missing optional fields
-- Be precise with dates (ISO 8601 when possible)
-- Return ONLY valid JSON, no explanation, no markdown fences
-
-Schema for the "data" field:
-{schema}
-{instruction ? `\nAdditional instruction: ${instruction}` : ''}
-
-User: {content}
-```
-
-Model: GPT-5 Nano ($0.05/$0.40 per M tokens). Temperature: 0.1.
-
 ### Implementation: `llmTools.ts`
 
 ```typescript
-import { routeCompletion } from './modelRouter.js';
-import { getCachedResponse, setCachedResponse } from './scraperStore.js';
+import { generateText } from 'ai';
 import { createHash } from 'crypto';
+import { getCachedResponse, setCachedResponse } from './scraperStore.js';
+
+// Uses the same resolveModel() pattern from agentLoop.ts
+function resolveModel(modelId: string) {
+  if (modelId.startsWith('claude')) {
+    const { anthropic } = require('@ai-sdk/anthropic');
+    return anthropic(modelId);
+  }
+  const { openai } = require('@ai-sdk/openai');
+  return openai(modelId);
+}
 
 interface LLMCallTracker {
   calls: number;
@@ -143,10 +260,6 @@ interface LLMCallTracker {
   totalInputTokens: number;
   totalOutputTokens: number;
 }
-
-type ExtractResult =
-  | { status: 'success'; data: any }
-  | { status: 'error'; message: string };
 
 export function createLLMTools(tenantId: string) {
   const tracker: LLMCallTracker = { calls: 0, cacheHits: 0, totalInputTokens: 0, totalOutputTokens: 0 };
@@ -161,90 +274,99 @@ export function createLLMTools(tenantId: string) {
       const cached = getCachedResponse(cacheKey);
       if (cached) { tracker.cacheHits++; return cached; }
 
-      const result = await routeCompletion({
-        task: 'content-extraction',
-        messages: [
-          { role: 'system', content: buildSystemPrompt(schema, instruction) },
-          { role: 'user', content: truncated },
-        ],
+      const model = resolveModel(config.scraperExtractModel);
+      const result = await generateText({
+        model,
+        system: buildExtractPrompt(schema, instruction),
+        prompt: truncated,
         maxTokens: 4096,
         temperature: 0.1,
       });
 
       tracker.calls++;
-      if (result.usage) {
-        tracker.totalInputTokens += result.usage.promptTokens;
-        tracker.totalOutputTokens += result.usage.completionTokens;
-      }
+      const usage = result.usage;
+      tracker.totalInputTokens += usage.promptTokens;
+      tracker.totalOutputTokens += usage.completionTokens;
 
-      const parsed = parseJSON(result.content);
+      const parsed = parseJSON(result.text);
       const normalized: ExtractResult =
         parsed.status === 'error' ? { status: 'error', message: parsed.message || 'Extraction failed' } :
         parsed.status === 'success' ? { status: 'success', data: parsed.data } :
-        { status: 'success', data: parsed }; // raw data without wrapper
+        { status: 'success', data: parsed };
 
-      setCachedResponse(cacheKey, normalized, {
-        contentPreview: truncated.slice(0, 200),
-        schemaPreview: JSON.stringify(schema).slice(0, 200),
-        model: result.model,
-        inputTokens: result.usage?.promptTokens || 0,
-        outputTokens: result.usage?.completionTokens || 0,
-      });
-
+      setCachedResponse(cacheKey, normalized, { ... });
       return normalized;
     },
   };
 
   return { tools, tracker };
 }
-
-function parseJSON(text: string): any {
-  const cleaned = text.replace(/^```(?:json)?\s*\n?/m, '').replace(/\n?```\s*$/m, '').trim();
-  try { return JSON.parse(cleaned); }
-  catch { const m = cleaned.match(/[\[{][\s\S]*[\]}]/); if (m) return JSON.parse(m[0]); throw new Error('Failed to parse LLM JSON'); }
-}
 ```
 
-### Integration with `scriptRunner.ts`
+### scriptRunner.ts Enhancement
 
 ```typescript
-import { createLLMTools } from './llmTools.js';
-
-// Inside runScript():
+// Add to sandbox when running scraper strategies:
 const { tools: llmTools, tracker: llmTracker } = createLLMTools(tenantId);
 
-// openTab() — new tabs get same custom page methods as main page
 const openPages: Page[] = [];
 async function openTab(url?: string): Promise<WrappedPage> {
   const newPage = await context.newPage();
-  const wrapped = wrapPage(newPage, customPageMethods); // same methods as main page
+  const wrapped = wrapPage(newPage, customPageMethods);
   openPages.push(newPage);
   if (url) await wrapped.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
   return wrapped;
 }
 
 const sandbox = {
-  page: pageWrapper,
-  openTab,                // new tabs with getContent() etc.
-  llm: llmTools,          // { extract: Function }
+  page: wrappedPage,
+  openTab,               // parallel tab extraction
+  llm: llmTools,         // { extract: Function }
   console: sandboxConsole,
   getContent,
-  setTimeout, clearTimeout, URL, JSON, Object, Array, Map, Set, Date, Math, RegExp, Promise,
+  // ... existing globals
 };
 
-// Cleanup after script:
+// Cleanup + enriched result
 for (const p of openPages) await p.close().catch(() => {});
+return {
+  output, error, duration,
+  llmCalls: llmTracker.calls,
+  cacheHits: llmTracker.cacheHits,
+  llmTokens: { input: llmTracker.totalInputTokens, output: llmTracker.totalOutputTokens },
+};
+```
 
-// Return enriched result:
-return { output, error, duration, llmCalls: llmTracker.calls, cacheHits: llmTracker.cacheHits,
-  llmTokens: { input: llmTracker.totalInputTokens, output: llmTracker.totalOutputTokens } };
+### Execution Flow
+
+```
+POST /scraper/:id/run
+  │
+  ├── Load strategy from scraperStore
+  │
+  ├── scriptRunner.runScript(strategy, timeout, sessionId, tenantId, {
+  │     scraper: true,  // enables llm + openTab in sandbox
+  │     vpn: scraperConfig.vpn,
+  │   })
+  │
+  ├── Parse output → { data, errors, metadata }
+  │
+  ├── Validate (3 layers):
+  │   1. Agent-written validate(output) — checks data quality
+  │   2. Schema validation — checks structure vs stored JSON Schema
+  │   3. Historical comparison — count anomalies vs previous runs
+  │
+  ├── valid? → store run, return results
+  └── invalid? → trigger Phase 3 (Auto-Healing)
 ```
 
 ---
 
-## Auto-Healing
+## Phase 3: Auto-Healing (via Agent)
 
-### What Triggers Healing (Data Problems Only)
+Instead of a separate healer module with tier-1/tier-2 logic, healing uses the same agent with a healing-specific instruction. The agent can see the current page state and fix the strategy.
+
+### What Triggers Healing
 
 | Trigger Healing | Do NOT Trigger |
 |-----------------|----------------|
@@ -254,91 +376,65 @@ return { output, error, duration, llmCalls: llmTracker.calls, cacheHits: llmTrac
 | All extract calls returned errors | |
 | Items < 10% of last success AND ≤ 1 item | |
 
+### Healing Flow
+
+```
+Validation failure detected
+  │
+  ├── Check healing limits (cooldown, max attempts, broken threshold)
+  │
+  ├── Navigate to scraper URL, take snapshot
+  │
+  ├── runAgentTask({
+  │     instruction: healingInstruction,  // includes broken strategy, errors, original prompt
+  │     systemPrompt: HEALER_SYSTEM_PROMPT,
+  │     tenantId, sessionId, taskId,
+  │     maxSteps: 15,
+  │     model: config.scraperModel,
+  │   })
+  │
+  │   Agent sees:
+  │   - Current page structure (via snapshot/extract_content)
+  │   - The broken strategy code
+  │   - What went wrong (validation errors, exceptions)
+  │   - The original extraction prompt
+  │
+  │   Agent decides:
+  │   - Patch selectors (if page structure changed slightly)
+  │   - Rewrite strategy (if page changed significantly)
+  │   - Report unfixable (if site is down or radically different)
+  │
+  ├── Parse agent result → new strategy
+  │
+  ├── Test-execute new strategy
+  │   ├── Pass → update strategy, log heal event
+  │   └── Fail → increment heal counter, mark 'broken' if limit reached
+  │
+  └── Return healed results or broken status
+```
+
+### Healing Limits
+
+```typescript
+const HEALING_LIMITS = {
+  maxHealAttempts: 3,        // per failure event
+  maxTotalHeals: 10,         // lifetime per scraper
+  cooldownMinutes: 60,       // min time between heals
+  markBrokenAfter: 3,        // consecutive failed heals → 'broken' status
+};
+```
+
 ### Three Validation Layers
 
 1. **Agent-written `validate(output)`** — checks data quality (not error count)
    - Returns `{ valid: boolean, issues: Array<{ type: string, message: string }> }`
-   - Checks: data array exists, not empty, items have expected fields, data looks reasonable
-   - Does NOT check `output.errors` (those are informational)
+   - Checks: data array exists, not empty, items have expected fields
 
 2. **Schema validation** — checks data structure against stored JSON Schema
 
 3. **Historical comparison** (warnings only) — count anomalies vs previous successful runs
    - Items < 10% of last success AND ≤ 1 → heal
    - Items < 30% → warning only
-   - Items > 300% → warning only
-
-**Flow**: Layer 1 or 2 invalid → trigger healing. Layer 3 dramatic drop + empty → heal. Otherwise → return results.
-
-### Two-Tier Healing
-
-**Tier 1: Quick Heal** (~$0.02) — LLM patches broken selectors using current atree + markdown vs stored fingerprint. Model: GPT-4o-mini / Haiku.
-
-**Tier 2: Full Regeneration** (~$0.10–0.20) — Re-run Phase 1 from scratch with original prompt/schema. New `strategy_id` assigned.
-
-### Healing Limits
-
-```typescript
-const HEALING_LIMITS = {
-  maxQuickHealAttempts: 2,     // per failure event
-  maxFullRegenAttempts: 1,     // per failure event
-  maxTotalHeals: 10,           // lifetime per scraper
-  cooldownMinutes: 60,         // min time between heals
-  markBrokenAfter: 3,          // consecutive failed heals → 'broken' status
-};
-```
-
-Broken scrapers return `{ status: "broken" }` immediately. Fix via `PUT /scraper/:id/strategy` or recreate.
-
-### Page Fingerprinting
-
-```typescript
-interface PageFingerprint {
-  url: string;
-  title: string;
-  headingStructure: string[];     // ['h1:Jobs', 'h2:Engineering', ...]
-  interactiveElementCount: number;
-  linkCount: number;
-  formCount: number;
-  listPatterns: { selector: string; count: number; sampleText: string }[];
-  structuralHash: string;         // SHA-256 for quick comparison
-}
-```
-
----
-
-## Strategy Generation Agent
-
-Fixed sequence of 4-6 LLM calls (not open-ended ReAct loop). Predictable cost, faster, more reliable.
-
-1. **Observe call**: page atree + markdown + links → LLM analysis
-2. **Explore call** (optional): navigate detail page, observe, go back
-3. **Generate call**: analysis + observations → strategy + validate()
-4. **Fix call** (if test fails): strategy + error → fixed strategy (max 3 attempts)
-
-### SSE Events During Generation
-
-```
-event: status   — { phase, message }              (progress updates)
-event: thought  — { phase, message, emotion }     (agent reasoning, visible to user)
-event: complete — { scraper_id, strategy_id, ... }
-event: error    — { message }
-```
-
-Emotions: `curious`, `confident`, `focused`, `confused`, `hopeful`, `satisfied`, `concerned`, `determined`, `surprised`
-
-### System Prompt (Key Sections)
-
-Available sandbox globals: `page` (Playwright), `openTab(url?)` (parallel tabs with same page methods), `llm.extract(content, schema, instruction?)`, `console.log()`, `page.getContent({ format, scope })`.
-
-Strategy generation rules:
-- Playwright for simple selectors, `llm.extract()` only for unstructured/semantic content
-- Combine fields in one `llm.extract()` call
-- URL pattern filtering over LLM for links
-- `openTab()` + `Promise.all()` for parallel detail extraction (batches of 3-5)
-- Output via `console.log(JSON.stringify({ data, errors, metadata }))`
-- Wrap detail page visits in try/catch; collect `{ status: 'error' }` responses but continue
-- Generate `validate(output)` returning `{ valid: boolean, issues: [...] }`
 
 ---
 
@@ -356,10 +452,12 @@ CREATE TABLE scrapers (
   validate_fn TEXT,                     -- agent-written validation function (JS)
   output_schema TEXT,                   -- JSON Schema for expected output
   schema_hash TEXT,                     -- SHA-256(url + prompt + schema) for dedup
-  page_fingerprint TEXT,                -- structural fingerprint for change detection
+  analysis TEXT,                        -- JSON: agent's page analysis (pageType, selectors, etc.)
   config TEXT,                          -- JSON: { maxPages, timeout, vpn, ... }
-  status TEXT NOT NULL DEFAULT 'active',-- active | healing | broken | disabled
+  agent_task_id TEXT,                   -- links to agent_tasks for generation history
+  status TEXT NOT NULL DEFAULT 'active',-- active | generating | healing | broken | disabled
   heal_count INTEGER DEFAULT 0,
+  consecutive_heal_failures INTEGER DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   last_run_at INTEGER,
@@ -373,6 +471,7 @@ CREATE TABLE strategy_history (
   strategy_id TEXT NOT NULL,
   strategy TEXT NOT NULL,
   validate_fn TEXT,
+  agent_task_id TEXT,                   -- links to agent_tasks for this generation
   reason TEXT,                          -- created | healed | manual_edit
   created_at INTEGER NOT NULL
 );
@@ -411,7 +510,6 @@ CREATE TABLE llm_cache (
 CREATE INDEX idx_scraper_runs_scraper ON scraper_runs(scraper_id, created_at DESC);
 CREATE INDEX idx_scrapers_tenant ON scrapers(tenant_id);
 CREATE INDEX idx_llm_cache_key ON llm_cache(cache_key);
-CREATE INDEX idx_llm_cache_hits ON llm_cache(hit_count DESC);
 ```
 
 ---
@@ -427,136 +525,176 @@ CREATE INDEX idx_llm_cache_hits ON llm_cache(hit_count DESC);
 | `/scraper/:id/run` | POST | Tenant | Execute strategy (Phase 2) |
 | `/scraper/:id/heal` | POST | Tenant | Force re-heal |
 | `/scraper/:id/strategy` | GET | Tenant | View strategy code |
-| `/scraper/:id/strategy` | PUT | Tenant | Edit strategy (saves to history) |
+| `/scraper/:id/strategy` | PUT | Tenant | Edit strategy manually (saves to history) |
 | `/scraper/:id/strategy/history` | GET | Tenant | Version history |
 | `/scraper/:id/runs` | GET | Tenant | Run history |
-| `/admin/scraper/cache` | GET | Admin | View LLM cache |
-| `/admin/scraper/cache/:id` | DELETE | Admin | Delete cache entry |
+| `/admin/scraper/cache` | GET | Admin | View LLM cache stats |
 | `/admin/scraper/cache` | DELETE | Admin | Clear all cache |
-
-### Identity & Uniqueness
-
-- IDs: `scr_` / `str_` + `crypto.randomBytes(10).toString('base64url')`
-- Unique constraint: `(tenant_id, schema_hash)` where `schema_hash = SHA-256(url + prompt + schema)`
-- POST with same url+prompt+schema returns existing scraper
 
 ### Key Request/Response Examples
 
 **Create** (`POST /scraper`, `Accept: text/event-stream`):
 ```json
-{ "url": "https://company.com/careers",
-  "prompt": "Extract all job vacancies with title, location, requirements, 2-paragraph summary, and tags",
+{
+  "url": "https://company.com/careers",
+  "prompt": "Extract all job vacancies with title, location, requirements, summary, and tags",
   "name": "TechCorp Careers",
-  "schema": { "type": "object", "properties": { "jobs": { "type": "array", "items": { ... } } }, "required": ["jobs"] },
-  "config": { "maxPages": 5, "timeout": 120000, "vpn": "nl-ams-wg-003" } }
+  "schema": {
+    "type": "object",
+    "properties": { "jobs": { "type": "array", "items": { ... } } },
+    "required": ["jobs"]
+  },
+  "config": { "maxPages": 5, "timeout": 120000, "vpn": "nl-ams-wg-003" }
+}
 ```
-Returns SSE stream: `status` → `thought` (with emotion) → `complete` with `{ scraper_id, strategy_id, items_found, test_output }`
+
+Response SSE stream:
+```
+event: status       data: { "phase": "generating", "message": "Agent exploring page..." }
+event: agent_action data: { "stepNumber": 1, "tools": [{ "name": "navigate", ... }], ... }
+event: agent_action data: { "stepNumber": 2, "tools": [{ "name": "snapshot", ... }], ... }
+event: agent_action data: { "stepNumber": 3, "tools": [{ "name": "think", ... }], ... }
+event: status       data: { "phase": "testing", "message": "Testing strategy..." }
+event: complete     data: { "scraper_id": "scr_...", "strategy_id": "str_...", "items_found": 12 }
+```
 
 **Run** (`POST /scraper/:id/run`):
 ```json
-{ "status": "success",
+{
+  "status": "success",
   "data": { "jobs": [...] },
-  "errors": [{ "url": ".../about-us", "source": "llm.extract", "message": "This is an about page" }],
-  "metadata": { "total_items": 12, "total_errors": 2, "pages_scraped": 3, "duration_ms": 45000,
-                "llm_calls": 14, "cache_hits": 3, "estimated_cost_usd": 0.003 } }
+  "errors": [{ "url": ".../about-us", "source": "llm.extract", "message": "Not a job page" }],
+  "metadata": {
+    "total_items": 12, "total_errors": 2, "pages_scraped": 3,
+    "duration_ms": 45000, "llm_calls": 14, "cache_hits": 3,
+    "estimated_cost_usd": 0.003
+  }
+}
 ```
-Errors are **informational** (LLM correctly rejected non-matching pages), not a run failure.
-
-**Healed run**: `{ "status": "healed", "healing": { "tier": "quick", "reason": "...", "new_strategy_id": "..." }, ... }`
-
-**Broken**: `{ "status": "broken", "data": null, "error": "Strategy is broken, requires manual fix", "validation_issues": [...] }`
 
 ---
 
 ## Implementation Plan
 
-### Phase 1: LLM Tool + Extended Script Runner
+### Phase 1: Agent Enhancement + LLM Tools
 
 | File | New/Mod | Description |
 |------|---------|-------------|
-| `services/llmTools.ts` | New | `createLLMTools(tenantId)` → `{ tools: { extract }, tracker }` |
-| `services/modelRouter.ts` | New | Multi-provider LLM abstraction, route by task type |
-| `services/scriptRunner.ts` | Mod | Inject `llm` + `openTab` into sandbox, return LLM metrics |
+| `services/agentLoop.ts` | Mod | Add optional `systemPrompt` to `RunAgentOptions`, use it in `generateText()` |
+| `services/llmTools.ts` | New | `createLLMTools(tenantId)` → `{ tools: { extract }, tracker }` with SHA-256 caching |
+| `services/scriptRunner.ts` | Mod | Add `scraper: true` option to inject `llm` + `openTab` into sandbox |
 
 ### Phase 2: Storage + Validation
 
 | File | New/Mod | Description |
 |------|---------|-------------|
 | `services/scraperStore.ts` | New | SQLite CRUD for scrapers, strategies, runs, LLM cache |
-| `services/outputValidator.ts` | New | Schema validation + agent-written validate() runner + history comparison |
-| `services/config.ts` | Mod | Add scraper env vars |
+| `services/outputValidator.ts` | New | Schema validation + `validate()` runner + history comparison |
+| `services/config.ts` | Mod | Add scraper config: `scraperModel`, `scraperExtractModel`, healing limits |
 | `services/types.ts` | Mod | Add scraper type definitions |
 
-### Phase 3: Strategy Generation Agent
+### Phase 3: Routes + System Prompts
 
 | File | New/Mod | Description |
 |------|---------|-------------|
-| `services/scraperAgent.ts` | New | Fixed-step workflow (4-6 LLM calls), SSE events, schema inference |
-
-### Phase 4: API Endpoints
-
-| File | New/Mod | Description |
-|------|---------|-------------|
-| `routes/scraper.ts` | New | All `/scraper/*` + `/admin/scraper/*` handlers |
+| `routes/scraper.ts` | New | All `/scraper/*` handlers, scraper system prompt, strategy gen orchestration |
 | `services/cdpProxy.ts` | Mod | Register scraper routes |
 
-### Phase 5: Auto-Healing
+### Phase 4: Auto-Healing
 
 | File | New/Mod | Description |
 |------|---------|-------------|
-| `services/scraperHealer.ts` | New | Fingerprinting, tier 1/2 healing, limits, broken status |
-| `routes/scraper.ts` | Mod | Wire healing into run flow |
+| `services/scraperHealer.ts` | New | Healing orchestration: limits, cooldown, agent dispatch, broken state |
 
-### Phase 6: Admin Dashboard
+### Phase 5: Dashboard
 
 | File | New/Mod | Description |
 |------|---------|-------------|
-| `public/scraper.html` | New | Create form, strategy list/editor, run viewer, cache manager, metrics |
-
-**Estimated total new code**: ~2,300 lines
+| `public/scraper.html` | New | Create form, strategy list/editor, run viewer, cache stats |
 
 ### Dependency Graph
 
 ```
-Phase 1 (llmTools, modelRouter, scriptRunner) ─┐
-Phase 2 (scraperStore, outputValidator)         ─┤
-                                                 ├─► Phase 3 (scraperAgent)
-                                                       └─► Phase 4 (routes)
-                                                             └─► Phase 5 (healer)
-                                                                   └─► Phase 6 (dashboard)
+Phase 1 (agentLoop mod, llmTools, scriptRunner mod)
+  └─► Phase 2 (scraperStore, outputValidator)
+        └─► Phase 3 (routes, system prompts)
+              └─► Phase 4 (healing)
+                    └─► Phase 5 (dashboard)
 ```
+
+**Estimated new code**: ~1,200 lines (down from ~2,300 in v1 — saved by reusing agent infra)
 
 ### Configuration
 
 ```env
-SCRAPER_MAX_PAGES=5              # max pages per run
-SCRAPER_TIMEOUT=120000           # strategy execution timeout (ms)
-SCRAPER_HEAL_COOLDOWN=60         # minutes between heal attempts
-SCRAPER_MAX_HEALS=10             # max lifetime heals per scraper
-SCRAPER_MAX_CONCURRENT=3         # max concurrent runs per tenant
-AGENT_MODEL_AGENT_REASONING=gpt-4o          # strategy generation
-AGENT_MODEL_CONTENT_EXTRACTION=gpt-5-nano   # llm.extract()
-AGENT_MODEL_CODE_GENERATION=gpt-4o          # strategy code gen
+SCRAPER_MODEL=gpt-5.2              # strategy generation model (defaults to AGENT_MODEL)
+SCRAPER_EXTRACT_MODEL=gpt-5-nano   # llm.extract() model ($0.05/$0.40 per M tokens)
+SCRAPER_MAX_PAGES=5                # max pages per run
+SCRAPER_TIMEOUT=120000             # strategy execution timeout (ms)
+SCRAPER_HEAL_COOLDOWN=60           # minutes between heal attempts
+SCRAPER_MAX_HEALS=10               # max lifetime heals per scraper
+SCRAPER_MAX_CONCURRENT=3           # max concurrent runs per tenant
 ```
-
-### Risk Mitigation
-
-| Risk | Mitigation |
-|------|------------|
-| Dangerous generated strategy | Existing sandbox (no fs/net/process) |
-| Bad LLM JSON | `parseJSON()` with fallback regex + status wrapper |
-| Healing cost spiral | Cooldown + max attempts + broken state |
-| Cheap model too dumb | Start GPT-5 Nano, fall back to GPT-4o-mini |
-| Site blocks scraper | Stealth extensions + VPN |
-| Pagination infinite loop | `maxPages` limit + URL dedup |
-| LLM cache unbounded | TTL + admin purge endpoint |
 
 ---
 
-## Example Generated Strategy
+## Example: How the Agent Generates a Strategy
+
+Given: `POST /scraper { url: "https://techcorp.com/careers", prompt: "Extract job vacancies with title, location, requirements, summary, and tags" }`
+
+The agent runs with the scraper system prompt and does approximately:
+
+```
+Step 1: navigate("https://techcorp.com/careers")
+        → sees listing page with job cards
+
+Step 2: snapshot()
+        → a11y tree shows:
+          - heading "Open Positions" [level=1]
+          - list:
+            - listitem:
+              - link "Senior Engineer" [e3] → /careers/senior-engineer
+              - text: "Amsterdam, Netherlands"
+            - listitem:
+              - link "Product Designer" [e4] → /careers/product-designer
+              ...
+          - link "Next" [e25] → /careers?page=2
+
+Step 3: think("Listing page with job cards. Links follow /careers/{slug} pattern.
+         Pagination via 'Next' button. Let me check a detail page.", "curious")
+
+Step 4: click("e3")  → navigates to /careers/senior-engineer
+        → sees detail page with job description
+
+Step 5: extract_content("markdown")
+        → gets full job description as markdown
+
+Step 6: think("Detail page has h1 for title, location in .job-meta, and the full
+         description as article content. Title and location can be grabbed with
+         selectors. Summary, requirements, and tags need llm.extract().", "confident")
+
+Step 7: go_back()  → returns to listing
+
+Step 8: done({
+          "strategy": "const MAX_PAGES = 5; ...",
+          "validate": "function validate(output) { ... }",
+          "analysis": {
+            "pageType": "listing",
+            "itemSelector": "a[href^='/careers/']",
+            "paginationType": "next_button",
+            "detailUrlPattern": "/careers/[^/]+$",
+            "estimatedItems": 15,
+            "fieldsFromSelectors": ["title", "location"],
+            "fieldsFromLLM": ["summary", "tags", "requirements"]
+          }
+        })
+```
+
+Total: ~8 steps, ~$0.08, ~30 seconds. The agent used its existing tools — no custom scraper workflow needed.
+
+### Generated Strategy (from agent's done() result)
 
 ```javascript
-// Strategy: TechCorp Careers | URL pattern: /careers/{slug}
 const MAX_PAGES = 5, BASE_URL = 'https://techcorp.com/careers';
 const items = [], errors = [];
 
@@ -580,33 +718,28 @@ while (pageNum < MAX_PAGES) {
       try {
         const tab = await openTab(url);
         const title = await tab.textContent('h1').catch(() => null);
-        const location = await tab.$eval('.job-location', el => el.textContent.trim()).catch(() => null);
+        const location = await tab.$eval('.job-meta .location', el => el.textContent.trim()).catch(() => null);
         const md = await tab.getContent({ format: 'markdown', scope: 'article' });
         const result = await llm.extract(md.content, {
           type: 'object',
           properties: {
-            company: { type: 'string' },
-            salary: { type: 'string', description: 'Salary range if mentioned' },
-            type: { type: 'string', enum: ['Full-time', 'Part-time', 'Contract', 'Internship'] },
             requirements: { type: 'array', items: { type: 'string' } },
             summary: { type: 'string', description: 'Exactly 2 paragraphs' },
             tags: { type: 'array', items: { type: 'string' }, description: '5-8 relevant tags' },
-            posted_date: { type: 'string', description: 'ISO 8601 date if found' },
           },
         });
         await tab.close();
         if (result.status === 'error') return { type: 'error', url, source: 'llm.extract', message: result.message };
-        return { type: 'success', data: { title: title || result.data.title, location, ...result.data, url } };
+        return { type: 'success', data: { title, location, ...result.data, url } };
       } catch (err) { return { type: 'error', url, source: 'navigation', message: err.message }; }
     }));
     for (const r of results) { r.type === 'success' ? items.push(r.data) : errors.push(r); }
   }
 
-  const nextBtn = await page.$('a.pagination-next, a[rel="next"]');
+  const nextBtn = await page.$('a:has-text("Next"), a[rel="next"]');
   if (!nextBtn) break;
   await nextBtn.click();
   await page.waitForLoadState('networkidle');
-  await page.waitForTimeout(1000);
 }
 
 console.log(JSON.stringify({
@@ -616,7 +749,8 @@ console.log(JSON.stringify({
 }));
 ```
 
-**Corresponding validate():**
+### Generated validate() (from agent's done() result)
+
 ```javascript
 function validate(output) {
   const issues = [];
@@ -630,19 +764,46 @@ function validate(output) {
   }
   const withTitle = output.data.jobs.filter(j => j.title && typeof j.title === 'string');
   if (withTitle.length < output.data.jobs.length * 0.5) {
-    issues.push({ type: 'data_quality', message: `Only ${withTitle.length}/${output.data.jobs.length} have a title` });
+    issues.push({ type: 'data_quality', message: `Only ${withTitle.length}/${output.data.jobs.length} have title` });
     return { valid: false, issues };
   }
-  // NOTE: output.errors is NOT checked — errors are informational (correct LLM rejections)
   return { valid: true, issues };
 }
 ```
 
-## Related Research
+---
 
-- [Agent Architecture Patterns](../research/agents/02-architecture-patterns.md)
-- [Browser Agent Analysis](../research/agents/03-browser-agents-analysis.md)
-- [Model Routing & Cost](../research/agents/04-model-routing-cost.md)
-- [Tool Design](../research/agents/05-tool-design-browser.md)
-- [FrontBrowser Integration](../research/agents/06-frontbrowser-integration.md)
-- [Chrome Extension Research](../research/claude-code-chrome-plugin/research/)
+## Risk Mitigation
+
+| Risk | Mitigation |
+|------|------------|
+| Dangerous generated strategy | Existing sandbox (no fs/net/process) |
+| Bad LLM JSON | `parseJSON()` with fallback regex + status wrapper |
+| Healing cost spiral | Cooldown + max attempts + broken state |
+| Agent takes too many steps | `maxSteps: 20` for generation, `maxSteps: 15` for healing |
+| Site blocks scraper | Stealth extensions + VPN + cookie consent handler |
+| Pagination infinite loop | `maxPages` limit + URL dedup in strategy |
+| LLM cache unbounded | TTL + admin purge endpoint |
+| Agent generates bad strategy | Test-execute before storing, retry with error context |
+
+---
+
+## Changes from v1 Plan
+
+| v1 (before agent) | v2 (agent-powered) | Why |
+|--------------------|--------------------|-----|
+| Custom `scraperAgent.ts` (fixed 4-6 step workflow) | Uses `runAgentTask()` with scraper system prompt | Agent already has all browser tools |
+| Custom `modelRouter.ts` (multi-provider LLM) | Reuses `resolveModel()` from agentLoop | Same function, no duplication |
+| Custom SSE event system | Reuses agent SSE via `getActiveTask().emitter` | Same pattern, wrap with scraper events |
+| ~2,300 lines new code | ~1,200 lines new code | ~50% less code by reusing agent |
+| Fixed-step workflow (predictable but rigid) | Agent loop (flexible, handles edge cases) | Agent can adapt to unexpected page structures |
+| Separate strategy gen from browser tools | Strategy gen IS the agent using browser tools | Natural fit — agent explores & generates |
+| Tier 1 quick heal + Tier 2 full regen | Single agent heal (adapts approach itself) | Agent decides whether to patch or rewrite |
+
+## Related
+
+- [Agent Implementation](../../browser/server/services/agentLoop.ts)
+- [Agent Tools](../../browser/server/services/agentTools.ts)
+- [Snapshot Builder](../../browser/server/services/snapshotBuilder.ts)
+- [Content Extractor](../../browser/server/services/contentExtractor.ts)
+- [Script Runner](../../browser/server/services/scriptRunner.ts)

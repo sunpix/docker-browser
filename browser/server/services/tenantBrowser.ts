@@ -8,7 +8,7 @@ import { spawn, ChildProcess } from 'child_process';
 import { mkdirSync, existsSync, rmSync } from 'fs';
 import { randomBytes } from 'crypto';
 import { launchBrowser, isPortRunning } from './browserLauncher.js';
-import { assignSlot, releaseSlot, reconfigSlot, switchSlot, getTenantSlot } from './vpnManager.js';
+import { assignSlot, releaseSlot, reconfigSlot, switchSlot, getTenantSlot, releaseOrphanedSlot } from './vpnManager.js';
 import { saveTenantVpnPref, loadTenantVpnPref, deleteTenantVpnPref, deleteTenantSessions } from './sessionStore.js';
 import { config } from './config.js';
 import { createLogger } from './logger.js';
@@ -469,6 +469,12 @@ async function evictOldestVpn(excludeTenantId: string): Promise<void> {
   }
 
   if (!oldest) {
+    // Fallback: release an orphaned VPN slot (exists in wireguard but no tenant mapping)
+    const released = await releaseOrphanedSlot();
+    if (released) {
+      log.info('Released orphaned VPN slot for eviction');
+      return;
+    }
     throw new Error('No VPN slot available for eviction');
   }
 

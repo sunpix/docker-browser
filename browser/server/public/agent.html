@@ -62,6 +62,55 @@
     }
     .splitter-result:hover, .splitter-result.active { background: #3f3f46; }
     body.dragging-row { cursor: row-resize; user-select: none; }
+    /* VNC horizontal splitter */
+    :root { --agent-vnc-height: 40%; }
+    .splitter-vnc {
+      height: 5px;
+      cursor: row-resize;
+      background: #27272a;
+      transition: background 0.15s;
+      position: relative;
+      flex-shrink: 0;
+    }
+    .splitter-vnc:hover, .splitter-vnc.active { background: #3f3f46; }
+    .splitter-vnc::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      height: 3px;
+      width: 24px;
+      border-top: 1px solid #52525b;
+      border-bottom: 1px solid #52525b;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    .splitter-vnc:hover::after, .splitter-vnc.active::after { opacity: 1; }
+    body.dragging-vnc { cursor: row-resize; user-select: none; }
+    body.dragging-vnc iframe { pointer-events: none; }
+    /* VNC fullscreen */
+    #vnc-panel.vnc-fullscreen {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      height: 100% !important;
+      min-height: 0 !important;
+      background: #000;
+    }
+    #vnc-fullscreen-close {
+      position: fixed;
+      top: 10px;
+      right: 10px;
+      z-index: 10000;
+      display: none;
+      opacity: 0;
+      transition: opacity 0.2s;
+    }
+    #vnc-panel.vnc-fullscreen ~ #vnc-fullscreen-close { display: flex; }
+    #vnc-panel.vnc-fullscreen:hover ~ #vnc-fullscreen-close,
+    #vnc-fullscreen-close:hover,
+    #vnc-fullscreen-close:focus { opacity: 1; }
   </style>
 </head>
 <body class="bg-zinc-950 text-zinc-100 font-sans antialiased h-screen overflow-hidden">
@@ -95,6 +144,9 @@
     </div>
     <div class="flex items-center gap-3 text-xs">
       <span id="user-label" class="text-zinc-500 truncate max-w-[150px]"></span>
+      <button onclick="toggleVncFullscreen()" class="text-zinc-400 hover:text-white transition-colors" title="VNC Fullscreen">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4"/></svg>
+      </button>
       <a href="/" class="text-zinc-500 hover:text-zinc-300 transition-colors" title="Dashboard">Dashboard</a>
       <button onclick="logout()" class="text-zinc-500 hover:text-red-400 transition-colors" title="Sign out">
         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
@@ -109,9 +161,14 @@
     <div id="sidebar" class="flex-shrink-0 border-r border-zinc-800 bg-zinc-900/50 flex flex-col overflow-hidden" style="width: 280px; min-width: 140px;">
       <div class="flex-shrink-0 px-3 py-2 border-b border-zinc-800 flex items-center justify-between">
         <span class="text-xs font-medium text-zinc-400 uppercase tracking-wider">Task History</span>
-        <button onclick="newTask()" class="text-zinc-500 hover:text-violet-400 transition-colors" title="New task">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
-        </button>
+        <div class="flex items-center gap-1">
+          <button onclick="clearAllHistory()" class="text-zinc-600 hover:text-red-400 transition-colors" title="Clear all history">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+          </button>
+          <button onclick="newTask()" class="text-zinc-500 hover:text-violet-400 transition-colors" title="New task">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+          </button>
+        </div>
       </div>
       <div id="task-list" class="flex-1 overflow-y-auto">
         <div class="px-3 py-4 text-xs text-zinc-600 text-center">No tasks yet</div>
@@ -123,6 +180,21 @@
 
     <!-- Main content -->
     <div class="flex-1 flex flex-col min-h-0 overflow-hidden">
+
+      <!-- VNC panel -->
+      <div id="vnc-panel" class="min-w-0 overflow-hidden" style="height: var(--agent-vnc-height); min-height: 80px;">
+        <iframe id="vnc-frame" class="w-full h-full border-0" loading="lazy" allow="clipboard-read; clipboard-write"></iframe>
+      </div>
+      <button id="vnc-fullscreen-close" onclick="toggleVncFullscreen()" class="bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 hover:text-white border border-zinc-600 rounded-lg px-3 py-1.5 text-xs items-center gap-1.5 transition-colors backdrop-blur">
+        <svg class="w-3.5 h-3.5 inline mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        Exit fullscreen <span class="text-zinc-500 ml-1">Esc</span>
+      </button>
+
+      <!-- VNC/Agent splitter -->
+      <div id="vnc-splitter" class="splitter-vnc"></div>
+
+      <!-- Agent panel -->
+      <div id="agent-panel" class="flex-1 flex flex-col min-h-0 overflow-hidden" style="min-height: 120px;">
 
       <!-- Prompt area -->
       <div class="flex-shrink-0 border-b border-zinc-800 bg-zinc-900/50 p-4">
@@ -214,19 +286,22 @@
         </div>
       </div>
 
+    </div><!-- /agent-panel -->
     </div><!-- /main content -->
   </main>
   </div><!-- /app -->
 
   <script>
     // --- Auth ---
-    let API_KEY = new URLSearchParams(location.search).get('apiKey') || sessionStorage.getItem('fb-api-key') || '';
+    let API_KEY = new URLSearchParams(location.search).get('apiKey') || localStorage.getItem('fb-api-key') || '';
     let authHeader = API_KEY ? { 'X-API-Key': API_KEY } : {};
+    let authParam = API_KEY ? '?apiKey=' + API_KEY : '';
 
     function setApiKey(key) {
       API_KEY = key;
       authHeader = { 'X-API-Key': key };
-      sessionStorage.setItem('fb-api-key', key);
+      authParam = '?apiKey=' + key;
+      localStorage.setItem('fb-api-key', key);
     }
 
     async function submitApiKey() {
@@ -246,10 +321,11 @@
     }
 
     function logout() {
-      sessionStorage.removeItem('fb-api-key');
-      API_KEY = ''; authHeader = {};
+      localStorage.removeItem('fb-api-key');
+      API_KEY = ''; authHeader = {}; authParam = '';
       if (historyInterval) clearInterval(historyInterval);
       if (eventSource) { eventSource.close(); eventSource = null; }
+      document.getElementById('vnc-frame').src = '';
       document.getElementById('app').classList.add('hidden');
       document.getElementById('login-screen').classList.remove('hidden');
       document.getElementById('api-key-input').value = '';
@@ -881,7 +957,7 @@
       for (const t of taskHistory) {
         const isActive = currentTaskId === t.taskId;
         const item = document.createElement('div');
-        item.className = 'task-item border-l-2 px-3 py-2 cursor-pointer' + (isActive ? ' active' : '');
+        item.className = 'task-item group border-l-2 px-3 py-2 cursor-pointer relative' + (isActive ? ' active' : '');
         item.addEventListener('click', () => viewTask(t.taskId));
 
         // Status dot
@@ -897,7 +973,12 @@
         }
 
         const taskCost = formatCost(t.totalCost);
-        item.innerHTML = '<div class="text-xs text-zinc-300 truncate mb-0.5">' + esc(truncate(t.instruction, 60)) + '</div>'
+        item.innerHTML = '<div class="flex items-center gap-1">'
+          + '<div class="text-xs text-zinc-300 truncate mb-0.5 flex-1">' + esc(truncate(t.instruction, 60)) + '</div>'
+          + '<button class="delete-task-btn hidden group-hover:flex flex-shrink-0 text-zinc-600 hover:text-red-400 transition-colors p-0.5" title="Delete task" data-task-id="' + t.taskId + '">'
+          + '<svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>'
+          + '</button>'
+          + '</div>'
           + '<div class="flex items-center gap-1.5 text-xs text-zinc-500">'
           + dotHtml
           + '<span>' + t.status + '</span>'
@@ -908,8 +989,35 @@
           + '<span>' + timeAgo(t.createdAt) + '</span>'
           + '</div>';
 
+        // Attach delete handler
+        item.querySelector('.delete-task-btn').addEventListener('click', (e) => {
+          e.stopPropagation();
+          deleteHistoryItem(t.taskId);
+        });
+
         container.appendChild(item);
       }
+    }
+
+    async function deleteHistoryItem(taskId) {
+      try {
+        const res = await fetch('/agent/tasks/' + taskId, { method: 'DELETE', headers: authHeader });
+        if (!res.ok) return;
+        taskHistory = taskHistory.filter(t => t.taskId !== taskId);
+        if (currentTaskId === taskId) newTask();
+        renderHistory();
+      } catch {}
+    }
+
+    async function clearAllHistory() {
+      if (!confirm('Delete all task history?')) return;
+      try {
+        const res = await fetch('/agent/tasks', { method: 'DELETE', headers: authHeader });
+        if (!res.ok) return;
+        taskHistory = [];
+        newTask();
+        renderHistory();
+      } catch {}
     }
 
     // --- Resume on reload ---
@@ -948,6 +1056,90 @@
         }
       } catch {}
     }
+
+    // --- VNC ---
+    function initVncSplitter() {
+      const splitter = document.getElementById('vnc-splitter');
+      const container = splitter.parentElement;
+      let dragging = false;
+
+      const saved = localStorage.getItem('fb-agent-vnc-h');
+      if (saved) document.documentElement.style.setProperty('--agent-vnc-height', saved);
+
+      function clampY(clientY) {
+        const rect = container.getBoundingClientRect();
+        let y = clientY - rect.top;
+        const min = 80;
+        const max = rect.height - 120;
+        y = Math.max(min, Math.min(max, y));
+        return (y / rect.height * 100).toFixed(2) + '%';
+      }
+
+      splitter.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        dragging = true;
+        splitter.classList.add('active');
+        document.body.classList.add('dragging-vnc');
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+      });
+
+      function onMove(e) {
+        if (!dragging) return;
+        document.documentElement.style.setProperty('--agent-vnc-height', clampY(e.clientY));
+      }
+
+      function onUp() {
+        dragging = false;
+        splitter.classList.remove('active');
+        document.body.classList.remove('dragging-vnc');
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        localStorage.setItem('fb-agent-vnc-h', getComputedStyle(document.documentElement).getPropertyValue('--agent-vnc-height').trim());
+      }
+
+      // Touch support
+      splitter.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        dragging = true;
+        splitter.classList.add('active');
+        document.body.classList.add('dragging-vnc');
+      }, { passive: false });
+
+      document.addEventListener('touchmove', (e) => {
+        if (!dragging) return;
+        document.documentElement.style.setProperty('--agent-vnc-height', clampY(e.touches[0].clientY));
+      }, { passive: false });
+
+      document.addEventListener('touchend', () => {
+        if (!dragging) return;
+        dragging = false;
+        splitter.classList.remove('active');
+        document.body.classList.remove('dragging-vnc');
+        localStorage.setItem('fb-agent-vnc-h', getComputedStyle(document.documentElement).getPropertyValue('--agent-vnc-height').trim());
+      });
+    }
+
+    function toggleVncFullscreen() {
+      document.getElementById('vnc-panel').classList.toggle('vnc-fullscreen');
+      setTimeout(() => {
+        window.dispatchEvent(new Event('resize'));
+        try { document.getElementById('vnc-frame').contentWindow.dispatchEvent(new Event('resize')); } catch {}
+      }, 50);
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && document.getElementById('vnc-panel').classList.contains('vnc-fullscreen')) {
+        toggleVncFullscreen();
+      }
+    });
+
+    // VNC clipboard bridge
+    window.addEventListener('message', (e) => {
+      if (e.data?.type === 'vnc-clipboard' && typeof e.data.text === 'string') {
+        try { navigator.clipboard.writeText(e.data.text).catch(() => {}); } catch {}
+      }
+    });
 
     // --- Splitters ---
     function initSidebarSplitter() {
@@ -1023,10 +1215,12 @@
     // --- Init ---
     function initApp() {
       document.getElementById('app').classList.remove('hidden');
+      document.getElementById('vnc-frame').src = '/vnc' + authParam;
       fetchMe();
       loadHistory();
       historyInterval = setInterval(loadHistory, 10000);
       checkResume();
+      initVncSplitter();
       initSidebarSplitter();
       initResultSplitter();
     }
@@ -1037,7 +1231,7 @@
         if (res.ok) {
           initApp();
         } else {
-          sessionStorage.removeItem('fb-api-key');
+          localStorage.removeItem('fb-api-key');
           API_KEY = ''; authHeader = {};
           document.getElementById('login-screen').classList.remove('hidden');
         }

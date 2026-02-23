@@ -27,7 +27,7 @@ import { handleListSessions, handleFocusSession, handleDeleteSession } from '../
 import { handleRunScript, handleDemos, handleAiGenerate } from '../routes/scripts.js';
 import { handleGetContent, handleScreenshot } from '../routes/content.js';
 import { handleJsonProxy, handleCdpInfo } from '../routes/cdp.js';
-import { handleAgentRun, handleAgentStream, handleAgentStatus, handleAgentAbort, handleAgentTasks } from '../routes/agent.js';
+import { handleAgentRun, handleAgentStream, handleAgentStatus, handleAgentAbort, handleAgentSteps, handleAgentTasks, handleAgentDeleteTask, handleAgentDeleteAll } from '../routes/agent.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const log = createLogger('Proxy');
@@ -55,6 +55,17 @@ function serveAdminPage(req: IncomingMessage, res: ServerResponse): void {
   } catch {
     res.writeHead(500, { 'Content-Type': 'text/plain' });
     res.end('Admin page not available');
+  }
+}
+
+function serveAgentPage(req: IncomingMessage, res: ServerResponse): void {
+  try {
+    const html = readFileSync(join(__dirname, '..', 'public', 'agent.html'), 'utf-8');
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(html);
+  } catch {
+    res.writeHead(500, { 'Content-Type': 'text/plain' });
+    res.end('Agent page not available');
   }
 }
 
@@ -220,6 +231,7 @@ export function startProxy(getHealthInfo: () => HealthInfo): void {
       return;
     }
     if (path === '/admin' || path === '/admin/') return serveAdminPage(req, res);
+    if (path === '/agent' || path === '/agent/') return serveAgentPage(req, res);
     if (path === '/' || path === '/index.html') return serveDashboard(req, res);
 
     // Admin routes
@@ -277,12 +289,20 @@ export function startProxy(getHealthInfo: () => HealthInfo): void {
     if (path === '/agent/tasks' && req.method === 'GET') {
       return handleAgentTasks(req, res, ctx);
     }
-    const agentMatch = path.match(/^\/agent\/(stream|status|abort)\/(.+)$/);
+    if (path === '/agent/tasks' && req.method === 'DELETE') {
+      return handleAgentDeleteAll(req, res, ctx);
+    }
+    const agentMatch = path.match(/^\/agent\/(stream|status|abort|steps)\/(.+)$/);
     if (agentMatch) {
       const [, action, agentTaskId] = agentMatch;
       if (action === 'stream' && req.method === 'GET') return handleAgentStream(req, res, ctx, agentTaskId);
       if (action === 'status' && req.method === 'GET') return handleAgentStatus(req, res, ctx, agentTaskId);
       if (action === 'abort' && req.method === 'POST') return handleAgentAbort(req, res, ctx, agentTaskId);
+      if (action === 'steps' && req.method === 'GET') return handleAgentSteps(req, res, ctx, agentTaskId);
+    }
+    const agentDeleteMatch = path.match(/^\/agent\/tasks\/(.+)$/);
+    if (agentDeleteMatch && req.method === 'DELETE') {
+      return handleAgentDeleteTask(req, res, ctx, agentDeleteMatch[1]);
     }
 
     if (path === '/run' && req.method === 'POST') {

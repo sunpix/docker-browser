@@ -203,6 +203,7 @@
       <button onclick="toggleVncFullscreen()" class="text-zinc-400 hover:text-white transition-colors" title="VNC Fullscreen">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4"/></svg>
       </button>
+      <a href="/agent" class="text-zinc-500 hover:text-violet-400 transition-colors" title="Agent">Agent</a>
       <div class="w-px h-4 bg-zinc-800"></div>
       <span id="user-label" class="text-zinc-500 truncate max-w-[150px]"></span>
       <button onclick="logout()" class="text-zinc-500 hover:text-red-400 transition-colors" title="Sign out">
@@ -421,7 +422,7 @@ const page = await browser.newPage();</code></pre>
 
 
   <script>
-    let API_KEY = new URLSearchParams(location.search).get('apiKey') || sessionStorage.getItem('fb-api-key') || '';
+    let API_KEY = new URLSearchParams(location.search).get('apiKey') || localStorage.getItem('fb-api-key') || '';
     let authParam = API_KEY ? '?apiKey=' + API_KEY : '';
     let authHeader = API_KEY ? { 'X-API-Key': API_KEY } : {};
 
@@ -429,7 +430,7 @@ const page = await browser.newPage();</code></pre>
       API_KEY = key;
       authParam = '?apiKey=' + key;
       authHeader = { 'X-API-Key': key };
-      sessionStorage.setItem('fb-api-key', key);
+      localStorage.setItem('fb-api-key', key);
     }
 
     async function submitApiKey() {
@@ -1491,7 +1492,7 @@ const page = await browser.newPage();</code></pre>
     });
 
     function logout() {
-      sessionStorage.removeItem('fb-api-key');
+      localStorage.removeItem('fb-api-key');
       API_KEY = ''; authParam = ''; authHeader = {};
       tenantId = null;
       currentScriptId = null;
@@ -1548,7 +1549,7 @@ const page = await browser.newPage();</code></pre>
         if (res.ok) {
           initApp();
         } else {
-          sessionStorage.removeItem('fb-api-key');
+          localStorage.removeItem('fb-api-key');
           API_KEY = ''; authParam = ''; authHeader = {};
           document.getElementById('login-screen').classList.remove('hidden');
         }
