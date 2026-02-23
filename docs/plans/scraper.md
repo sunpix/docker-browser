@@ -4,10 +4,25 @@
 
 ---
 
+## Context
+
+FrontBrowser already provides per-tenant browser automation via Playwright scripts (`/run`) and an autonomous browser agent (`/agent`). Both work well for one-off tasks, but recurring data extraction from the same sites is wasteful — each run costs the same as the first, scripts break silently when sites change, and there's no memory of what worked before.
+
+The scraper system solves this by introducing a **generate-once, run-cheaply, self-heal** lifecycle:
+
+1. **First visit**: The browser agent (which already knows how to navigate, observe via accessibility tree, click, and extract content) explores a target URL and generates a reusable Playwright strategy script
+2. **Subsequent runs**: The stored strategy runs directly via `scriptRunner` with near-zero AI cost (only cheap cached `llm.extract()` calls for unstructured content)
+3. **When things break**: Validation detects failures, and the agent is called again with the broken strategy + current page state to fix it
+
+This builds directly on the agent infrastructure (`agentLoop`, `agentTools`, `snapshotBuilder`, `agentStore`) rather than duplicating it. The scraper is essentially a managed wrapper around agent tasks + script execution + validation + persistence.
+
+The system also includes a dedicated `/scraper` frontend page (alongside `/` and `/agent`) with VNC viewer, scraper management, strategy editing, and run history.
+
+---
 
 ## Concept
 
-**Problem**: Manual per-site script writing is expensive; scripts break silently when sites change.
+**Problem**: Manual per-site LLM/agent usage is expensive; scripts break silently when sites change.
 
 **Solution — Three Phases**:
 
@@ -518,8 +533,9 @@ CREATE INDEX idx_llm_cache_key ON llm_cache(cache_key);
 
 | Endpoint | Method | Auth | Description |
 |----------|--------|------|-------------|
+| `/scraper` | GET (html) | None | Scraper management frontend (JS handles auth client-side) |
 | `/scraper` | POST | Tenant | Create scraper (SSE stream for progress) |
-| `/scraper` | GET | Tenant | List tenant's scrapers |
+| `/scraper` | GET (json) | Tenant | List tenant's scrapers (via `Accept: application/json`) |
 | `/scraper/:id` | GET | Tenant | Scraper details + metrics + recent runs |
 | `/scraper/:id` | DELETE | Tenant | Delete scraper + cascade |
 | `/scraper/:id/run` | POST | Tenant | Execute strategy (Phase 2) |
@@ -598,7 +614,9 @@ event: complete     data: { "scraper_id": "scr_...", "strategy_id": "str_...", "
 | File | New/Mod | Description |
 |------|---------|-------------|
 | `routes/scraper.ts` | New | All `/scraper/*` handlers, scraper system prompt, strategy gen orchestration |
-| `services/cdpProxy.ts` | Mod | Register scraper routes |
+| `services/cdpProxy.ts` | Mod | Register scraper routes, serve `scraper.html` at `/scraper` |
+| `public/index.html` | Mod | Add "Scraper" nav link in header |
+| `public/agent.html` | Mod | Add "Scraper" nav link in header |
 
 ### Phase 4: Auto-Healing
 
@@ -606,11 +624,12 @@ event: complete     data: { "scraper_id": "scr_...", "strategy_id": "str_...", "
 |------|---------|-------------|
 | `services/scraperHealer.ts` | New | Healing orchestration: limits, cooldown, agent dispatch, broken state |
 
-### Phase 5: Dashboard
+### Phase 5: Frontend (`/scraper` page)
 
 | File | New/Mod | Description |
 |------|---------|-------------|
-| `public/scraper.html` | New | Create form, strategy list/editor, run viewer, cache stats |
+| `public/scraper.html` | New | Full scraper management UI (see Frontend section below) |
+| `services/cdpProxy.ts` | Mod | Serve `scraper.html` at `/scraper` |
 
 ### Dependency Graph
 
@@ -619,10 +638,10 @@ Phase 1 (agentLoop mod, llmTools, scriptRunner mod)
   └─► Phase 2 (scraperStore, outputValidator)
         └─► Phase 3 (routes, system prompts)
               └─► Phase 4 (healing)
-                    └─► Phase 5 (dashboard)
+                    └─► Phase 5 (frontend)
 ```
 
-**Estimated new code**: ~1,200 lines (down from ~2,300 in v1 — saved by reusing agent infra)
+**Estimated new code**: ~1,800 lines (~600 backend + ~1,200 frontend) — down from ~2,300+ in v1 by reusing agent infra
 
 ### Configuration
 
@@ -773,6 +792,205 @@ function validate(output) {
 
 ---
 
+## Frontend: `/scraper` Page
+
+A dedicated single-page HTML app at `/scraper`, following the same design patterns as `/` (dashboard) and `/agent`. Dark theme (zinc-950), Tailwind via CDN, resizable panels, VNC viewer, auth via API key.
+
+### Layout
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│  Header: FrontBrowser Scraper   [VNC fullscreen] [Dashboard] [Agent] [Logout]  │
+├──────────────┬──────────────────────────────────────────────────────┤
+│              │                                                      │
+│  Scraper     │  VNC Viewer (iframe, resizable)                     │
+│  List        │                                                      │
+│  Sidebar     ├─── splitter (drag to resize) ────────────────────────┤
+│              │                                                      │
+│  - Active    │  Scraper Panel (tabbed)                              │
+│  - Broken    │  ┌──────┬──────────┬─────────┬──────────┐           │
+│  - Disabled  │  │Create│ Strategy │  Runs   │ Settings │           │
+│              │  └──────┴──────────┴─────────┴──────────┘           │
+│  [+ New]     │                                                      │
+│              │  (content depends on selected tab)                   │
+│              │                                                      │
+├──────────────┴──────────────────────────────────────────────────────┤
+│  Status bar: generation progress / run status / cost               │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+### Components
+
+**Header** (same pattern as `/agent`)
+- Title: "FrontBrowser **Scraper**" (violet accent)
+- VNC fullscreen toggle
+- Nav links: Dashboard (`/`), Agent (`/agent`)
+- User label + logout
+
+**Sidebar — Scraper List** (resizable, like agent task history)
+- Lists all tenant scrapers from `GET /scraper`
+- Each item shows: name, URL (truncated), status dot (green=active, yellow=generating/healing, red=broken, gray=disabled), last run time, item count from last success
+- Click to select → loads details in main panel
+- `[+ New]` button at top → switches to Create tab
+- Delete button on hover (with confirm)
+
+**VNC Panel** (top, resizable)
+- Same as `/agent`: iframe to `/vnc`, resizable splitter, fullscreen toggle
+- Shows live browser state during strategy generation and runs
+
+**Scraper Panel** (bottom, tabbed)
+
+### Tab: Create
+
+Shown when `[+ New]` is clicked or no scraper is selected.
+
+```
+┌─────────────────────────────────────────────────────┐
+│  URL:     [https://company.com/careers            ] │
+│  Prompt:  [Extract job vacancies with title,      ] │
+│           [location, requirements, summary, tags  ] │
+│  Name:    [TechCorp Careers                       ] │
+│  Schema:  (optional JSON schema editor, collapsible)│
+│                                                     │
+│  [Create Scraper]                                   │
+│                                                     │
+│  Progress (SSE during generation):                  │
+│  ● Navigating to URL...                             │
+│  🧐 Listing page with job cards. Found /careers/... │
+│  ● Exploring detail page...                         │
+│  😎 Detail page has h1 title, .job-meta location... │
+│  ● Testing strategy...                              │
+│  ✓ Strategy generated: 12 items found               │
+└─────────────────────────────────────────────────────┘
+```
+
+- URL + prompt are required, name is auto-generated from URL if empty
+- Schema field is collapsible, uses a simple textarea with JSON validation
+- Progress section shows forwarded agent SSE events (same rendering as `/agent` step log)
+- On completion, automatically switches to the Strategy tab for the new scraper
+
+### Tab: Strategy
+
+Shows the current strategy code + validate function for the selected scraper.
+
+```
+┌──────────────────────────────────────────────────────┐
+│  Strategy: str_abc123  (v3, healed 2x)    [Run Now] │
+│  ┌────────────────────────────────────────────────┐  │
+│  │  // CodeMirror editor (readonly by default)    │  │
+│  │  const MAX_PAGES = 5;                          │  │
+│  │  await page.goto(BASE_URL);                    │  │
+│  │  ...                                           │  │
+│  │                                      [Edit] [Save] │
+│  └────────────────────────────────────────────────┘  │
+│                                                      │
+│  validate():                                         │
+│  ┌────────────────────────────────────────────────┐  │
+│  │  function validate(output) { ... }             │  │
+│  └────────────────────────────────────────────────┘  │
+│                                                      │
+│  Analysis:                                           │
+│  Page type: listing | Pagination: next_button        │
+│  Detail URL: /careers/[^/]+$ | Est. items: 15        │
+│  Selectors: title, location | LLM: summary, tags    │
+│                                                      │
+│  History: [v1 created] [v2 healed] [v3 healed]       │
+└──────────────────────────────────────────────────────┘
+```
+
+- Strategy code in CodeMirror (same setup as `/` dashboard editor — material-darker theme)
+- Read-only by default, `[Edit]` enables editing, `[Save]` saves to history via `PUT /scraper/:id/strategy`
+- Strategy version history shown as clickable chips, loads old versions via `GET /scraper/:id/strategy/history`
+- `[Run Now]` button triggers `POST /scraper/:id/run`
+- Analysis section shows the agent's page analysis (from `done()` response)
+
+### Tab: Runs
+
+Run history for the selected scraper.
+
+```
+┌──────────────────────────────────────────────────────┐
+│  Run History                              [Run Now]  │
+│                                                      │
+│  #12  ✓ success  12 items  45s  $0.003   2m ago     │
+│  #11  ✓ success  12 items  38s  $0.001   1h ago     │  ← cache hits
+│  #10  ⚕ healed   11 items  62s  $0.08    3h ago     │
+│  #9   ✗ failed   0 items   12s  $0.00    3h ago     │  ← triggered heal
+│  #8   ✓ success  13 items  41s  $0.002   1d ago     │
+│                                                      │
+│  ── Expanded run detail (#12): ──────────────────── │
+│  Status: success                                     │
+│  Items: 12 | Errors: 2 (informational)              │
+│  LLM calls: 14 (3 cache hits)                       │
+│  Duration: 45.2s | Cost: $0.003                     │
+│                                                      │
+│  Data preview:                                       │
+│  ┌────────────────────────────────────────────────┐  │
+│  │ { "jobs": [                                    │  │
+│  │   { "title": "Senior Engineer", ... },         │  │
+│  │   { "title": "Product Designer", ... },        │  │
+│  │   ...                                          │  │
+│  │ ] }                                            │  │
+│  └────────────────────────────────────────────────┘  │
+│                                                      │
+│  Errors (informational):                             │
+│  - /about-us: "Not a job page" (llm.extract)        │
+│  - /team: "This is a team page" (llm.extract)       │
+└──────────────────────────────────────────────────────┘
+```
+
+- List of runs from `GET /scraper/:id/runs`, most recent first
+- Click to expand: shows full run details, data preview (collapsible JSON), errors
+- Status indicators: green check (success), yellow wrench (healed), red X (failed)
+- Cost and cache hit info per run
+- `[Run Now]` starts a new run, shows progress inline
+
+### Tab: Settings
+
+Scraper configuration and danger zone.
+
+```
+┌──────────────────────────────────────────────────────┐
+│  Scraper: TechCorp Careers                           │
+│  URL: https://company.com/careers                    │
+│  Prompt: Extract job vacancies with...               │
+│  Created: 2026-02-23 | Last run: 2m ago             │
+│                                                      │
+│  Configuration:                                      │
+│  Max pages:    [5    ]                               │
+│  Timeout:      [120  ] seconds                       │
+│  VPN config:   [nl-ams-wg-003  ▼]                   │
+│                                                      │
+│  Healing:                                            │
+│  Status: active | Heals: 2/10 | Consecutive fails: 0│
+│  [Force Heal]  [Reset Heal Counter]                  │
+│                                                      │
+│  Danger Zone:                                        │
+│  [Disable Scraper]  [Delete Scraper]                 │
+└──────────────────────────────────────────────────────┘
+```
+
+### Status Bar (bottom)
+
+Persistent status bar (same pattern as `/agent`):
+- During generation: spinner + agent progress ("Step 3 — exploring detail page...")
+- During run: spinner + "Running strategy... 8/15 pages scraped"
+- After completion: green dot + "12 items extracted in 45s — $0.003"
+- On error: red dot + error message
+- Cost tracking across operations
+
+### Technical Notes
+
+- Same auth pattern as `/agent`: API key from URL param or localStorage, validated against `/sessions`
+- VNC iframe + splitter + fullscreen: reuse same code from `/agent`
+- Sidebar splitter: reuse same code from `/agent`
+- CodeMirror for strategy editor: same setup as `/` dashboard
+- SSE during generation: connect to `/agent/stream/:taskId` for real-time agent progress
+- Nav links in header: Dashboard (`/`), Agent (`/agent`), Scraper (`/scraper`) — add to all three pages
+- All panel sizes saved to `localStorage` (`fb-scraper-sidebar-w`, `fb-scraper-vnc-h`, etc.)
+
+---
+
 ## Risk Mitigation
 
 | Risk | Mitigation |
@@ -795,7 +1013,7 @@ function validate(output) {
 | Custom `scraperAgent.ts` (fixed 4-6 step workflow) | Uses `runAgentTask()` with scraper system prompt | Agent already has all browser tools |
 | Custom `modelRouter.ts` (multi-provider LLM) | Reuses `resolveModel()` from agentLoop | Same function, no duplication |
 | Custom SSE event system | Reuses agent SSE via `getActiveTask().emitter` | Same pattern, wrap with scraper events |
-| ~2,300 lines new code | ~1,200 lines new code | ~50% less code by reusing agent |
+| ~2,300+ lines new code | ~1,800 lines (~600 backend + ~1,200 frontend) | Less backend code by reusing agent |
 | Fixed-step workflow (predictable but rigid) | Agent loop (flexible, handles edge cases) | Agent can adapt to unexpected page structures |
 | Separate strategy gen from browser tools | Strategy gen IS the agent using browser tools | Natural fit — agent explores & generates |
 | Tier 1 quick heal + Tier 2 full regen | Single agent heal (adapts approach itself) | Agent decides whether to patch or rewrite |
