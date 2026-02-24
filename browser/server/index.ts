@@ -10,6 +10,7 @@ import { startCleanup as startSessionCleanup, stopCleanup as stopSessionCleanup,
 import { startCleanup as startTenantCleanup, stopCleanup as stopTenantCleanup, destroyAll, getTenantsHealth } from './services/tenantBrowser.js';
 import { initSessionStore } from './services/sessionStore.js';
 import { initAgentStore } from './services/agentStore.js';
+import { initScraperStore } from './services/scraperStore.js';
 import { config } from './services/config.js';
 import { createLogger } from './services/logger.js';
 import type { HealthInfo } from './services/types.js';
@@ -29,6 +30,7 @@ async function main(): Promise<void> {
   // 1. Initialize persistence stores
   initSessionStore();
   initAgentStore();
+  initScraperStore();
 
   // 2. Start the auth proxy (browsers are launched on-demand per tenant)
   startProxy(() => getHealthInfo());

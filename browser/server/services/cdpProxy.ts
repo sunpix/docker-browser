@@ -28,6 +28,11 @@ import { handleRunScript, handleDemos, handleAiGenerate } from '../routes/script
 import { handleGetContent, handleScreenshot } from '../routes/content.js';
 import { handleJsonProxy, handleCdpInfo } from '../routes/cdp.js';
 import { handleAgentRun, handleAgentStream, handleAgentStatus, handleAgentAbort, handleAgentSteps, handleAgentTasks, handleAgentDeleteTask, handleAgentDeleteAll } from '../routes/agent.js';
+import {
+  handleScraperCreate, handleScraperList, handleScraperGet, handleScraperDelete,
+  handleScraperRun, handleScraperHeal, handleScraperStrategy, handleScraperStrategyUpdate,
+  handleScraperStrategyHistory, handleScraperRuns, handleAdminCacheStats, handleAdminCacheClear,
+} from '../routes/scraper.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const log = createLogger('Proxy');
@@ -66,6 +71,17 @@ function serveAgentPage(req: IncomingMessage, res: ServerResponse): void {
   } catch {
     res.writeHead(500, { 'Content-Type': 'text/plain' });
     res.end('Agent page not available');
+  }
+}
+
+function serveScraperPage(req: IncomingMessage, res: ServerResponse): void {
+  try {
+    const html = readFileSync(join(__dirname, '..', 'public', 'scraper.html'), 'utf-8');
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(html);
+  } catch {
+    res.writeHead(500, { 'Content-Type': 'text/plain' });
+    res.end('Scraper page not available');
   }
 }
 
@@ -232,6 +248,7 @@ export function startProxy(getHealthInfo: () => HealthInfo): void {
     }
     if (path === '/admin' || path === '/admin/') return serveAdminPage(req, res);
     if (path === '/agent' || path === '/agent/') return serveAgentPage(req, res);
+    if ((path === '/scraper' || path === '/scraper/') && req.method === 'GET' && !url.searchParams.has('json')) return serveScraperPage(req, res);
     if (path === '/' || path === '/index.html') return serveDashboard(req, res);
 
     // Admin routes
@@ -303,6 +320,33 @@ export function startProxy(getHealthInfo: () => HealthInfo): void {
     const agentDeleteMatch = path.match(/^\/agent\/tasks\/(.+)$/);
     if (agentDeleteMatch && req.method === 'DELETE') {
       return handleAgentDeleteTask(req, res, ctx, agentDeleteMatch[1]);
+    }
+
+    // Scraper routes
+    if (path === '/scraper' && req.method === 'POST') {
+      return handleScraperCreate(req, res, ctx);
+    }
+    if (path === '/scraper' && req.method === 'GET') {
+      return handleScraperList(req, res, ctx);
+    }
+    const scraperIdMatch = path.match(/^\/scraper\/([^/]+)$/);
+    if (scraperIdMatch) {
+      const scraperId = scraperIdMatch[1];
+      if (req.method === 'GET') return handleScraperGet(req, res, ctx, scraperId);
+      if (req.method === 'DELETE') return handleScraperDelete(req, res, ctx, scraperId);
+    }
+    const scraperActionMatch = path.match(/^\/scraper\/([^/]+)\/(run|heal|strategy|runs)$/);
+    if (scraperActionMatch) {
+      const [, scraperId, action] = scraperActionMatch;
+      if (action === 'run' && req.method === 'POST') return handleScraperRun(req, res, ctx, scraperId);
+      if (action === 'heal' && req.method === 'POST') return handleScraperHeal(req, res, ctx, scraperId);
+      if (action === 'strategy' && req.method === 'GET') return handleScraperStrategy(req, res, ctx, scraperId);
+      if (action === 'strategy' && req.method === 'PUT') return handleScraperStrategyUpdate(req, res, ctx, scraperId);
+      if (action === 'runs' && req.method === 'GET') return handleScraperRuns(req, res, ctx, scraperId);
+    }
+    const scraperHistoryMatch = path.match(/^\/scraper\/([^/]+)\/strategy\/history$/);
+    if (scraperHistoryMatch && req.method === 'GET') {
+      return handleScraperStrategyHistory(req, res, ctx, scraperHistoryMatch[1]);
     }
 
     if (path === '/run' && req.method === 'POST') {

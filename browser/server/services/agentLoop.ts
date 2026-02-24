@@ -69,7 +69,7 @@ function resolveModel(modelId: string) {
 
 // --- System prompt ---
 
-const SYSTEM_PROMPT = `You are an autonomous browser agent. You control a real browser and can see pages through their accessibility tree — a structured text representation showing interactive elements with reference IDs like [e1], [e2].
+export const SYSTEM_PROMPT = `You are an autonomous browser agent. You control a real browser and can see pages through their accessibility tree — a structured text representation showing interactive elements with reference IDs like [e1], [e2].
 
 ## How You See Pages
 
@@ -138,6 +138,7 @@ export interface RunAgentOptions {
   maxSteps: number;
   model: string;
   vpn?: string;
+  systemPrompt?: string;
 }
 
 export async function runAgentTask(options: RunAgentOptions): Promise<void> {
@@ -179,7 +180,7 @@ export async function runAgentTask(options: RunAgentOptions): Promise<void> {
     // Run agent loop
     const result = await generateText({
       model: llmModel,
-      system: SYSTEM_PROMPT,
+      system: options.systemPrompt || SYSTEM_PROMPT,
       prompt: instruction,
       tools,
       stopWhen: [stepCountIs(effectiveMaxSteps), hasToolCall('done')],

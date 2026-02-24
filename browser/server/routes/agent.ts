@@ -163,7 +163,7 @@ export async function handleAgentStream(
   }, 15000);
 
   function cleanup() {
-    active.emitter.removeListener('event', onEvent);
+    active?.emitter.removeListener('event', onEvent);
     clearInterval(keepalive);
   }
 

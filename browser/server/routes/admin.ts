@@ -7,6 +7,7 @@ import http from 'http';
 import { createKey, listKeys, revokeKey, deleteKey } from '../services/keyStore.js';
 import { destroyTenant, purgeTenant } from '../services/tenantBrowser.js';
 import { listConfigs as listVpnConfigs, listSlotsWithTenants, reconnectSlot, reconfigSlot, findTenantBySlot, releaseSlot } from '../services/vpnManager.js';
+import { getCacheStats, clearCache } from '../services/scraperStore.js';
 import { config } from '../services/config.js';
 import { readBody } from './helpers.js';
 import type { IncomingMessage, ServerResponse } from 'http';
@@ -172,6 +173,19 @@ export async function handleAdminRequest(req: IncomingMessage, res: ServerRespon
       res.end(JSON.stringify([]));
       return;
     }
+  }
+
+  if (path === '/admin/scraper/cache' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(getCacheStats()));
+    return;
+  }
+
+  if (path === '/admin/scraper/cache' && req.method === 'DELETE') {
+    const count = clearCache();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ cleared: count }));
+    return;
   }
 
   res.writeHead(404, { 'Content-Type': 'application/json' });

@@ -116,6 +116,9 @@ export interface ScriptResult {
   output: string[];
   error: string | null;
   duration: number;
+  llmCalls?: number;
+  cacheHits?: number;
+  llmTokens?: { input: number; output: number };
 }
 
 // --- Content Extractor ---
@@ -211,6 +214,59 @@ export interface AgentEvent {
   type: 'started' | 'action' | 'error' | 'result' | 'done';
   taskId: string;
   data: Record<string, unknown>;
+}
+
+// --- Scraper ---
+
+export type ScraperStatus = 'active' | 'generating' | 'healing' | 'broken' | 'disabled';
+
+export interface Scraper {
+  id: string;
+  tenantId: string;
+  name: string;
+  url: string;
+  prompt: string;
+  strategyId: string | null;
+  strategy: string | null;
+  validateFn: string | null;
+  outputSchema: Record<string, unknown> | null;
+  schemaHash: string | null;
+  analysis: string | null;
+  config: Record<string, unknown>;
+  agentTaskId: string | null;
+  status: ScraperStatus;
+  healCount: number;
+  consecutiveHealFailures: number;
+  lastHealAt: number | null;
+  lastRunAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ScraperRun {
+  id: string;
+  scraperId: string;
+  tenantId: string;
+  strategyId: string;
+  status: 'success' | 'failed' | 'validation_failed' | 'timeout';
+  data: unknown;
+  error: string | null;
+  validationErrors: string[] | null;
+  duration: number;
+  llmCalls: number;
+  cacheHits: number;
+  llmTokens: { input: number; output: number };
+  createdAt: number;
+}
+
+export interface ScraperStrategy {
+  id: string;
+  scraperId: string;
+  code: string;
+  validateFn: string | null;
+  analysis: string | null;
+  version: number;
+  createdAt: number;
 }
 
 // --- VPN Switch Result ---

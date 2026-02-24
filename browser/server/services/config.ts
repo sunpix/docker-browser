@@ -34,6 +34,14 @@ interface Config {
   agentMaxSteps: number;
   agentTimeoutMs: number;
   anthropicApiKey: string | undefined;
+  scraperEnabled: boolean;
+  scraperModel: string;
+  scraperExtractModel: string;
+  scraperMaxPages: number;
+  scraperTimeoutMs: number;
+  scraperHealCooldown: number;
+  scraperMaxHeals: number;
+  scraperMaxConcurrent: number;
   rateLimits: Record<string, RateLimitConfig>;
 }
 
@@ -65,6 +73,14 @@ export const config: Config = Object.freeze({
   agentMaxSteps: parseInt(process.env.AGENT_MAX_STEPS || '') || 25,
   agentTimeoutMs: parseInt(process.env.AGENT_TIMEOUT_MS || '') || 300000,
   anthropicApiKey: process.env.ANTHROPIC_API_KEY,
+  scraperEnabled: process.env.SCRAPER_ENABLED !== 'false',
+  scraperModel: process.env.SCRAPER_MODEL || process.env.AGENT_MODEL || 'gpt-5.2',
+  scraperExtractModel: process.env.SCRAPER_EXTRACT_MODEL || 'gpt-5-nano',
+  scraperMaxPages: parseInt(process.env.SCRAPER_MAX_PAGES || '') || 5,
+  scraperTimeoutMs: parseInt(process.env.SCRAPER_TIMEOUT || '') || 120000,
+  scraperHealCooldown: parseInt(process.env.SCRAPER_HEAL_COOLDOWN || '') || 60,
+  scraperMaxHeals: parseInt(process.env.SCRAPER_MAX_HEALS || '') || 10,
+  scraperMaxConcurrent: parseInt(process.env.SCRAPER_MAX_CONCURRENT || '') || 3,
   rateLimits: {
     admin: { windowMs: 60000, max: 30 },
     run: { windowMs: 60000, max: 20 },

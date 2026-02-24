@@ -8,8 +8,14 @@ import vm from 'vm';
 import { getContent as extractContent } from './contentExtractor.js';
 import { getOrCreateContext } from './sessionManager.js';
 import { wrapPage } from './pageWrapper.js';
+import { createLLMTools } from './llmTools.js';
 import type { ScriptResult } from './types.js';
 import type { Page } from 'playwright-core';
+
+export interface ScriptRunOptions {
+  vpn?: string;
+  scraper?: boolean;
+}
 
 interface BlockedPattern {
   pattern: RegExp;
@@ -31,29 +37,35 @@ export function validateCode(code: string): void {
   }
 }
 
-export async function runScript(code: string, timeoutMs = 30000, sessionId = 'default', tenantId: string, opts: { vpn?: string } = {}): Promise<ScriptResult> {
+export async function runScript(code: string, timeoutMs = 30000, sessionId = 'default', tenantId: string, opts: ScriptRunOptions = {}): Promise<ScriptResult> {
   const output: string[] = [];
   const startTime = Date.now();
   let page: Page | null = null;
+  const extraPages: Page[] = [];
 
   const log = (...args: unknown[]) => {
     output.push(args.map(a => typeof a === 'object' ? JSON.stringify(a, null, 2) : String(a)).join(' '));
   };
+
+  // LLM tools (only created in scraper mode)
+  const llmTools = opts.scraper ? createLLMTools(tenantId) : null;
 
   try {
     const { context } = await getOrCreateContext(tenantId, sessionId, opts);
     const rawPage = await context.newPage();
     page = rawPage;
 
-    const getContent = async ({ format = 'markdown', scope = 'article' } = {}) => {
-      const result = await extractContent(rawPage, { format, scope });
-      const url = rawPage.url();
-      const title = await rawPage.title();
-      return {
-        content: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
-        format, scope, url, title,
-      };
+    const makeGetContent = (targetPage: Page) => async ({ format = 'markdown', scope = 'article' } = {}) => {
+      const result = await extractContent(targetPage, { format, scope });
+      const content = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
+      // In scraper mode, return plain string so strategies can pass it directly to llm.extract
+      if (opts.scraper) return content;
+      const url = targetPage.url();
+      const title = await targetPage.title();
+      return { content, format, scope, url, title };
     };
+
+    const getContent = makeGetContent(rawPage);
 
     const wrappedPage = wrapPage(rawPage, {
       async getContent(_page: Page, ...args: unknown[]) {
@@ -62,24 +74,65 @@ export async function runScript(code: string, timeoutMs = 30000, sessionId = 'de
       },
     });
 
-    validateCode(code);
+    // Strip outer async IIFE wrapper if present (prevents double-wrapping)
+    let cleanCode = code;
+    if (opts.scraper) {
+      const iife = cleanCode.match(/^\s*\(async\s*\(\)\s*=>\s*\{([\s\S]*)\}\s*\)\s*\(\s*\)\s*;?\s*$/);
+      if (iife) {
+        cleanCode = iife[1];
+      }
+    }
 
-    const sandbox = {
+    validateCode(cleanCode);
+
+    const sandbox: Record<string, unknown> = {
       page: wrappedPage,
       console: Object.freeze({ log, info: log, warn: log, error: log }),
       getContent,
       setTimeout: (fn: (...args: unknown[]) => void, ms: number) => setTimeout(fn, Math.min(ms, timeoutMs)),
       clearTimeout,
       URL, JSON, Object, Array, Map, Set, Date, Math, RegExp, Promise,
-      parseInt, parseFloat, isNaN, isFinite,
+      parseInt, parseFloat, isNaN, isFinite, Number, String, Boolean,
       encodeURIComponent, decodeURIComponent, encodeURI, decodeURI,
       btoa, atob,
+      // Dynamic location shim: delegates to page.url() so it always reflects the current page
+      get location() {
+        try {
+          const url = rawPage.url();
+          const u = new URL(url);
+          return { href: u.href, origin: u.origin, hostname: u.hostname, pathname: u.pathname, protocol: u.protocol, search: u.search, hash: u.hash, host: u.host, port: u.port };
+        } catch {
+          return { href: 'about:blank', origin: '', hostname: '', pathname: '/', protocol: 'https:', search: '', hash: '', host: '', port: '' };
+        }
+      },
     };
+
+    // Scraper mode: inject llm and openTab
+    if (opts.scraper && llmTools) {
+      sandbox.llm = Object.freeze({
+        extract: llmTools.tools.extract,
+      });
+
+      sandbox.openTab = async (url?: string) => {
+        const newRawPage = await context.newPage();
+        extraPages.push(newRawPage);
+        const newGetContent = makeGetContent(newRawPage);
+        const newWrapped = wrapPage(newRawPage, {
+          async getContent(_page: Page, ...args: unknown[]) {
+            const options = (args[0] as { format?: string; scope?: string } | undefined) || {};
+            return newGetContent(options);
+          },
+        });
+        if (url) await newRawPage.goto(url);
+        return newWrapped;
+      };
+    }
+
     const vmContext = vm.createContext(sandbox, {
       codeGeneration: { strings: false, wasm: false },
     });
-    const script = new vm.Script(`(async () => { ${code} })()`, {
-      filename: 'user-script.js',
+    const script = new vm.Script(`(async () => { ${cleanCode} })()`, {
+      filename: opts.scraper ? 'scraper-strategy.js' : 'user-script.js',
     });
 
     await Promise.race([
@@ -87,10 +140,35 @@ export async function runScript(code: string, timeoutMs = 30000, sessionId = 'de
       new Promise((_, reject) => setTimeout(() => reject(new Error(`Script timed out after ${timeoutMs}ms`)), timeoutMs)),
     ]);
 
-    return { output, error: null, duration: Date.now() - startTime };
+    const result: ScriptResult = { output, error: null, duration: Date.now() - startTime };
+
+    // Attach LLM metrics in scraper mode
+    if (llmTools) {
+      result.llmCalls = llmTools.tracker.calls;
+      result.cacheHits = llmTools.tracker.cacheHits;
+      result.llmTokens = {
+        input: llmTools.tracker.totalInputTokens,
+        output: llmTools.tracker.totalOutputTokens,
+      };
+    }
+
+    return result;
   } catch (err: any) {
-    return { output, error: err.message, duration: Date.now() - startTime };
+    const result: ScriptResult = { output, error: err.message, duration: Date.now() - startTime };
+    if (llmTools) {
+      result.llmCalls = llmTools.tracker.calls;
+      result.cacheHits = llmTools.tracker.cacheHits;
+      result.llmTokens = {
+        input: llmTools.tracker.totalInputTokens,
+        output: llmTools.tracker.totalOutputTokens,
+      };
+    }
+    return result;
   } finally {
+    // Clean up all opened pages (extra tabs first, then main)
+    for (const p of extraPages) {
+      try { await p.close(); } catch { /* ignore */ }
+    }
     if (page) {
       try { await page.close(); } catch { /* ignore */ }
     }
