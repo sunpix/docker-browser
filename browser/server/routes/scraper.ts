@@ -10,6 +10,7 @@ import { runAgentTask, getActiveTask } from '../services/agentLoop.js';
 import { SYSTEM_PROMPT } from '../services/agentLoop.js';
 import { saveTask } from '../services/agentStore.js';
 import { runScript } from '../services/scriptRunner.js';
+import { createScraperTools } from '../services/scraperTools.js';
 import { config } from '../services/config.js';
 import { createLogger } from '../services/logger.js';
 import { readBody, getSessionId, getVpnConfig } from './helpers.js';
@@ -136,9 +137,20 @@ console.log(JSON.stringify({ data, errors, metadata: { startUrl, countCollected:
 **DO NOT** add: custom date parsers, DOM cloning, complex evaluate blocks, or helper functions longer than 3 lines.
 If the listing page itself has all the data (no detail pages needed), just extract directly and skip step 2.
 
+### MANDATORY: Test Before Submitting
+
+You have a **test_strategy** tool. You MUST use it before calling done():
+
+1. Write your strategy code and validate function
+2. Call \`test_strategy({ strategy: "...", validateFn: "..." })\`
+3. If **PASSED** → call done() with the tested strategy
+4. If **FAILED** → read the error report, fix the code, and test again (max 3 attempts)
+
+**NEVER call done() without testing first.** The test runs your code in the real sandbox against the real website.
+
 ### How to Submit
 
-Call done() with delimiter tags. Write raw code — no JSON encoding:
+After test_strategy returns PASSED, call done() with delimiter tags. Write raw code — no JSON encoding:
 
 ${TAG_STRATEGY}
 // strategy code here (30-60 lines)
@@ -363,6 +375,13 @@ export async function handleScraperCreate(
       totalCost: 0,
     });
 
+    // Create scraper-specific tools (test_strategy)
+    const scraperTools = createScraperTools({
+      tenantId: ctx.tenantId,
+      sessionId,
+      outputSchema: schema,
+    });
+
     // Start agent task in background with scraper system prompt
     runAgentTask({
       instruction,
@@ -373,6 +392,7 @@ export async function handleScraperCreate(
       model,
       vpn: vpnConfig || undefined,
       systemPrompt: SCRAPER_SYSTEM_PROMPT,
+      additionalTools: scraperTools,
     }).catch(err => {
       log.error(`Scraper ${scraperId} agent task ${taskId} unhandled error: ${err.message}`);
     });
@@ -448,11 +468,9 @@ export async function handleScraperCreate(
 }
 
 /**
- * Process the raw strategy result from the agent:
- * 1. Parse the done() JSON to extract strategy/validate/analysis
- * 2. Test-execute the strategy
- * 3. Validate the output
- * 4. Update scraper accordingly
+ * Process the raw strategy result from the agent.
+ * The agent has already tested its strategy via test_strategy tool, so this is
+ * a single verification pass: parse → test-execute → validate → activate or broken.
  */
 async function processStrategyResult(
   scraperId: string,
@@ -460,10 +478,7 @@ async function processStrategyResult(
   rawResult: unknown,
   tenantId: string,
   sessionId: string,
-  retryCount = 0,
 ): Promise<void> {
-  const maxRetries = 2;
-
   // Parse the done() result
   const parsed = parseStrategyFromResult(rawResult);
   if (!parsed) {
@@ -475,10 +490,10 @@ async function processStrategyResult(
   const { strategy, validate, analysis } = parsed;
   const strategyId = generateStrategyId();
 
-  log.info(`Scraper ${scraperId}: testing strategy ${strategyId} (attempt ${retryCount + 1})`);
+  log.info(`Scraper ${scraperId}: verifying strategy ${strategyId}`);
 
   try {
-    // Test-execute the strategy
+    // Verification run — the agent already tested, this confirms in a clean context
     const scriptResult = await runScript(
       strategy,
       config.scraperTimeoutMs,
@@ -488,17 +503,23 @@ async function processStrategyResult(
     );
 
     if (scriptResult.error) {
-      log.warn(`Scraper ${scraperId}: strategy execution error: ${scriptResult.error}`);
-
-      if (retryCount < maxRetries) {
-        log.info(`Scraper ${scraperId}: retrying (${retryCount + 1}/${maxRetries})`);
-        return processStrategyResult(scraperId, taskId, rawResult, tenantId, sessionId, retryCount + 1);
-      }
-
-      updateScraper(scraperId, { status: 'broken' });
+      log.warn(`Scraper ${scraperId}: strategy verification error: ${scriptResult.error}`);
+      updateScraper(scraperId, {
+        strategyId,
+        strategy,
+        validateFn: validate || undefined,
+        analysis: analysis as any,
+        status: 'broken',
+        agentTaskId: taskId,
+      });
+      saveStrategy({
+        scraperId, strategyId, strategy,
+        validateFn: validate || undefined,
+        agentTaskId: taskId,
+        reason: 'initial_generation_failed_execution',
+      });
       saveRun({
-        scraperId,
-        tenantId,
+        scraperId, tenantId,
         status: 'failed',
         error: scriptResult.error,
         durationMs: scriptResult.duration,
@@ -521,6 +542,9 @@ async function processStrategyResult(
       lastSuccessItemCount: lastSuccess?.itemCount,
     });
 
+    const { getItemCount } = await import('../services/outputValidator.js');
+    const itemCount = getItemCount(output);
+
     if (validation.valid) {
       // Strategy works — activate the scraper
       updateScraper(scraperId, {
@@ -533,21 +557,14 @@ async function processStrategyResult(
       });
 
       saveStrategy({
-        scraperId,
-        strategyId,
-        strategy,
+        scraperId, strategyId, strategy,
         validateFn: validate || undefined,
         agentTaskId: taskId,
         reason: 'initial_generation',
       });
 
-      // Count items for the run record
-      const { getItemCount } = await import('../services/outputValidator.js');
-      const itemCount = getItemCount(output);
-
       saveRun({
-        scraperId,
-        tenantId,
+        scraperId, tenantId,
         status: 'success',
         itemCount: itemCount ?? undefined,
         output,
@@ -556,15 +573,9 @@ async function processStrategyResult(
         cacheHits: scriptResult.cacheHits,
       });
 
-      log.info(`Scraper ${scraperId}: strategy validated and activated (${itemCount ?? 0} items)`);
+      log.info(`Scraper ${scraperId}: strategy verified and activated (${itemCount ?? 0} items)`);
     } else {
-      // Validation failed
-      if (retryCount < maxRetries) {
-        log.warn(`Scraper ${scraperId}: validation failed (attempt ${retryCount + 1}), retrying`);
-        return processStrategyResult(scraperId, taskId, rawResult, tenantId, sessionId, retryCount + 1);
-      }
-
-      // Max retries exhausted — mark broken
+      // Verification failed — mark broken (agent already had its chance to iterate)
       updateScraper(scraperId, {
         strategyId,
         strategy,
@@ -575,17 +586,14 @@ async function processStrategyResult(
       });
 
       saveStrategy({
-        scraperId,
-        strategyId,
-        strategy,
+        scraperId, strategyId, strategy,
         validateFn: validate || undefined,
         agentTaskId: taskId,
         reason: 'initial_generation_failed_validation',
       });
 
       saveRun({
-        scraperId,
-        tenantId,
+        scraperId, tenantId,
         status: 'validation_failed',
         output,
         error: validation.issues.map(i => i.message).join('; '),
@@ -595,10 +603,10 @@ async function processStrategyResult(
         cacheHits: scriptResult.cacheHits,
       });
 
-      log.warn(`Scraper ${scraperId}: marked broken after ${maxRetries + 1} attempts`);
+      log.warn(`Scraper ${scraperId}: verification failed — marked broken`);
     }
   } catch (err: any) {
-    log.error(`Scraper ${scraperId}: strategy test error: ${err.message}`);
+    log.error(`Scraper ${scraperId}: strategy verification error: ${err.message}`);
     updateScraper(scraperId, { status: 'broken' });
   }
 }

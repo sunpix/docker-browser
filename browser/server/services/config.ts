@@ -77,7 +77,7 @@ export const config: Config = Object.freeze({
   scraperModel: process.env.SCRAPER_MODEL || process.env.AGENT_MODEL || 'gpt-5.2',
   scraperExtractModel: process.env.SCRAPER_EXTRACT_MODEL || 'gpt-5-nano',
   scraperMaxPages: parseInt(process.env.SCRAPER_MAX_PAGES || '') || 5,
-  scraperTimeoutMs: parseInt(process.env.SCRAPER_TIMEOUT || '') || 120000,
+  scraperTimeoutMs: parseInt(process.env.SCRAPER_TIMEOUT || '') || 300000,
   scraperHealCooldown: parseInt(process.env.SCRAPER_HEAL_COOLDOWN || '') || 60,
   scraperMaxHeals: parseInt(process.env.SCRAPER_MAX_HEALS || '') || 10,
   scraperMaxConcurrent: parseInt(process.env.SCRAPER_MAX_CONCURRENT || '') || 3,

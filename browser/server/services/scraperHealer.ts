@@ -11,6 +11,7 @@ import { saveTask } from './agentStore.js';
 import { getScraper, updateScraper, saveStrategy, saveRun, getLastSuccessfulRun } from './scraperStore.js';
 import { validateOutput } from './outputValidator.js';
 import { runScript } from './scriptRunner.js';
+import { createScraperTools } from './scraperTools.js';
 import { config } from './config.js';
 import { createLogger } from './logger.js';
 
@@ -82,7 +83,18 @@ healNotes: Updated selectors to match new page structure
 ${TAG_ANALYSIS_END}
 
 IMPORTANT: Write the code DIRECTLY between the tags. Do NOT JSON-encode or escape it.
-Set healAction to: patched_selectors, rewritten, or unfixable.`;
+Set healAction to: patched_selectors, rewritten, or unfixable.
+
+### MANDATORY: Test Before Submitting
+
+You have a **test_strategy** tool. You MUST use it before calling done():
+
+1. Write your fixed strategy code and validate function
+2. Call \`test_strategy({ strategy: "...", validateFn: "..." })\`
+3. If **PASSED** → call done() with the tested strategy
+4. If **FAILED** → read the error report, fix the code, and test again (max 3 attempts)
+
+**NEVER call done() without testing first.** The test runs your code in the real sandbox against the real website.`;
 
 // ---------------------------------------------------------------------------
 // Types
@@ -293,15 +305,23 @@ Generate a fixed strategy that extracts the same data from the current page stru
     totalCost: 0,
   });
 
+  // Create scraper-specific tools (test_strategy)
+  const scraperTools = createScraperTools({
+    tenantId,
+    sessionId,
+    outputSchema: scraperOutputSchema,
+  });
+
   // Start agent loop in background (don't await directly — we listen via emitter)
   runAgentTask({
     instruction,
     tenantId,
     sessionId,
     taskId,
-    maxSteps: 15,
+    maxSteps: 25,
     model,
     systemPrompt: HEALER_SYSTEM_PROMPT,
+    additionalTools: scraperTools,
   }).catch(err => {
     log.error(`Scraper ${scraperId}: Heal agent task ${taskId} unhandled error: ${err.message}`);
   });

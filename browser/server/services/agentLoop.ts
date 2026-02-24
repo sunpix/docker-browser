@@ -139,6 +139,7 @@ export interface RunAgentOptions {
   model: string;
   vpn?: string;
   systemPrompt?: string;
+  additionalTools?: Record<string, any>;
 }
 
 export async function runAgentTask(options: RunAgentOptions): Promise<void> {
@@ -166,7 +167,10 @@ export async function runAgentTask(options: RunAgentOptions): Promise<void> {
     const page = await getPage(tenantId, sessionId, { vpn });
 
     // Create tools
-    const tools = createAgentTools({ page, tenantId, sessionId });
+    const baseTools = createAgentTools({ page, tenantId, sessionId });
+    const tools = options.additionalTools
+      ? { ...baseTools, ...options.additionalTools }
+      : baseTools;
 
     // Resolve model
     const llmModel = resolveModel(model);
