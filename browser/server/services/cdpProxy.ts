@@ -233,7 +233,10 @@ export function startProxy(getHealthInfo: () => HealthInfo): void {
 
     // Security headers
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    // Allow /vnc to be embedded in iframes on other domains (requires API key auth)
+    if (!path.startsWith('/vnc')) {
+      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    }
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), clipboard-read=(self), clipboard-write=(self)');
 
